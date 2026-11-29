@@ -2183,6 +2183,9 @@ def test_abandoned_managed_agent_session_usage_is_reconciled_idempotently(worker
     ).one()
     assert usage_event.payload["source"] == "provider_session_reconciliation"
     assert usage_event.payload["usage"] == persisted_attempt.result["usage"]
+    assert db.query(ProviderUsageObservation).filter_by(
+        attempt_id=attempt.id
+    ).count() == 1
 
     second = reconcile_abandoned_managed_agent_usage(
         session_factory,
@@ -2191,6 +2194,9 @@ def test_abandoned_managed_agent_session_usage_is_reconciled_idempotently(worker
     )
     assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
     assert runtime.calls == 1
+    assert db.query(ProviderUsageObservation).filter_by(
+        attempt_id=attempt.id
+    ).count() == 1
 
     # A later idle snapshot is cumulative and may have increased after the
     # earlier idle point. Refresh it rather than freezing the first snapshot.
@@ -2210,6 +2216,9 @@ def test_abandoned_managed_agent_session_usage_is_reconciled_idempotently(worker
     db.expire_all()
     assert db.get(ExecutionAttempt, attempt.id).result["usage"]["list_cost_minor"] == 12
     assert db.get(Execution, execution.id).result["usage"]["list_cost_minor"] == 12
+    assert db.query(ProviderUsageObservation).filter_by(
+        attempt_id=attempt.id
+    ).count() == 2
     assert runtime.calls == 2
 
 
