@@ -44,6 +44,11 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_scenario_attempts", None)
     expected.pop("red_team_findings", None)
     expected.pop("provider_usage_observations", None)
+    # Provider spend tables have a dedicated additive RLS migration.
+    expected.pop("provider_spend_policies", None)
+    expected.pop("provider_spend_accounts", None)
+    expected.pop("provider_spend_reservations", None)
+    expected.pop("provider_spend_ledger_entries", None)
     # Operational alerts use their own additive workspace RLS migration.
     expected.pop("operational_alerts", None)
     # Session credentials are protected by a dedicated execution-bound insert policy
@@ -54,11 +59,12 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("orchestration_plan_delegations", None)
     # Requirement traceability was added by the later p3 migration, which has
     # its own FORCE-RLS policies; it is not part of the historical baseline.
-    expected.difference_update({
+    for table_name in (
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
-    })
+    ):
+        expected.pop(table_name, None)
     assert MIGRATION.ORG_TABLES == expected
 
 
