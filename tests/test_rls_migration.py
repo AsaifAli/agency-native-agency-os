@@ -485,3 +485,13 @@ def test_support_invoice_client_integrity_migration_preflights_and_adds_composit
     assert "fk_invoice_records_project_client_scope" in source
     assert "fk_onboardings_project_client_scope" in source
     assert "RAISE EXCEPTION" in source
+
+
+def test_lead_attribution_rls_is_workspace_scoped():
+    path = PATH.with_name("d8e0f2a4c6b8_scope_lead_attribution_rls_to_workspace.py")
+    source = path.read_text()
+    assert "DROP POLICY IF EXISTS tenant_isolation" in source
+    assert "user_has_workspace_access" in source
+    assert "user_has_org_access" not in source
+    assert "WITH CHECK" in source
+    assert "workspace_id" in source
