@@ -1023,9 +1023,23 @@ def update_onboarding_checklist_item(
     org_id: str, onboarding_id: str, checklist_item_id: str, body: OnboardingItemUpdate,
     db: Session = Depends(get_db), p: Principal = Depends(get_principal),
 ):
-    onboarding = db.query(ClientOnboarding).filter_by(id=onboarding_id, org_id=org_id).with_for_update().first()
+    onboarding = db.query(ClientOnboarding).filter_by(
+        id=onboarding_id, org_id=org_id,
+    ).with_for_update().first()
     if onboarding is None:
         raise HTTPException(404, "Onboarding not found")
+    if body.status == "waived":
+        _write_or_founder(org_id, onboarding.workspace_id, p, db)
+    else:
+        _write(org_id, onboarding.workspace_id, p, db)
+    if onboarding.status != "preparing":
+        raise HTTPException(409, "Checklist is locked after onboarding leaves preparation")
+    item = db.query(OnboardingChecklistItem).filter_by(
+        id=checklist_item_id, org_id=org_id, workspace_id=onboarding.workspace_id,
+        onboarding_id=onboarding.id,
+    ).with_for_update().first()
+    if item is None:
+        raise HTTPException(404, "Checklist item not found")
     try:
         safe_note, _ = sanitize_text(body.note.strip())
     except DataProtectionBlocked as exc:
@@ -1056,8 +1070,11 @@ def update_onboarding_checklist_item(
         item.waived_by = None
         item.waived_at = None
         item.completion_note = safe_note
-    _event(db, org_id, p.user.id, "delivery.onboarding_checklist_updated", "onboarding_checklist_item", item.id,
-           onboarding.workspace_id, {"status": item.status, "required": item.required})
+    _event(
+        db, org_id, p.user.id, "delivery.onboarding_checklist_updated",
+        "onboarding_checklist_item", item.id, onboarding.workspace_id,
+        {"status": item.status, "required": item.required},
+    )
     _outbox(
         db, org_id, onboarding.workspace_id, "delivery.onboarding_checklist_updated",
         "onboarding_checklist_item", item.id,
