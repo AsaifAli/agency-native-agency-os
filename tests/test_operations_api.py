@@ -1757,3 +1757,55 @@ def test_support_case_lifecycle_requires_resolution_evidence_and_audits_transiti
     events = [x["event_type"] for x in history.json()]
     assert "support.case_created" in events
     assert "support.case_status_changed" in events
+
+
+def test_support_case_assignment_requires_active_org_membership_and_workspace_grant(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-ASSIGNMENT")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Assignment test", "description": "Validate workspace-scoped assignment.",
+              "category": "request", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    db = client.session_factory()
+    try:
+        ungranted = User(email="ungranted-support@example.test", display_name="No Workspace Grant")
+        granted = User(email="granted-support@example.test", display_name="Workspace Member")
+        db.add_all([ungranted, granted])
+        db.flush()
+        db.add_all([
+            Membership(org_id=org, user_id=ungranted.id, role=Role.operator),
+            Membership(org_id=org, user_id=granted.id, role=Role.operator),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=granted.id, granted_by=client.user_id),
+        ])
+        db.commit()
+        ungranted_id, granted_id = ungranted.id, granted.id
+    finally:
+        db.close()
+
+    denied = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": ungranted_id},
+    )
+    assert denied.status_code == 422
+
+    assigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": granted_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["assigned_to_user_id"] == granted_id
+
+    unassigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": None},
+    )
+    assert unassigned.status_code == 200, unassigned.text
+    assert unassigned.json()["assigned_to_user_id"] is None
