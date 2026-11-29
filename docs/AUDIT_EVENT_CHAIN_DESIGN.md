@@ -202,3 +202,12 @@ For each organization, the adapter must enforce:
 - The ordering decision and conditional object creation must be one atomic provider operation or transaction, protected against concurrent writers.
 
 The current repository defines this contract and exercises it with a synthetic in-memory test double. It does not yet include a production adapter, so atomic ordering against concurrent independent writers is not implemented or proven. Do not enable checkpoint production until a selected provider can demonstrate these semantics with concurrency and failure-injection tests.
+
+
+### Trusted checkpoint key registry contract
+
+Checkpoint verification can now accept an independently protected key registry. The registry resolves a key ID to immutable metadata: signature algorithm, SHA-256 public-key fingerprint, validity window, and lifecycle state (`active`, `retired`, or `revoked`). The verifier receives the registry fingerprint and must verify using that exact key material; resolving a key by ID independently without checking the fingerprint is not conforming.
+
+Lifecycle policy is explicit: active keys are accepted only inside their validity window; routine retirement preserves historical verification for records created no later than retirement; administrative revocation rejects all records; compromise revocation rejects records created at or after the recorded compromise boundary while retaining pre-boundary historical verification. Unknown keys, algorithm mismatch, and out-of-window timestamps fail closed. Registry outages are reported separately as verification unavailable. Retired public keys and their metadata must remain available for the full checkpoint-retention period.
+
+The repository currently provides the metadata contract, lifecycle policy, and synthetic tests. It does not include a production registry, immutable public-key archive, or KMS-backed verifier. Callers must pass the independent registry to checkpoint persistence and verification, or use a verifier adapter that enforces the identical policy and fingerprint binding. The optional no-registry path exists for isolated contract tests and must not be used for production verification.
