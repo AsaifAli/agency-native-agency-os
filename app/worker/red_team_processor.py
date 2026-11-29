@@ -75,10 +75,11 @@ def process_one_red_team_attempt(
     retry budget. Claim and completion use separate transactions so no
     database transaction is held while an adapter executes.
     """
+    trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
     # Do not lease or finalize work until a reviewed scenario runner and
     # evidence writer are registered. Leaving attempts queued is safer than
     # consuming their retry budget or recording a misleading not_tested result.
-    if not SCENARIO_RUNNERS:
+    if not trusted_runners or evidence_storage is None:
         return False
 
     with session_factory() as db:
@@ -90,10 +91,6 @@ def process_one_red_team_attempt(
         scope = _load_authorized_scope(db, capability)
         db.commit()
 
-    trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
-    # Do not invoke an adapter if its evidence cannot be durably verified.
-    if evidence_storage is None:
-        trusted_runners = {}
     assessment_result = execute_assessment(scope, runners=trusted_runners)
     scenario_result = assessment_result.results[0]
     evidence_references = []
