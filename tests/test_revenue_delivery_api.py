@@ -793,3 +793,85 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run(client):
         },
     )
     assert wrong_scope.status_code == 404
+
+
+def test_revenue_pipeline_summary_is_workspace_scoped_and_currency_safe(client):
+    org, ws = client.org_id, client.ws_id
+    for company, source, stage in [
+        ("Northstar Analytics", "website", "converted"),
+        ("Bluebird Systems", "referral", "new"),
+        ("Cedar Labs", "website", "qualified"),
+    ]:
+        created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+            "workspace_id": ws, "company_name": company, "source": source,
+        })
+        assert created.status_code == 201, created.text
+        if stage != "new":
+            changed = client.patch(
+                f"/v1/orgs/{org}/leads/{created.json()['id']}",
+                headers=auth(), json={"stage": stage},
+            )
+            assert changed.status_code == 200, changed.text
+
+    created_opportunities = []
+    for title, amount, currency, probability in [
+        ("Open INR deal", 1_000_000, "INR", 50),
+        ("Won INR deal", 2_000_000, "INR", 50),
+        ("Lost INR deal", 3_000_000, "INR", 20),
+        ("Open USD deal", 1_000, "USD", 20),
+    ]:
+        created = client.post(f"/v1/orgs/{org}/opportunities", headers=auth(), json={
+            "workspace_id": ws, "title": title, "amount_minor": amount,
+            "currency": currency, "probability": probability,
+        })
+        assert created.status_code == 201, created.text
+        created_opportunities.append((created.json()["id"], title))
+
+    for opportunity_id, title in created_opportunities:
+        if title.startswith("Won"):
+            stage = "won"
+        elif title.startswith("Lost"):
+            stage = "lost"
+        else:
+            continue
+        changed = client.patch(
+            f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+            headers=auth(), json={"stage": stage},
+        )
+        assert changed.status_code == 200, changed.text
+
+    summary = client.get(
+        f"/v1/orgs/{org}/revenue/pipeline-summary?workspace_id={ws}",
+        headers=auth(),
+    )
+    assert summary.status_code == 200, summary.text
+    payload = summary.json()
+    assert payload["leads"] == {
+        "total": 3,
+        "converted": 1,
+        "conversion_rate_percent": 33.33,
+        "by_stage": {"converted": 1, "new": 1, "qualified": 1},
+        "by_source": {"website": 2, "referral": 1},
+    }
+    assert payload["opportunities"]["total"] == 4
+    assert payload["opportunities"]["won"] == 1
+    assert payload["opportunities"]["lost"] == 1
+    assert payload["opportunities"]["closed_win_rate_percent"] == 50.0
+    assert payload["opportunities"]["by_currency"]["INR"] == {
+        "open_pipeline_minor": 1_000_000,
+        "weighted_open_pipeline_minor": 500_000,
+        "won_amount_minor": 2_000_000,
+        "lost_amount_minor": 3_000_000,
+    }
+    assert payload["opportunities"]["by_currency"]["USD"] == {
+        "open_pipeline_minor": 1_000,
+        "weighted_open_pipeline_minor": 200,
+        "won_amount_minor": 0,
+        "lost_amount_minor": 0,
+    }
+
+    foreign_workspace = client.get(
+        f"/v1/orgs/{org}/revenue/pipeline-summary?workspace_id={client.other_ws_id}",
+        headers=auth(),
+    )
+    assert foreign_workspace.status_code == 404
