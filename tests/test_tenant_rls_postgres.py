@@ -654,3 +654,66 @@ def test_artifact_rls_enforces_exact_workspace_grants_for_all_operations():
             db.commit()
         app_engine.dispose()
         admin_engine.dispose()
+
+
+def test_founder_authority_uses_scoped_definer_function_without_direct_table_read():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    org = Organization(name=f"Founder predicate {suffix}")
+    user = User(email=f"founder-predicate-{suffix}@example.test", active=True)
+    try:
+        with Admin() as db:
+            db.add_all([org, user])
+            db.flush()
+            db.add_all([
+                Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+                FounderAuthority(
+                    org_id=org.id,
+                    user_id=user.id,
+                    grant_source="test_fixture",
+                    active=True,
+                ),
+            ])
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user.id)
+            assert has_founder_authority(db, org.id, user.id) is True
+            assert has_founder_authority(db, org.id, "not-the-authenticated-user") is False
+            with pytest.raises(DBAPIError):
+                db.query(FounderAuthority).filter_by(
+                    org_id=org.id, user_id=user.id
+                ).one()
+            db.rollback()
+
+        with Admin() as db:
+            grant = db.query(FounderAuthority).filter_by(
+                org_id=org.id, user_id=user.id
+            ).one()
+            grant.active = False
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user.id)
+            assert has_founder_authority(db, org.id, user.id) is False
+            db.commit()
+    finally:
+        with Admin() as db:
+            db.query(FounderAuthority).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Membership).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Organization).filter_by(id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(User).filter_by(id=user.id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()
