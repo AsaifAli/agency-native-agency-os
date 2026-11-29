@@ -12,7 +12,11 @@ from authlib.integrations.starlette_client import OAuth
 from app.config import settings
 from app.db import set_rls_context
 from app.models import Membership, User
-from app.user_identity import get_user_by_email, get_user_by_oidc_subject
+from app.user_identity import (
+    bind_user_oidc_identity,
+    get_user_by_email,
+    get_user_by_oidc_subject,
+)
 
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -76,9 +80,8 @@ def link_provisioned_user(db: Session, issuer: str, subject: str, email: str) ->
         user = get_user_by_email(db, email, for_update=True)
         if user is None or not user.active or user.oidc_subject or user.oidc_issuer:
             raise HTTPException(status_code=403, detail="This identity is not provisioned for Agency OS")
-        user.oidc_issuer = issuer
-        user.oidc_subject = subject
-        db.flush()
+        if not bind_user_oidc_identity(db, user, issuer, subject):
+            raise HTTPException(status_code=403, detail="This identity is no longer available for linking")
 
     # The OIDC assertion has already been verified by the callback. Establish
     # the matched user's transaction-local identity before checking membership;
