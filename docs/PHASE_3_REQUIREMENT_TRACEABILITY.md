@@ -1,6 +1,6 @@
 # Phase 3.1 — Requirement Traceability Design
 
-**Status:** design baseline; implementation not yet merged  
+**Status:** schema/model layer committed to main; local migration and PostgreSQL validation pending; API layer not implemented  
 **Scope:** internal Delivery Engine only  
 **Authority:** workspace-scoped project records; founder retains release authority
 
@@ -135,7 +135,7 @@ A requirement revision invalidates any verification claim associated with an ear
 
 ## Repository integration notes verified against main (2026-11-29)
 
-- The current migration graph test asserts exactly one Alembic head: `d2e4f6a8b0c1`. A P3.1 migration must use this as its parent only after rechecking the head at implementation time.
+- The schema migration `p3a1b2c3d4e5` descends from the verified prior head `f6a8c0e2b4d6`; the expected new single head is `p3a1b2c3d4e5`.
 - `migrations/env.py` imports `app.domain_models` and `app.models` before exposing `Base.metadata`; adding a model in a new module requires explicitly importing that module there.
 - `app.db.REQUIRED_RLS_TABLES` is a closed inventory. Any new tenant table must be added there and covered by the model-inventory test.
 - Existing QA route pattern is in `app/qa_routes.py`: `_authorize` enforces membership, role and workspace grant; project/task references are independently loaded with org/workspace filters; user-authored text passes through `sanitize_text`; audit events are written before commit.
@@ -143,4 +143,4 @@ A requirement revision invalidates any verification claim associated with an ear
 - `EvaluationRun.evidence_trust` currently defaults to `self_reported`; the migration `x4c8d1e6f902` explicitly documents that ordinary API runs are not trusted runner attestations. P3.1 must preserve that boundary.
 - The current main branch has a dedicated artifact-evidence migration whose downgrade intentionally refuses to discard integrity metadata. Requirement revision history should follow the same fail-safe posture rather than silently discarding history.
 
-These are integration findings, not an implementation claim. No P3.1 migration or runtime code is included in this commit.
+Schema/model implementation now exists on main in `app/models.py`, `app/domain_models.py`, `app/db.py`, and migration `p3a1b2c3d4e5`. The migration adds composite project/task/evaluation keys, FORCE RLS policies, and an append-only revision trigger. This remains unverified until local focused tests and PostgreSQL 16 migration/RLS tests pass. No P3.1 API routes or service behavior are implemented yet.
