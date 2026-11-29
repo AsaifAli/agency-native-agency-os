@@ -123,7 +123,7 @@ REQUIRED_RLS_TABLES = frozenset({
     "outbound_senders", "outbox_events", "operational_alerts", "outreach_drafts", "outcome_measurements", "payment_receipts",
     "project_costs", "project_outcomes", "projects", "proposals",
     "project_requirements", "project_requirement_revisions", "requirement_task_links",
-    "requirement_qa_issue_links", "requirement_evaluation_links", "provider_usage_observations", "qa_issues",
+    "requirement_qa_issue_links", "requirement_evaluation_links", "provider_usage_observations", "provider_spend_policies", "provider_spend_accounts", "provider_spend_reservations", "provider_spend_ledger_entries", "qa_issues",
     "red_team_assessments", "red_team_scenario_attempts", "red_team_findings", "support_cases", "support_case_messages", "retainer_service_periods",
     "scope_change_requests", "service_offerings", "service_playbooks", "tasks",
     "time_entries", "tool_invocations", "workforce_capabilities",
