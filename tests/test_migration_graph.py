@@ -264,6 +264,17 @@ def test_red_team_completion_sql_hardening_follows_completion_rpc():
     assert script.get_heads() == ["ab2d4f6a8c0e"]
 
 
+
+
+def test_audit_event_chain_follows_canonical_recording_consent_revision():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    audit_chain = script.get_revision("c5e7a9b1d3f5")
+    assert audit_chain.down_revision == "aa2b3c4d5e6f"
+    assert _is_ancestor(script, "aa2b3c4d5e6f", "c5e7a9b1d3f5")
+    assert script.get_heads() == ["ab2d4f6a8c0e"]
+
 def test_worker_maintenance_migration_has_a_unique_revision_id():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
@@ -278,7 +289,7 @@ def test_final_migration_merge_joins_all_three_independent_heads():
 
     merge = script.get_revision("ab2d4f6a8c0e")
     assert set(_revision_parents(merge)) == {
-        "aa2b3c4d5e6f",
+        "c5e7a9b1d3f5",
         "aa1c3e5f7b9d",
         "b3e5f7a9c1d2",
     }
