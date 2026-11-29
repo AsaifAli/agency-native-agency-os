@@ -67,7 +67,12 @@ def upgrade() -> None:
               AND ctx.transaction_id = txid_current()
               AND cap.invalidated_at IS NULL
               AND cap.expires_at > clock_timestamp()
-              AND cap.worker_id = ctx.worker_id;
+              AND cap.worker_id = ctx.worker_id
+              AND cap.org_id = ctx.org_id
+              AND cap.workspace_id = ctx.workspace_id
+              AND agency_os_private.worker_has_workspace_context(
+                  ctx.org_id, ctx.workspace_id
+              );
 
             IF NOT FOUND OR active_worker_id IS NULL THEN
                 RAISE EXCEPTION 'active workspace maintenance capability required'
@@ -76,31 +81,33 @@ def upgrade() -> None:
 
             SELECT event.*
             INTO delivery
-            FROM public.outbox_events AS event
+            FROM public.outbox_events AS outbox_row
             JOIN agency_os_private.worker_workspace_transaction_context AS ctx
               ON ctx.backend_pid = pg_backend_pid()
              AND ctx.transaction_id = txid_current()
-             AND ctx.org_id = event.org_id
-             AND ctx.workspace_id = event.workspace_id
-            WHERE event.id = p_outbox_event_id
-              AND event.status = 'processing'
-              AND event.claimed_by = active_worker_id
-              AND event.attempts = p_attempt
-              AND event.lease_expires_at IS NOT NULL
+             AND ctx.org_id = outbox_row.org_id
+             AND ctx.workspace_id = outbox_row.workspace_id
+            WHERE outbox_row.id = p_outbox_event_id
+              AND outbox_row.status = 'processing'
+              AND outbox_row.claimed_by = active_worker_id
+              AND outbox_row.attempts = p_attempt
+              AND outbox_row.lease_expires_at IS NOT NULL
               AND event.lease_expires_at > clock_timestamp()
-              AND event.aggregate_type = 'artifact'
-              AND event.event_type IN (
+              AND outbox_row.aggregate_type = 'artifact'
+              AND outbox_row.event_type IN (
                   'artifact.store.requested',
                   'artifact.scan.requested',
                   'artifact.delete.requested'
               )
-              AND event.schema_version = 1
-            FOR SHARE OF event;
+              AND outbox_row.schema_version = 1
+            FOR SHARE OF outbox_row;
 
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'active artifact outbox delivery lease required'
                     USING ERRCODE = '42501';
             END IF;
+
+            delivery := outbox_row;
 
             operation_name := CASE delivery.event_type
                 WHEN 'artifact.store.requested' THEN 'store'
