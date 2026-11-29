@@ -84,15 +84,22 @@ def _next_workspace_fixture_ids(db):
 
         first = successor(previous)
         second = successor(first)
-        return first, second, previous
+    else:
+        first, second = prefix + "0", prefix + "1"
 
-    first, second = prefix + "0", prefix + "1"
     if len(first) != 36 or len(second) != 36:
         raise AssertionError("Workspace fixture IDs must be exactly 36 characters")
-    if db.execute(
-        text("SELECT :first_id < :second_id"),
-        {"first_id": first, "second_id": second},
-    ).scalar_one() is not True:
+    if previous is None:
+        ordered = db.execute(
+            text("SELECT :first_id < :second_id"),
+            {"first_id": first, "second_id": second},
+        ).scalar_one()
+    else:
+        ordered = db.execute(
+            text("SELECT :cursor_id < :first_id AND :first_id < :second_id"),
+            {"cursor_id": previous, "first_id": first, "second_id": second},
+        ).scalar_one()
+    if ordered is not True:
         raise AssertionError("Database collation does not order fixture workspace IDs")
     return first, second, previous
 
