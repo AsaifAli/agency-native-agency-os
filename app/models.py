@@ -285,6 +285,10 @@ class Task(Base):
     __tablename__ = "tasks"
     __table_args__ = (
         Index("uq_task_scope_id", "org_id", "workspace_id", "id", unique=True),
+        UniqueConstraint(
+            "org_id", "workspace_id", "milestone_id", "id",
+            name="uq_tasks_scope_milestone_id",
+        ),
         Index("ix_task_org_workspace_status", "org_id", "workspace_id", "status"),
         Index("ix_task_org_workspace_milestone", "org_id", "workspace_id", "milestone_id"),
         ForeignKeyConstraint(
@@ -620,6 +624,10 @@ class EvaluationRun(Base):
     __tablename__ = "evaluation_runs"
     __table_args__ = (
         Index("uq_evaluation_runs_scope_id", "org_id", "workspace_id", "id", unique=True),
+        UniqueConstraint(
+            "org_id", "workspace_id", "id", "task_id",
+            name="uq_evaluation_runs_scope_task",
+        ),
         Index("ix_eval_org_workspace_created", "org_id", "workspace_id", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
