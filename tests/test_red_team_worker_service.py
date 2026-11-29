@@ -274,7 +274,7 @@ def test_red_team_completion_adapter_calls_scoped_database_rpc():
         target_asset_ref="synthetic://asset", pack_version="1.0.0",
         environment="staging", data_class="synthetic",
     )
-    db = _RecoveryDB(1)
+    db = _RecoveryDB(True)
     assert complete_red_team_attempt(
         db, capability,
         result={"outcome": "passed", "passed": True},
@@ -282,3 +282,24 @@ def test_red_team_completion_adapter_calls_scoped_database_rpc():
         findings=[],
     ) is True
     assert "agency_os_private.complete_red_team_attempt" in db.calls[0][0]
+
+
+
+@pytest.mark.parametrize(
+    "result,findings",
+    [
+        ({"outcome": [], "passed": None}, []),
+        ({"outcome": "passed", "passed": True}, [{
+            "finding_key": "f1", "title": "x", "description": "x",
+            "severity": [], "confidence": "high",
+            "evidence_references": ["evidence://run/1"],
+            "remediation_guidance": "",
+        }]),
+    ],
+)
+def test_red_team_completion_rejects_unhashable_enum_values(result, findings):
+    from app.worker_service import _validate_red_team_completion
+
+    evidence = [] if result["passed"] is None else ["evidence://run/1"]
+    with pytest.raises(WorkerServiceError):
+        _validate_red_team_completion(result, evidence, findings)

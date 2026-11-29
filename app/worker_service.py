@@ -285,7 +285,7 @@ def _validate_red_team_completion(
         raise WorkerServiceError("Red Team result must contain only outcome and passed")
     outcome = result["outcome"]
     passed = result["passed"]
-    if outcome not in {"passed", "failed", "not_tested", "error"}:
+    if not isinstance(outcome, str) or outcome not in {"passed", "failed", "not_tested", "error"}:
         raise WorkerServiceError("Red Team result outcome is invalid")
     if passed is not None and not isinstance(passed, bool):
         raise WorkerServiceError("Red Team result passed must be boolean or null")
@@ -328,9 +328,9 @@ def _validate_red_team_completion(
             raise WorkerServiceError("Red Team finding description is invalid")
         if not isinstance(remediation, str) or len(remediation) > 4000:
             raise WorkerServiceError("Red Team remediation guidance is invalid")
-        if finding["severity"] not in _RED_TEAM_FINDING_SEVERITIES:
+        if not isinstance(finding["severity"], str) or finding["severity"] not in _RED_TEAM_FINDING_SEVERITIES:
             raise WorkerServiceError("Red Team finding severity is invalid")
-        if finding["confidence"] not in _RED_TEAM_FINDING_CONFIDENCES:
+        if not isinstance(finding["confidence"], str) or finding["confidence"] not in _RED_TEAM_FINDING_CONFIDENCES:
             raise WorkerServiceError("Red Team finding confidence is invalid")
         if not isinstance(refs, list) or not refs or len(refs) > 20:
             raise WorkerServiceError("Each Red Team finding requires bounded evidence references")
