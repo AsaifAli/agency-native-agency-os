@@ -23,7 +23,7 @@ class CallSession(Base):
         CheckConstraint("status IN ('planned','queued','ringing','in_progress','completed','failed','cancelled')", name="ck_call_status"),
         CheckConstraint("duration_seconds IS NULL OR duration_seconds >= 0", name="ck_call_duration_nonnegative"),
         CheckConstraint(
-            "recording_consent IN ('not_requested','granted','declined','withdrawn')",
+            "recording_consent IN ('not_requested','pending','granted','declined','withdrawn')",
             name="ck_call_recording_consent_status",
         ),
         CheckConstraint(
