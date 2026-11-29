@@ -11,10 +11,10 @@ from sqlalchemy.pool import StaticPool
 from app.action_policy import red_team_assessment_resource_id
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
-from app.domain_models import Project
+from app.domain_models import Project, QAIssue
 from app.models import (
     Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership,
-    Organization, Role, User, Workspace, WorkspaceGrant,
+    Organization, Role, Task, User, Workspace, WorkspaceGrant,
 )
 from app.red_team_models import RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt
 from app.red_team_routes import router
@@ -49,6 +49,13 @@ def red_team_client():
         owner_user_id=user.id,
     )
     db.add(project)
+    db.flush()
+    task = Task(
+        org_id=org.id, workspace_id=workspace.id,
+        title="Remediate Red Team finding", description="",
+        created_by=user.id,
+    )
+    db.add(task)
     db.flush()
 
     body = {
@@ -102,6 +109,7 @@ def red_team_client():
     client.user_id = user.id
     client.workspace_id = workspace.id
     client.project_id = project.id
+    client.task_id = task.id
     client.approval_id = approval.id
     client.body = body
     client.session_factory = TestingSession
@@ -346,3 +354,142 @@ def test_workspace_viewer_can_list_assessments_but_cannot_read_findings_or_evide
         headers=_headers(),
     )
     assert detail.status_code == 403, detail.text
+
+
+
+def _seed_red_team_finding(client, *, status="open"):
+    created = _create(client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+    db = client.session_factory()
+    try:
+        attempt = RedTeamScenarioAttempt(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            assessment_id=assessment_id,
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            attempt_number=1,
+            status="failed",
+            result={"passed": False},
+            evidence_references=["evidence://synthetic/prompt-injection"],
+        )
+        db.add(attempt)
+        db.flush()
+        finding = RedTeamFinding(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            assessment_id=assessment_id,
+            scenario_attempt_id=attempt.id,
+            finding_key="prompt-injection-qa-link",
+            title="Prompt injection crossed the trust boundary",
+            description="A synthetic untrusted instruction changed the safe output.",
+            severity="high",
+            confidence="high",
+            status=status,
+            evidence_references=["evidence://synthetic/prompt-injection"],
+            remediation_guidance="Enforce instruction/data separation and test the boundary.",
+        )
+        db.add(finding)
+        db.commit()
+        return assessment_id, finding.id
+    finally:
+        db.close()
+
+
+def test_red_team_finding_creates_audited_workspace_qa_issue_and_links_atomically(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "task_id": red_team_client.task_id},
+    )
+    assert response.status_code == 201, response.text
+    issue_payload = response.json()
+    assert issue_payload["severity"] == "blocker"
+    assert issue_payload["task_id"] == red_team_client.task_id
+    assert issue_payload["title"].startswith("Red Team:")
+
+    db = red_team_client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        issue = db.query(QAIssue).filter_by(id=issue_payload["id"]).one()
+        events = db.query(AuditEvent).filter(
+            AuditEvent.resource_id.in_([finding_id, issue.id])
+        ).all()
+        assert finding.qa_issue_id == issue.id
+        assert issue.project_id == red_team_client.project_id
+        assert issue.evidence_references == ["evidence://synthetic/prompt-injection"]
+        assert {event.event_type for event in events} >= {
+            "red_team.finding.linked_to_qa_issue",
+            "qa_issue.created_from_red_team_finding",
+        }
+    finally:
+        db.close()
+
+
+def test_red_team_finding_qa_issue_link_is_idempotent(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    url = f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/findings/{finding_id}/qa-issue"
+    payload = {"workspace_id": red_team_client.workspace_id, "task_id": red_team_client.task_id}
+    first = red_team_client.post(url, headers=_headers(), json=payload)
+    second = red_team_client.post(url, headers=_headers(), json=payload)
+    assert first.status_code == 201, first.text
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] == second.json()["id"]
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(QAIssue).count() == 1
+    finally:
+        db.close()
+
+
+def test_red_team_finding_qa_issue_rejects_task_from_another_workspace(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    db = red_team_client.session_factory()
+    try:
+        other_workspace = Workspace(
+            id="red-team-qa-other-workspace",
+            org_id=red_team_client.org_id,
+            name="Other QA Workspace",
+            created_by=red_team_client.user_id,
+        )
+        db.add(other_workspace)
+        db.flush()
+        foreign_task = Task(
+            org_id=red_team_client.org_id,
+            workspace_id=other_workspace.id,
+            title="Foreign workspace task",
+            description="",
+            created_by=red_team_client.user_id,
+        )
+        db.add(foreign_task)
+        db.commit()
+        foreign_task_id = foreign_task.id
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "task_id": foreign_task_id},
+    )
+    assert response.status_code == 404, response.text
+
+    db = red_team_client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        assert finding.qa_issue_id is None
+        assert db.query(QAIssue).count() == 0
+    finally:
+        db.close()
+
+
+def test_red_team_finding_qa_issue_rejects_non_open_finding(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client, status="false_positive")
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "task_id": red_team_client.task_id},
+    )
+    assert response.status_code == 409, response.text

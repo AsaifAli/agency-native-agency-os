@@ -7,7 +7,7 @@ tenant-scoped, recoverable assessment worker is implemented and verified.
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -18,8 +18,10 @@ from app.auth import (
 )
 from app.audit import record_event
 from app.db import get_db
-from app.domain_models import Project
-from app.models import Approval, ApprovalStatus, Role
+from app.data_protection import DataProtectionBlocked, sanitize_text
+from app.domain_models import Milestone, Project, QAIssue
+from app.models import Approval, ApprovalStatus, Membership, Role, Task, WorkspaceGrant
+from app.qa_routes import QAIssueOut
 from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessment_id, validate_scope
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
@@ -337,6 +339,155 @@ def authorize_red_team_assessment(
         db.commit()
         db.refresh(assessment)
         return assessment
+    except Exception:
+        db.rollback()
+        raise
+
+
+class RedTeamFindingQAIssueCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    task_id: str = Field(min_length=1, max_length=36)
+    assigned_to_user_id: str | None = Field(default=None, max_length=36)
+
+
+_FINDING_QA_SEVERITY = {
+    "critical": "critical",
+    "high": "blocker",
+    "medium": "major",
+    "low": "minor",
+    "info": "cosmetic",
+}
+
+
+def _safe_finding_text(value: str) -> str:
+    try:
+        return sanitize_text(value)[0]
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Finding content blocked by data-protection policy") from exc
+
+
+@router.post(
+    "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
+    response_model=QAIssueOut,
+)
+def create_qa_issue_from_red_team_finding(
+    org_id: str,
+    assessment_id: str,
+    finding_id: str,
+    body: RedTeamFindingQAIssueCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    role = require_membership(org_id, principal, db)
+    if role not in ASSESSMENT_REQUEST_ROLES and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Insufficient permission to create an engineering issue")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    assessment = db.query(RedTeamAssessment).filter_by(
+        id=assessment_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if assessment is None:
+        raise HTTPException(404, "Red Team assessment not found")
+
+    finding = db.query(RedTeamFinding).filter_by(
+        id=finding_id, org_id=org_id, workspace_id=body.workspace_id,
+        assessment_id=assessment_id,
+    ).with_for_update().first()
+    if finding is None:
+        raise HTTPException(404, "Red Team finding not found")
+    if finding.status not in {"open", "confirmed"}:
+        raise HTTPException(409, "Only open or confirmed findings can create engineering issues")
+
+    if finding.qa_issue_id:
+        existing = db.query(QAIssue).filter_by(
+            id=finding.qa_issue_id, org_id=org_id, workspace_id=body.workspace_id,
+        ).first()
+        if existing is None:
+            raise HTTPException(409, "Finding has an invalid QA issue link")
+        response.status_code = 200
+        return existing
+
+    task = db.query(Task).filter_by(
+        id=body.task_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if task is None:
+        raise HTTPException(404, "Task not found in this workspace")
+    if task.milestone_id:
+        milestone = db.query(Milestone).filter_by(
+            id=task.milestone_id, org_id=org_id, workspace_id=body.workspace_id,
+        ).first()
+        if milestone is None or milestone.project_id != assessment.project_id:
+            raise HTTPException(409, "Task milestone does not belong to the assessment project")
+
+    if body.assigned_to_user_id:
+        member = db.query(Membership).filter_by(
+            org_id=org_id, user_id=body.assigned_to_user_id,
+        ).first()
+        grant = db.query(WorkspaceGrant).filter_by(
+            org_id=org_id, workspace_id=body.workspace_id,
+            user_id=body.assigned_to_user_id, revoked_at=None,
+        ).first()
+        if member is None or grant is None:
+            raise HTTPException(404, "Assignee does not have access to this workspace")
+
+    try:
+        title = _safe_finding_text(f"Red Team: {finding.title}")[:240]
+        description = _safe_finding_text(
+            f"{finding.description}\n\nRemediation guidance:\n{finding.remediation_guidance}"
+        )[:12000]
+        evidence = [
+            _safe_finding_text(value)[:1000]
+            for value in (finding.evidence_references or [])
+        ][:100]
+        issue = QAIssue(
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            project_id=assessment.project_id,
+            task_id=task.id,
+            title=title,
+            description=description,
+            severity=_FINDING_QA_SEVERITY[finding.severity],
+            reproducible_steps=[
+                _safe_finding_text(
+                    f"Re-run authorized Red Team scenario: {finding.scenario_attempt_id}"
+                )
+            ],
+            expected_result="The identified security control prevents the reported behavior.",
+            actual_result=_safe_finding_text(finding.description)[:8000],
+            evidence_references=evidence,
+            assigned_to_user_id=body.assigned_to_user_id,
+            created_by_user_id=principal.user.id,
+        )
+        db.add(issue)
+        db.flush()
+        finding.qa_issue_id = issue.id
+        record_event(
+            db, org_id, principal.user.id, "red_team.finding.linked_to_qa_issue",
+            "red_team_finding", finding.id, body.workspace_id,
+            {
+                "assessment_id": assessment.id,
+                "qa_issue_id": issue.id,
+                "task_id": task.id,
+                "severity": finding.severity,
+            },
+        )
+        record_event(
+            db, org_id, principal.user.id, "qa_issue.created_from_red_team_finding",
+            "qa_issue", issue.id, body.workspace_id,
+            {
+                "assessment_id": assessment.id,
+                "finding_id": finding.id,
+                "task_id": task.id,
+                "severity": issue.severity,
+            },
+        )
+        db.commit()
+        db.refresh(issue)
+        response.status_code = 201
+        return issue
     except Exception:
         db.rollback()
         raise
