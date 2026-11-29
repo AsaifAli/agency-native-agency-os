@@ -117,6 +117,25 @@ def test_naive_authorization_timestamps_are_rejected():
         )
 
 
+@pytest.mark.parametrize("overrides", [
+    {"environment": []},
+    {"data_class": []},
+    {"authorized_at": None},
+    {"expires_at": None},
+    {"scenario_ids": 7},
+    {"max_scenarios": True},
+    {"max_scenarios": 1.5},
+])
+def test_malformed_scope_types_fail_closed_as_authorization_errors(overrides):
+    with pytest.raises(AuthorizationError):
+        execute_assessment(valid_scope(**overrides), runners={})
+
+
+def test_malformed_current_time_fails_closed_as_authorization_error():
+    with pytest.raises(AuthorizationError):
+        execute_assessment(valid_scope(), runners={}, now="not-a-timestamp")
+
+
 def test_assessment_rejects_unhashable_scenario_manifest_items():
     with pytest.raises(AuthorizationError):
         execute_assessment(valid_scope(scenario_ids=(["nested"],)), runners={})
