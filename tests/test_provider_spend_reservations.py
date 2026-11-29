@@ -7,6 +7,9 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
 from app.execution_service import create_execution
+# Register Delivery-domain tables (including milestones) before Base.metadata.create_all.
+import app.domain_models  # noqa: F401
+
 from app.models import (
     Agent, DataClass, Organization, ProviderSpendAccount,
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
