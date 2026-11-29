@@ -25,7 +25,7 @@ from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
     AuditEvent, ProviderUsageObservation,
 )
-from app.security_models import AgentSession, MachineIdentity
+from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.workforce_models import (
     Delegation, OrchestrationPlanDraft, WorkforceCapability, WorkforceMember,
 )
@@ -800,6 +800,34 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             visible_sessions = db.query(AgentSession.id).all()
             assert [row[0] for row in visible_sessions] == [replacement_session.id]
             assert replacement_session.id != unrelated_session_id
+
+            # An invocation must bind both the active session and the
+            # machine identity for this execution.
+            db.commit()
+            with Admin() as admin:
+                mismatched_invocation = ToolInvocation(
+                    org_id=capability.org_id, workspace_id=capability.workspace_id,
+                    machine_identity_id=identity_a_other_id,
+                    session_id=replacement_session.id,
+                    tool_key="test.synthetic", tool_version="1",
+                    idempotency_key=f"worker-mismatch-{suffix}",
+                    request_hash="4" * 64, request_payload={"synthetic": True},
+                    result={"ok": True}, status="succeeded",
+                )
+                admin.add(mismatched_invocation)
+                admin.commit()
+            valid_invocation = ToolInvocation(
+                org_id=capability.org_id, workspace_id=capability.workspace_id,
+                machine_identity_id=identity_a_id, session_id=replacement_session.id,
+                tool_key="test.synthetic", tool_version="1",
+                idempotency_key=f"worker-valid-{suffix}",
+                request_hash="5" * 64, request_payload={"synthetic": True},
+                result={"ok": True}, status="succeeded",
+            )
+            db.add(valid_invocation)
+            db.flush()
+            visible_invocations = db.query(ToolInvocation.id).all()
+            assert [row[0] for row in visible_invocations] == [valid_invocation.id]
 
             # The registered knowledge tool may read only approved public,
             # non-client workspace knowledge; RLS enforces this independently
