@@ -4,7 +4,7 @@
 
 The transactional outbox is the durable hand-off between committed OS state and asynchronous consumers. Delivery is at-least-once. A worker crash after an external side effect but before acknowledgement can cause redelivery; exactly-once external effects are not guaranteed.
 
-The handler registry is intentionally empty by default. Do not register a provider-facing handler until its idempotency, timeout, authorization, and reconciliation contract has been reviewed and tested. Generic dead-letter replay is not available and must remain disabled until replay safety is demonstrated.
+The handler registry includes one internal `operations.alert.lifecycle` sink. It validates an alert event whose workspace-scoped alert and audit records are already committed, then acknowledges the event without an external side effect. No provider-facing alert handler is registered. The optional n8n website-lead adapter is registered only when explicitly enabled. Do not register another provider-facing handler until its idempotency, timeout, authorization, and reconciliation contract has been reviewed and tested. Generic dead-letter replay is not available and must remain disabled until replay safety is demonstrated.
 
 The founder-only operational API exposes aggregate health and redacted dead-letter metadata. It does not expose event payloads, idempotency keys, aggregate identifiers, provider response bodies, or raw handler errors.
 
@@ -68,6 +68,6 @@ Never enforce a handler timeout by abandoning or killing a Python thread. The un
 
 - Durable internal operational alerts can be listed, reconciled and acknowledged through founder-only endpoints; no external alert-notification channel is configured by this runbook.
 - No generic DLQ replay or recovery endpoint is enabled.
-- No provider-facing outbox handler is registered by default.
+- No provider-facing alert-notification handler is registered. The internal alert lifecycle sink is the only always-registered handler; the n8n website-lead adapter remains opt-in.
 - Operational thresholds are defaults and have not been validated against a production SLO.
 - A warning response is observability, not proof that the underlying event can be safely replayed.
