@@ -937,7 +937,7 @@ def test_managed_agents_reconciles_ambiguous_vault_create_without_duplicate_post
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={"id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
         if req.method == "GET" and req.url.path == "/v1/environments/env_test":
-            return httpx.Response(200, json={"config": {"type": "cloud", "networking": {
+            return httpx.Response(200, json={"id": "env_test", "archived_at": None, "config": {"type": "cloud", "networking": {
                 "type": "limited", "allow_mcp_servers": False, "allowed_hosts": ["mcp.example.test"],
             }}})
         if req.method == "POST" and req.url.path == "/v1/vaults/vlt_test/credentials":
@@ -983,7 +983,7 @@ def test_managed_agents_rejects_mcp_environment_with_unrestricted_server_network
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={"id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
         if req.method == "GET" and req.url.path == "/v1/environments/env_test":
-            return httpx.Response(200, json={"config": {"type": "cloud", "networking": {
+            return httpx.Response(200, json={"id": "env_test", "archived_at": None, "config": {"type": "cloud", "networking": {
                 "type": "limited", "allow_mcp_servers": True, "allowed_hosts": ["mcp.example.test"],
             }}})
         return httpx.Response(404)
@@ -1016,7 +1016,7 @@ def test_managed_agents_reconciles_orphaned_vault_credential_and_never_creates_s
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={"id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
         if req.method == "GET" and req.url.path == "/v1/environments/env_test":
-            return httpx.Response(200, json={"config": {"type": "cloud", "networking": {
+            return httpx.Response(200, json={"id": "env_test", "archived_at": None, "config": {"type": "cloud", "networking": {
                 "type": "limited", "allow_mcp_servers": False, "allowed_hosts": ["mcp.example.test"],
             }}})
         if req.method == "GET" and req.url.path == "/v1/vaults/vlt_test/credentials":
