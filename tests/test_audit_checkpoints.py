@@ -823,3 +823,24 @@ def test_database_checkpoint_verification_rejects_unknown_key_before_database_re
             FakeVerifier(b"unit-test-only-secret"),
             key_registry=UnknownRegistry(),
         )
+
+
+def test_database_checkpoint_verification_fails_closed_on_registry_outage_before_database_read(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import CheckpointVerificationUnavailable, verify_checkpoint_against_database
+
+    def unexpected_read(*args, **kwargs):
+        raise AssertionError("database snapshot must not be read when key trust is unavailable")
+
+    class UnavailableRegistry:
+        def resolve(self, key_id):
+            raise TimeoutError("synthetic key registry outage")
+
+    monkeypatch.setattr(audit_chain, "read_audit_chain_checkpoint_snapshot", unexpected_read)
+    with pytest.raises(CheckpointVerificationUnavailable):
+        verify_checkpoint_against_database(
+            object(),
+            signed_record(),
+            FakeVerifier(b"unit-test-only-secret"),
+            key_registry=UnavailableRegistry(),
+        )
