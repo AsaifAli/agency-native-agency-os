@@ -29,8 +29,8 @@ The original worker cutover (`a7c2e9f4b1d6`) and workspace-grant follow-up (`b1c
 A forward-only migration, `ab1c2d3e4f56`, now restores the separate workspace capability only when PostgreSQL verifies the exact organization, workspace, worker identity, backend PID, transaction ID, expiry and revocation state. It updates the affected workspace-scoped RLS policies, the workspace and execution-attempt policies, and the organization metadata visibility predicate. It preserves these boundaries:
 
 - Execution-capability reads of `executions` remain bound to the exact leased execution ID; a workspace maintenance capability may inspect executions only within its exact workspace.
-- `outbox_events` worker access requires a non-null `workspace_id` and a valid execution or workspace-maintenance capability. This does not authorize organization-level checkpoint events.
-- Worker access to `machine_identities` remains denied by ordinary RLS and table privileges.
+- `outbox_events` worker access requires a non-null `workspace_id` and the exact workspace-maintenance capability. An execution-only lease cannot dispatch or inspect workspace outbox events, and this does not authorize organization-level checkpoint events.
+- `machine_identities` is visible to an execution worker only for the agent identity bound to its active execution (and, when present, that execution's linked session). A workspace-maintenance capability does not grant machine-identity access.
 - Organization metadata is not granted to the worker role; the organization RLS policy does not create a table grant.
 - Caller-controlled machine GUCs remain excluded from worker authorization.
 
