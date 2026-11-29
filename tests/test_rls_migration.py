@@ -52,7 +52,14 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # Orchestration plan links receive tenant scope in a later additive
     # migration; keep the original tenant-RLS revision immutable.
     expected.pop("orchestration_plan_delegations", None)
-    # Requirement traceability was added by the later p3 migration, which has\n    # its own FORCE-RLS policies; it is not part of the historical baseline.\n    expected.difference_update({\n        "project_requirements", "project_requirement_revisions",\n        "requirement_task_links", "requirement_qa_issue_links",\n        "requirement_evaluation_links",\n    })\n    assert MIGRATION.ORG_TABLES == expected
+    # Requirement traceability was added by the later p3 migration, which has
+    # its own FORCE-RLS policies; it is not part of the historical baseline.
+    expected.difference_update({
+        "project_requirements", "project_requirement_revisions",
+        "requirement_task_links", "requirement_qa_issue_links",
+        "requirement_evaluation_links",
+    })
+    assert MIGRATION.ORG_TABLES == expected
 
 
 def test_rls_migration_has_security_definer_membership_and_dedicated_roles():
@@ -104,6 +111,25 @@ def test_worker_followup_migration_removes_bypass_and_scopes_attempts():
     assert "NOINHERIT NOBYPASSRLS;" in role_bootstrap
     assert "ALTER ROLE agency_os_migrator" in role_bootstrap
     assert "NOINHERIT BYPASSRLS;" in role_bootstrap
+
+
+def test_requirement_traceability_migration_enforces_tenant_and_workspace_rls():
+    path = PATH.with_name("p3a1b2c3d4e5_project_requirement_traceability.py")
+    source = path.read_text()
+    from app.db import REQUIRED_RLS_TABLES
+
+    requirement_tables = {
+        "project_requirements", "project_requirement_revisions",
+        "requirement_task_links", "requirement_qa_issue_links",
+        "requirement_evaluation_links",
+    }
+    assert requirement_tables <= REQUIRED_RLS_TABLES
+    assert set(__import__("re").findall(r'"(project_requirements|project_requirement_revisions|requirement_task_links|requirement_qa_issue_links|requirement_evaluation_links)"', source)) == requirement_tables
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_org_access" in source
+    assert "agency_os.machine_org_id" in source
+    assert "agency_os.machine_workspace_id" in source
 
 
 def test_startup_rls_inventory_matches_all_migration_tables():
