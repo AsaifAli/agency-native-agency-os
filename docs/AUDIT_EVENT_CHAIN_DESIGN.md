@@ -17,11 +17,16 @@ The design does not claim to prevent a superuser from changing the live database
 
 ## Proposed event-chain format
 
-Maintain one independent monotonically increasing sequence per organization. Each event stores:
+Maintain one independent monotonically increasing sequence per organization in a companion ledger under `agency_os_private`, keyed to the immutable `audit_events.id`. Do **not** add or backfill hash columns on `audit_events`: its existing append-only trigger intentionally rejects UPDATE even from the non-superuser table owner, so rewriting historical audit rows would weaken an established invariant. The private chain-entry row stores:
 
+- `event_id` (unique FK to `public.audit_events.id`, with deletion restricted)
+- `org_id`
 - `chain_sequence BIGINT NOT NULL`
 - `previous_hash BYTEA NOT NULL` (32 bytes; genesis uses a fixed all-zero value)
 - `event_hash BYTEA NOT NULL` (32 bytes)
+- `serialization_version SMALLINT NOT NULL`
+
+A separate private per-organization head table stores the latest sequence and hash. Both tables are inaccessible to app/worker roles; a database trigger owns append and head advancement.
 
 The hash input is a versioned canonical serialization of the immutable event fields, sequence, and previous hash:
 
@@ -31,7 +36,7 @@ Canonicalization must be specified in code and migration tests, including UTC ti
 
 ## Database write boundary
 
-Use a private schema owned by the migration/security owner for per-organization chain heads and SECURITY DEFINER trigger functions. The event INSERT trigger must:
+Use the existing `agency_os_private` schema for chain entries, per-organization chain heads, and SECURITY DEFINER trigger functions. A trigger on `public.audit_events` INSERT appends the companion chain row and advances the head in the same transaction. The event trigger must:
 
 1. Ensure a head row exists for the event organization.
 2. Lock that organization’s head row with `SELECT ... FOR UPDATE`.
@@ -66,8 +71,10 @@ No cloud storage provider, KMS, key, or immutable-retention capability is assume
 
 ## Migration and operational safety
 
-- Use a forward-only migration; do not drop or rewrite existing audit events without a reviewed backfill.
-- Backfill historical events in deterministic per-organization order, with a documented tie-breaker for equal timestamps (event ID), and record the backfill boundary.
+- Use a forward-only migration; do not drop, update, or rewrite existing audit events.
+- Create the private companion tables, backfill chain entries for historical events in deterministic per-organization order (created_at, then event ID), and record the backfill boundary.
+- Prevent concurrent audit inserts during the backfill/trigger cutover with an explicit, bounded table lock in the migration transaction; validate expected lock duration and table size before production rollout.
+- Install the INSERT-chain trigger only after historical backfill completes. If backfill cannot complete safely within the migration window, stop and design a resumable, dual-write cutover rather than weakening append-only protection.
 - Preserve the current append-only trigger and strengthen it; do not create an UPDATE/DELETE path for application or worker roles.
 - Ensure chain metadata cannot be modified by app/worker roles, including direct SQL attempts.
 - Test upgrade from the current schema, restore from backup, interrupted backfill recovery, and serialization-version compatibility.
