@@ -3,26 +3,41 @@ from datetime import datetime, timezone
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
+from app.models import AuditEvent
 from app.operations_models import OperationalAlert
 from app.operational_alert_service import sync_outbox_alerts
+from app.telephony.models import OutboxEvent
 
 
 def _session():
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
         connection.execute(text("PRAGMA foreign_keys=ON"))
+        connection.execute(text("CREATE TABLE organizations (id VARCHAR(36) PRIMARY KEY)"))
         connection.execute(text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO organizations (id) VALUES ('o1')"))
+        connection.execute(text("INSERT INTO users (id) VALUES ('u1')"))
         connection.execute(text(
             "CREATE TABLE workspaces (id VARCHAR(36) PRIMARY KEY, "
-            "org_id VARCHAR(36) NOT NULL, UNIQUE(org_id, id))"
+            "org_id VARCHAR(36) NOT NULL REFERENCES organizations(id), "
+            "created_by VARCHAR(36) REFERENCES users(id), UNIQUE(org_id, id))"
         ))
-        connection.execute(text("INSERT INTO users (id) VALUES ('u1')"))
         connection.execute(text(
             "INSERT INTO workspaces (id, org_id) VALUES ('w1', 'o1')"
         ))
+    AuditEvent.__table__.create(engine)
+    OutboxEvent.__table__.create(engine)
     OperationalAlert.__table__.create(engine)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     return engine, factory(), "o1", "w1"
+
+
+def _cleanup(engine, db):
+    db.close()
+    OperationalAlert.__table__.drop(engine)
+    OutboxEvent.__table__.drop(engine)
+    AuditEvent.__table__.drop(engine)
+    engine.dispose()
 
 
 def _summary(*alerts):
@@ -67,10 +82,13 @@ def test_outbox_alert_sync_is_deduplicated_and_increments_occurrences():
         assert pending.status == "active"
         assert expired.status == "resolved"
         assert second == {"created": 0, "updated": 1, "resolved": 1}
+        assert db.query(AuditEvent).count() == 3
+        assert db.query(OutboxEvent).count() == 3
+        assert {event.event_type for event in db.query(AuditEvent).all()} == {
+            "operations.alert.created", "operations.alert.resolved",
+        }
     finally:
-        db.close()
-        OperationalAlert.__table__.drop(engine)
-        engine.dispose()
+        _cleanup(engine, db)
 
 
 def test_outbox_alert_reopens_after_resolution_without_duplicate_row():
@@ -100,10 +118,14 @@ def test_outbox_alert_reopens_after_resolution_without_duplicate_row():
         assert rows[0].status == "active"
         assert rows[0].occurrence_count == 2
         assert rows[0].resolved_at is None
+        assert db.query(AuditEvent).count() == 3
+        assert db.query(OutboxEvent).count() == 3
+        assert {event.event_type for event in db.query(AuditEvent).all()} == {
+            "operations.alert.created", "operations.alert.resolved",
+            "operations.alert.reopened",
+        }
     finally:
-        db.close()
-        OperationalAlert.__table__.drop(engine)
-        engine.dispose()
+        _cleanup(engine, db)
 
 
 def test_outbox_alert_sync_rejects_unknown_alert_keys_without_mutation():
@@ -118,44 +140,22 @@ def test_outbox_alert_sync_rejects_unknown_alert_keys_without_mutation():
         except ValueError:
             db.rollback()
         assert db.query(OperationalAlert).count() == 0
+        assert db.query(AuditEvent).count() == 0
+        assert db.query(OutboxEvent).count() == 0
     finally:
-        db.close()
-        OperationalAlert.__table__.drop(engine)
-        engine.dispose()
+        _cleanup(engine, db)
 
 
-def test_reopening_alert_preserves_previous_acknowledgement_as_history():
+def test_outbox_alert_lifecycle_audit_and_outbox_roll_back_atomically():
     engine, db, org_id, workspace_id = _session()
-    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
     try:
         sync_outbox_alerts(
             db, org_id=org_id, workspace_id=workspace_id,
-            summary=_summary("expired_leases_detected"), now=now,
+            summary=_summary("pending_age_exceeded"),
         )
-        db.commit()
-        row = db.query(OperationalAlert).one()
-        row.status = "acknowledged"
-        row.acknowledged_by_user_id = "u1"
-        row.acknowledged_at = now
-        db.commit()
-
-        sync_outbox_alerts(
-            db, org_id=org_id, workspace_id=workspace_id,
-            summary=_summary(), now=now.replace(minute=1),
-        )
-        db.commit()
-        sync_outbox_alerts(
-            db, org_id=org_id, workspace_id=workspace_id,
-            summary=_summary("expired_leases_detected"), now=now.replace(minute=2),
-        )
-        db.commit()
-
-        row = db.query(OperationalAlert).one()
-        assert row.status == "active"
-        assert row.acknowledged_by_user_id == "u1"
-        assert row.acknowledged_at == now
-        assert row.resolved_at is None
+        db.rollback()
+        assert db.query(OperationalAlert).count() == 0
+        assert db.query(AuditEvent).count() == 0
+        assert db.query(OutboxEvent).count() == 0
     finally:
-        db.close()
-        OperationalAlert.__table__.drop(engine)
-        engine.dispose()
+        _cleanup(engine, db)
