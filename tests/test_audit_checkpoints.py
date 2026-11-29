@@ -665,3 +665,15 @@ def test_checkpoint_key_rejects_inconsistent_lifecycle_metadata(
             revoked_at=revoked_at,
             compromised_at=compromised_at,
         )
+
+
+@pytest.mark.parametrize(
+    "function_name",
+    ["verify_checkpoint_against_chain", "verify_checkpoint_against_database"],
+)
+def test_checkpoint_verification_entrypoints_require_explicit_trusted_registry(function_name):
+    import inspect
+    import app.audit_checkpoints as checkpoints
+
+    parameter = inspect.signature(getattr(checkpoints, function_name)).parameters["key_registry"]
+    assert parameter.default is inspect.Parameter.empty
