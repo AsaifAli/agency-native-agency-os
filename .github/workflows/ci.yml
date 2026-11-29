@@ -82,7 +82,15 @@ jobs:
           DATABASE_URL: ${{ env.AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL }}
           MIGRATION_DATABASE_URL: ${{ env.AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL }}
         run: |
-          timeout 45s alembic history --verbose > /tmp/alembic-history.log
+          timeout 45s python - <<'PY' > /tmp/alembic-history.log
+          import faulthandler
+          import sys
+          from alembic.config import main
+
+          faulthandler.dump_traceback_later(20, repeat=False)
+          sys.argv = ["alembic", "history", "--verbose"]
+          main()
+          PY
           tail -n 80 /tmp/alembic-history.log
 
       - name: Apply migrations to disposable PostgreSQL test database
