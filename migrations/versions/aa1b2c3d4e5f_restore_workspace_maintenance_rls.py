@@ -21,7 +21,7 @@ WORKSPACE_TABLES = (
     "contacts", "contract_records", "delegations", "evaluation_runs",
     "executions", "invoice_records", "lead_research_drafts", "lead_research_records",
     "leads", "machine_identities", "milestones",
-    "onboarding_checklist_items", "opportunities", "orchestration_plan_drafts",
+    "onboarding_checklist_items", "opportunities", "operational_alerts", "orchestration_plan_drafts",
     "orchestration_plans", "outbound_message_events", "outbound_messages",
     "outbound_senders", "outbox_events", "outreach_drafts", "payment_receipts",
     "project_costs", "projects", "proposals", "retainer_service_periods",
