@@ -416,3 +416,17 @@ def test_support_case_migration_enforces_workspace_rls_and_restricted_writes():
     assert 'response_due_at' in source
     assert 'fk_support_case_messages_case_scope' in source
     assert 'status, assigned_to_user_id, first_response_at' in source
+
+
+def test_support_case_escalation_migration_restricts_and_guards_escalation_writes():
+    source = (PATH.parent / "f3b9d1e7a205_support_case_escalation.py").read_text()
+    assert 'down_revision = "f2a8c6d9e410"' in source
+    assert 'escalation_level' in source
+    assert 'escalation_reason' in source
+    assert 'escalated_at' in source
+    assert 'escalated_by_user_id' in source
+    assert 'GRANT UPDATE (' in source and 'escalated_by_user_id' in source
+    assert 'enforce_support_case_escalation' in source
+    assert 'support_case_escalation_guard' in source
+    assert 'REVOKE ALL ON FUNCTION' in source
+    assert "agency_os_worker" in source
