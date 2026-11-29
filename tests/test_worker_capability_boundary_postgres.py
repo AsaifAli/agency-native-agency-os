@@ -801,7 +801,7 @@ def test_worker_public_table_grants_are_least_privilege():
         "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
         "provider_usage_observations",
         "executions", "lead_research_drafts", "machine_identities",
-        "orchestration_plan_drafts", "outbox_events", "tasks",
+        "operational_alerts", "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
         "workspaces", "provider_usage_observations",
     }
