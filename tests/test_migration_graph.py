@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["s8b0d2f4a6c8"]
+    assert script.get_heads() == ["t1c3e5a7b9d2"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -176,3 +176,14 @@ def test_founder_authority_predicate_follows_direct_table_access_revocation():
     assert predicate.down_revision == "s7a9c1d3f5b7"
     assert _is_ancestor(script, "s7a9c1d3f5b7", "s8b0d2f4a6c8")
     assert script.get_heads() == ["s8b0d2f4a6c8"]
+
+
+
+def test_red_team_worker_claim_capability_follows_founder_authority_predicate():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revision = script.get_revision("t1c3e5a7b9d2")
+    assert revision.down_revision == "s8b0d2f4a6c8"
+    assert _is_ancestor(script, "s8b0d2f4a6c8", "t1c3e5a7b9d2")
+    assert script.get_heads() == ["t1c3e5a7b9d2"]
