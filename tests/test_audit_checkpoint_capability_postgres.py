@@ -809,3 +809,49 @@ def test_checkpoint_snapshot_rpc_rejects_cross_event_capability_substitution():
         _cleanup(admin, org2, audit2, event2)
         checkpoint.dispose()
         admin.dispose()
+
+
+@pytest.mark.parametrize(
+    "tamper_sql",
+    [
+        "DELETE FROM agency_os_private.audit_event_chain WHERE event_id = :audit_id",
+        "UPDATE agency_os_private.audit_event_chain SET event_hash = :bad_hash WHERE event_id = :audit_id",
+        "UPDATE agency_os_private.audit_event_chain_heads SET last_hash = :bad_hash WHERE org_id = :org_id",
+    ],
+    ids=["missing-chain-entry", "altered-chain-hash", "head-hash-mismatch"],
+)
+def test_checkpoint_snapshot_rpc_rejects_chain_ledger_and_head_tampering(tamper_sql):
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(admin, suffix=suffix)
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        parameters = {"audit_id": audit_id, "org_id": org_id}
+        if ":bad_hash" in tamper_sql:
+            parameters["bad_hash"] = bytes([0xA5]) * 32
+        with admin.begin() as connection:
+            connection.execute(text(tamper_sql), parameters)
+
+        with checkpoint.connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as connection:
+            with connection.begin():
+                result = connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_checkpoint.verify_audit_checkpoint_snapshot(
+                          :event_id, :token_hash, :worker_id, :generation
+                      )
+                """), {
+                    "event_id": event_id,
+                    "token_hash": hashlib.sha256(token).digest(),
+                    "worker_id": worker_id,
+                    "generation": claim["lease_generation"],
+                }).mappings().one()
+        assert result["chain_valid"] is False
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
