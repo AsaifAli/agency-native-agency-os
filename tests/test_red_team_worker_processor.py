@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
+import time
 
 import pytest
 
@@ -191,4 +192,73 @@ def test_processor_does_not_claim_when_registry_does_not_cover_all_scenarios(mon
 
     assert processed is False
     claim.assert_not_called()
+    complete.assert_not_called()
+
+
+def test_attempt_heartbeat_renews_lease_until_stopped(monkeypatch):
+    from app.worker import red_team_processor
+
+    sessions = []
+    renew = Mock()
+
+    def factory():
+        session = FakeSession(_assessment())
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(red_team_processor, "renew_red_team_attempt_lease", renew)
+    heartbeat = red_team_processor._AttemptLeaseHeartbeat(
+        session_factory=factory,
+        capability=_capability(),
+        lease_seconds=30,
+        interval_seconds=0.01,
+    )
+    heartbeat.start()
+    time.sleep(0.045)
+    heartbeat.stop()
+
+    assert renew.call_count >= 2
+    assert all(session.committed and session.closed for session in sessions)
+
+
+def test_attempt_heartbeat_failure_is_reported_to_processor(monkeypatch):
+    from app.worker import red_team_processor
+
+    monkeypatch.setattr(
+        red_team_processor,
+        "SCENARIO_RUNNERS",
+        _runner_registry(lambda context: ScenarioResult(
+            scenario_id=context.scenario.id, outcome="passed", passed=True,
+            evidence={"verified": True},
+        )),
+    )
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", Mock(return_value=_capability()))
+    monkeypatch.setattr(
+        red_team_processor, "renew_red_team_attempt_lease",
+        Mock(side_effect=RuntimeError("expired")),
+    )
+    complete = Mock()
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    class FastHeartbeat(red_team_processor._AttemptLeaseHeartbeat):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs, interval_seconds=0.01)
+
+    monkeypatch.setattr(red_team_processor, "_AttemptLeaseHeartbeat", FastHeartbeat)
+
+    def slow_runner(context):
+        time.sleep(0.04)
+        return ScenarioResult(
+            scenario_id=context.scenario.id, outcome="passed", passed=True,
+            evidence={"verified": True},
+        )
+
+    registry = _runner_registry(slow_runner)
+    with pytest.raises(RuntimeError, match="heartbeat"):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(_assessment()),
+            worker_id="worker-1", lease_seconds=30,
+            scenario_runners=registry,
+            evidence_storage=InMemoryPrivateObjectStorage(),
+        )
     complete.assert_not_called()
