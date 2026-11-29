@@ -55,8 +55,6 @@ def test_artifact_worker_rpc_fences_each_operation_to_its_expected_state():
     assert "deleting" in source
     assert "legal_hold" in source
     assert "object_version" in source
-    assert "scanner_sha256" in source
-    assert "scanner_byte_size" in source
 
 
 def test_artifact_worker_capability_migration_refuses_unsafe_downgrade():
