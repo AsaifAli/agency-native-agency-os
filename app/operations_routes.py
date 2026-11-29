@@ -1592,9 +1592,12 @@ def approve_scope_change(
     if item is None:
         raise HTTPException(404, "Scope change not found")
     require_membership(org_id, p, db)
+    # Establish exact workspace access before disclosing the resource's business
+    # state. The parent lookup also fails closed if the scope-change row is
+    # inconsistent with its workspace/project relationship.
+    project = _project(db, org_id, item.workspace_id, item.project_id)
     if item.status != "pending_approval":
         raise HTTPException(409, "Scope change is no longer pending")
-    project = _project(db, org_id, item.workspace_id, item.project_id)
     require_approved_action(
         db, approval_id=body.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="scope.change.accept",

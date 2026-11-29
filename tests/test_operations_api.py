@@ -2073,3 +2073,44 @@ def test_onboarding_models_declare_composite_parent_scope_constraints():
     assert "fk_onboarding_checklist_parent_scope" in checklist_constraints
 
 
+
+
+
+def test_scope_change_approval_hides_non_pending_resource_without_workspace_grant(client):
+    """A same-org member must not learn a hidden scope-change's business state."""
+    db = client.session_factory()
+    try:
+        private_workspace = Workspace(
+            id="ops-private-scope-ws", org_id=client.org_id,
+            name="Private scope workspace",
+        )
+        db.add(private_workspace)
+        db.flush()
+        private_project = Project(
+            org_id=client.org_id, workspace_id=private_workspace.id,
+            name="Private scope project", budget_minor=1000,
+            contract_value_minor=1000, estimated_hours=10,
+            currency="INR", owner_user_id=client.user_id,
+        )
+        db.add(private_project)
+        db.flush()
+        change = ScopeChangeRequest(
+            org_id=client.org_id, workspace_id=private_workspace.id,
+            project_id=private_project.id, title="Private completed change",
+            description="Hidden request", impact_summary="Hidden state",
+            estimated_hours_delta=1, budget_delta_minor=1,
+            contract_value_delta_minor=1, schedule_days_delta=1,
+            status="approved", requested_by=client.user_id,
+        )
+        db.add(change)
+        db.commit()
+        change_id = change.id
+    finally:
+        db.close()
+
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/operations/scope-changes/{change_id}/approve",
+        headers=headers(), json={"approval_id": "not-visible"},
+    )
+
+    assert response.status_code == 404
