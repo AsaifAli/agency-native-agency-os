@@ -530,3 +530,57 @@ def summarize_outbox(
         "exhausted_pending": int(exhausted_pending or 0),
         "as_of": now.isoformat(),
     }
+
+
+def format_outbox_metrics(summary: dict) -> str:
+    """Render a bounded Prometheus text snapshot without tenant-identifying labels.
+
+    The route supplying this snapshot must enforce founder authorization and an
+    exact organization/workspace scope. Only fixed lifecycle labels and validated
+    non-negative integer gauges are emitted; payloads and tenant IDs never enter
+    the exposition format.
+    """
+    if not isinstance(summary, dict) or not isinstance(summary.get("counts"), dict):
+        raise ValueError("summary must contain outbox counts")
+
+    states = ("pending", "processing", "published", "dead_letter")
+    values: dict[str, int] = {}
+    for state in states:
+        value = summary["counts"].get(state)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"invalid outbox count for {state}")
+        values[state] = value
+
+    def gauge(name: str, *, nullable: bool = False) -> int:
+        value = summary.get(name)
+        if nullable and value is None:
+            return 0
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"invalid outbox metric: {name}")
+        return value
+
+    oldest_age = gauge("oldest_pending_age_seconds", nullable=True)
+    expired = gauge("expired_leases")
+    exhausted = gauge("exhausted_pending")
+
+    lines = [
+        "# HELP agency_os_outbox_events Outbox events by lifecycle state.",
+        "# TYPE agency_os_outbox_events gauge",
+    ]
+    lines.extend(
+        f'agency_os_outbox_events{{status="{state}"}} {values[state]}'
+        for state in states
+    )
+    lines.extend([
+        "# HELP agency_os_outbox_oldest_pending_age_seconds Age of the oldest eligible pending event.",
+        "# TYPE agency_os_outbox_oldest_pending_age_seconds gauge",
+        f"agency_os_outbox_oldest_pending_age_seconds {oldest_age}",
+        "# HELP agency_os_outbox_expired_leases Number of expired processing leases.",
+        "# TYPE agency_os_outbox_expired_leases gauge",
+        f"agency_os_outbox_expired_leases {expired}",
+        "# HELP agency_os_outbox_exhausted_pending Number of pending events that exhausted delivery attempts.",
+        "# TYPE agency_os_outbox_exhausted_pending gauge",
+        f"agency_os_outbox_exhausted_pending {exhausted}",
+        "",
+    ])
+    return "\\n".join(lines)
