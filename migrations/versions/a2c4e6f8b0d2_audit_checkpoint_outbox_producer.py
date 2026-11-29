@@ -25,7 +25,7 @@ def upgrade() -> None:
 
     # Establish a baseline request for every existing organization with a
     # non-empty chain before enabling the periodic insert trigger.
-    op.execute("""
+    op.get_bind().exec_driver_sql("""
         INSERT INTO public.outbox_events (
             id, org_id, workspace_id, event_type, schema_version,
             aggregate_type, aggregate_id, idempotency_key, payload,
@@ -55,7 +55,7 @@ def upgrade() -> None:
         ON CONFLICT (idempotency_key) DO NOTHING
     """)
 
-    op.execute("""
+    op.get_bind().exec_driver_sql("""
         CREATE OR REPLACE FUNCTION agency_os_private.enqueue_audit_checkpoint_request()
         RETURNS trigger
         LANGUAGE plpgsql
