@@ -67,7 +67,8 @@ def test_worker_cannot_read_or_mutate_the_shared_user_directory_or_execute_ident
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_email(text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_active_user_by_id(text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
-                    has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE')
+                    has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.bind_user_oidc_identity(text, text, text)', 'EXECUTE')
             """)).one()
             assert privileges == (False, False, False, False, False, False, False, False, False)
     finally:
