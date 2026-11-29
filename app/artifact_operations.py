@@ -72,6 +72,21 @@ def enqueue_artifact_operation(
         operation=operation,
         request_key=request_key,
     )
+    if operation == "delete":
+        # Authorize even idempotent replays before returning an existing event.
+        # A previously accepted request must not become a workspace oracle.
+        if not actor_user_id:
+            raise ArtifactOperationError(
+                "founder approval and authenticated actor are required for artifact deletion"
+            )
+        actor = db.query(User).filter_by(id=actor_user_id, active=True).one_or_none()
+        if actor is None:
+            raise ArtifactOperationError("active authenticated actor is required for artifact deletion")
+        principal = Principal(actor)
+        role = require_membership(org_id, principal, db)
+        require_role(role, {Role.owner, Role.admin, Role.operator})
+        require_workspace_access(org_id, workspace_id, principal, db)
+
     event_type = f"artifact.{operation}.requested"
     payload = {
         "artifact_id": artifact_id,
@@ -154,17 +169,8 @@ def enqueue_artifact_operation(
             raise ArtifactOperationError("artifact is not eligible for deletion")
         if not artifact.object_key or not artifact.object_version:
             raise ArtifactOperationError("delete requires an exact stored object version")
-        if not approval_id or not actor_user_id:
-            raise ArtifactOperationError(
-                "founder approval and authenticated actor are required for artifact deletion"
-            )
-        actor = db.query(User).filter_by(id=actor_user_id, active=True).one_or_none()
-        if actor is None:
-            raise ArtifactOperationError("active authenticated actor is required for artifact deletion")
-        principal = Principal(actor)
-        role = require_membership(org_id, principal, db)
-        require_role(role, {Role.owner, Role.admin, Role.operator})
-        require_workspace_access(org_id, workspace_id, principal, db)
+        if not approval_id:
+            raise ArtifactOperationError("founder approval is required for artifact deletion")
 
         # Approval consumption, artifact unavailability, audit and outbox
         # persistence all remain in the caller's single transaction.
