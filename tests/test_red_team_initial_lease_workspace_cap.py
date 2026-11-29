@@ -1,0 +1,62 @@
+"""Security contract for initial Red Team attempt lease bounds."""
+from pathlib import Path
+import importlib.util
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MIGRATION_PATH = (
+    ROOT / "migrations" / "versions"
+    / "v4c6e8a0b2d3_red_team_initial_lease_workspace_cap.py"
+)
+
+
+def test_initial_claim_lease_is_bounded_by_workspace_and_assessment_expiry():
+    source = MIGRATION_PATH.read_text()
+    assert "cap.expires_at AS workspace_expires_at" in source
+    assert "active_context.workspace_expires_at" in source
+    assert "selected_assessment.expires_at" in source
+    assert "lease_deadline := LEAST(" in source
+    assert "IF lease_deadline <= clock_timestamp() THEN" in source
+
+
+def test_initial_claim_preserves_worker_and_workspace_fencing():
+    source = MIGRATION_PATH.read_text()
+    assert "session_user <> 'agency_os_worker'" in source
+    assert "ctx.backend_pid = pg_backend_pid()" in source
+    assert "ctx.transaction_id = txid_current()" in source
+    assert "ctx.worker_id = p_worker_id" in source
+    assert "attempt_row.org_id = active_context.org_id" in source
+    assert "attempt_row.workspace_id = active_context.workspace_id" in source
+    assert "attempt_row.lease_generation = next_generation" not in source
+    assert "sha256(issued_token)" in source
+
+
+def test_initial_lease_workspace_cap_migration_is_worker_only_and_no_downgrade():
+    spec = importlib.util.spec_from_file_location(
+        "red_team_initial_lease_workspace_cap", MIGRATION_PATH,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    assert migration.revision == "v4c6e8a0b2d3"
+    assert migration.down_revision == "v3c5e7a9b1d2"
+    source = MIGRATION_PATH.read_text()
+    assert "TO agency_os_worker" in source
+    assert "FROM PUBLIC, agency_os_app" in source
+
+    class Dialect:
+        name = "postgresql"
+
+    class Bind:
+        dialect = Dialect()
+
+    class Operations:
+        @staticmethod
+        def get_bind():
+            return Bind()
+
+    migration.op = Operations
+    with pytest.raises(RuntimeError, match="Unsafe downgrade refused"):
+        migration.downgrade()
