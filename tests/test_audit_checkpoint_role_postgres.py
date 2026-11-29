@@ -114,7 +114,7 @@ def test_checkpoint_login_has_no_direct_table_privileges():
                         pg_catalog.has_table_privilege(current_user, :table_name, 'TRUNCATE') AS can_truncate,
                         pg_catalog.has_table_privilege(current_user, :table_name, 'REFERENCES') AS can_reference,
                         pg_catalog.has_table_privilege(current_user, :table_name, 'TRIGGER') AS can_trigger
-                """), {"table_oid": table}).mappings().one()
+                """), {"table_name": table_name}).mappings().one()
 
                 assert not any(privileges.values()), (
                     f"Checkpoint login has unexpected direct privilege on {table_name}: "
