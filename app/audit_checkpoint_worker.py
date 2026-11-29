@@ -384,3 +384,73 @@ def process_one_audit_checkpoint(
         raise
     finally:
         heartbeat.stop()
+
+
+def run_checkpoint_worker(
+    *,
+    database: CheckpointDatabase,
+    worker_id: str,
+    signer: CheckpointSigner,
+    verifier: CheckpointSignatureVerifier,
+    key_registry: CheckpointKeyRegistry,
+    store: ImmutableCheckpointStore,
+    signing_key_id: str,
+    signature_algorithm: str,
+    stop_event: Event,
+    lease_seconds: int = 120,
+    poll_interval_seconds: float = 2.0,
+    batch_size: int = 5,
+) -> int:
+    """Run the isolated checkpoint queue with bounded batches and graceful stop.
+
+    This loop is intentionally not wired into the tenant worker. A separate
+    process must construct the database adapter from its dedicated login and
+    supply reviewed signer, verifier, key-registry and immutable-store adapters.
+    """
+    if not 0.1 <= poll_interval_seconds <= 60:
+        raise ValueError("poll_interval_seconds must be between 0.1 and 60")
+    if not 1 <= batch_size <= 10:
+        raise ValueError("batch_size must be between 1 and 10")
+    if not 15 <= lease_seconds <= 300:
+        raise ValueError("lease_seconds must be between 15 and 300")
+
+    processed = 0
+    heartbeat_interval = min(30.0, lease_seconds / 3)
+    while not stop_event.is_set():
+        should_wait = False
+        for _ in range(batch_size):
+            if stop_event.is_set():
+                break
+            try:
+                result = process_one_audit_checkpoint(
+                    database=database,
+                    worker_id=worker_id,
+                    signer=signer,
+                    verifier=verifier,
+                    key_registry=key_registry,
+                    store=store,
+                    signing_key_id=signing_key_id,
+                    signature_algorithm=signature_algorithm,
+                    lease_seconds=lease_seconds,
+                    heartbeat_interval_seconds=heartbeat_interval,
+                )
+            except Exception as exc:
+                # Provider/database exception messages may contain request data.
+                # Log only the exception type; the durable failure RPC stores a
+                # bounded code without payloads, credentials or stack contents.
+                logger.error(
+                    "Audit checkpoint attempt failed; error_type=%s",
+                    type(exc).__name__,
+                )
+                should_wait = True
+                break
+
+            if result is None:
+                should_wait = True
+                break
+            processed += 1
+
+        if should_wait and not stop_event.is_set():
+            stop_event.wait(poll_interval_seconds)
+
+    return processed
