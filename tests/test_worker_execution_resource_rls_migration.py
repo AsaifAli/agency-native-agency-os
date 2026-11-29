@@ -73,6 +73,24 @@ def test_agent_session_insert_has_a_separate_execution_identity_check():
     assert "previous.status IN ('expired', 'cancelled', 'closed')" in insert_check
 
 
+def test_worker_audit_events_are_bound_to_execution_or_maintenance_resources():
+    migration = _migration()
+    predicate = migration.worker_workspace_predicate("audit_events")
+
+    assert "worker_has_workspace_context" in predicate
+    assert "worker_has_execution_context" in predicate
+    assert "resource_type = 'execution'" in predicate
+    assert "resource_type = 'execution_attempt'" in predicate
+    assert "resource_type = 'machine_session_credential'" in predicate
+    assert "worker_has_mcp_credential_context" in predicate
+    assert "worker_has_execution_context(org_id, workspace_id, NULL)" not in predicate
+
+    source = MIGRATION_PATH.read_text()
+    assert "CREATE OR REPLACE FUNCTION agency_os_private.worker_has_mcp_credential_context" in source
+    assert "LANGUAGE plpgsql VOLATILE SECURITY DEFINER" in source
+    assert "OWNER TO agency_os_migrator" in source
+
+
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
     migration = _migration()
     outbox = migration.worker_workspace_predicate("outbox_events")
