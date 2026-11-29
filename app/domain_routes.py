@@ -1380,6 +1380,3 @@ def revenue_pipeline_summary(
             "by_currency": by_currency,
         },
     }
-
-
-@router.get("/opportunities", response_model=list[OpportunityOut])
