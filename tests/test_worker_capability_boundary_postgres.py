@@ -25,8 +25,10 @@ from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
     AuditEvent, ProviderUsageObservation,
 )
-from app.security_models import MachineIdentity
-from app.workforce_models import Delegation, OrchestrationPlanDraft, WorkforceMember
+from app.security_models import AgentSession, MachineIdentity
+from app.workforce_models import (
+    Delegation, OrchestrationPlanDraft, WorkforceCapability, WorkforceMember,
+)
 from app.worker.processor import process_one_execution
 from app.db import (
     scoped_worker_capability_session_factory,
@@ -294,6 +296,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             )
             db.add(workforce_member)
             db.flush()
+            workforce_capability = WorkforceCapability(
+                org_id=org.id, workspace_id=workspace_a.id,
+                member_id=workforce_member.id, capability_key="task.execute",
+                scope="workspace", allowed_data_classes=["synthetic"],
+                allowed_actions=["task.execute"], tool_allowlist=[],
+                budget_minor=1000, currency="INR", enabled=True,
+            )
+            db.add(workforce_capability)
+            db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Agent identity A {suffix}", subject_type="agent",
@@ -325,6 +336,16 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             db.flush()
             identity_a_id = identity_a.id
             identity_a_other_id = identity_a_other.id
+            unrelated_session = AgentSession(
+                org_id=org.id, workspace_id=workspace_a.id,
+                machine_identity_id=identity_a_other.id,
+                purpose="unrelated same-workspace agent session",
+                data_class="synthetic", status="active",
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            )
+            db.add(unrelated_session)
+            db.flush()
+            unrelated_session_id = unrelated_session.id
             knowledge_now = datetime.now(timezone.utc)
             db.add_all([
                 KnowledgeItem(
@@ -360,6 +381,9 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
                 idempotency_key=f"worker-capability-{suffix}",
             )
+            # Exercise the compatibility path for executions created before
+            # workforce_member_id was pinned: runtime resolves the member by agent.
+            execution.workforce_member_id = None
             execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
             # Simulate legacy/recovered state where the persisted attempt history
             # is ahead of the denormalized execution counter.
@@ -582,6 +606,29 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert visible_alert_ids == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
+
+            visible_members = db.query(WorkforceMember.id).all()
+            assert [row[0] for row in visible_members] == [workforce_member.id]
+            visible_capabilities = db.query(WorkforceCapability.id).all()
+            assert [row[0] for row in visible_capabilities] == [workforce_capability.id]
+
+            # The worker may create a session only for the active execution's
+            # agent identity; a different same-workspace session stays hidden.
+            execution_row = db.query(Execution).filter_by(id=execution_id).one()
+            current_session = AgentSession(
+                org_id=capability.org_id, workspace_id=capability.workspace_id,
+                machine_identity_id=identity_a_id,
+                purpose="execution-scoped tool session",
+                data_class="synthetic", status="active",
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            )
+            db.add(current_session)
+            db.flush()
+            execution_row.machine_session_id = current_session.id
+            db.flush()
+            visible_sessions = db.query(AgentSession.id).all()
+            assert [row[0] for row in visible_sessions] == [current_session.id]
+            assert current_session.id != unrelated_session_id
 
             # The registered knowledge tool may read only approved public,
             # non-client workspace knowledge; RLS enforces this independently
@@ -1097,8 +1144,9 @@ def test_worker_public_table_grants_are_least_privilege():
         "workspaces", "provider_usage_observations",
     }
     expected_insert = {
-        "audit_events", "executions", "provider_usage_observations",
-        "lead_research_drafts", "machine_session_credentials", "tool_invocations",
+        "agent_sessions", "audit_events", "executions",
+        "provider_usage_observations", "lead_research_drafts",
+        "machine_session_credentials", "tool_invocations",
     }
     expected_update = {
         "agent_sessions", "delegations", "execution_attempts",
