@@ -1843,3 +1843,55 @@ def test_support_assignee_roster_contains_only_active_workspace_members(client):
     assert ungranted_id not in ids
     assert inactive_id not in ids
     assert all(set(row) == {"id", "display_name", "role"} for row in rows)
+
+
+def test_support_case_escalation_is_manual_sequential_and_audited(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-ESCALATION")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Escalation test", "description": "Validate auditable escalation tracking.",
+              "category": "incident", "priority": "high"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    invalid_reason = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 1, "reason": "urgent"},
+    )
+    assert invalid_reason.status_code == 422
+
+    first = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 1, "reason": "Response deadline at risk; needs lead review."},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["escalation_level"] == 1
+    assert first.json()["escalation_reason"] == "Response deadline at risk; needs lead review."
+    assert first.json()["escalated_by_user_id"] == client.user_id
+    assert first.json()["escalated_at"] is not None
+
+    skipped = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 3, "reason": "Escalate directly to executive review."},
+    )
+    assert skipped.status_code == 409
+
+    second = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 2, "reason": "Still unresolved; request department lead intervention."},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["escalation_level"] == 2
+
+    history = client.get(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/history?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert history.status_code == 200
+    escalation_events = [row for row in history.json() if row["event_type"] == "support.case_escalated"]
+    assert len(escalation_events) == 2
+    assert escalation_events[0]["payload"]["to_level"] == 1
+    assert escalation_events[1]["payload"]["to_level"] == 2
