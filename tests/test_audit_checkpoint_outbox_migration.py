@@ -9,7 +9,8 @@ MIGRATION = (
 )
 
 
-def test_checkpoint_idempotency_suffix_uses_driver_sql_not_bind_parsing():
+def test_checkpoint_idempotency_suffix_avoids_sqlalchemy_bind_parsing():
     source = MIGRATION.read_text(encoding="utf-8")
-    assert source.count("|| ':1'") == 2
+    assert source.count("chr(58) || '1'") == 2
     assert source.count("exec_driver_sql") >= 2
+    assert "|| ':1'" not in source
