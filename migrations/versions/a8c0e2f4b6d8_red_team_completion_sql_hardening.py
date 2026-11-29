@@ -238,7 +238,7 @@ def upgrade() -> None:
                     item->>'severity',
                     item->>'confidence',
                     'open',
-                    item->'evidence_references'::json,
+                    (item->'evidence_references')::json,
                     item->>'remediation_guidance',
                     clock_timestamp()
                 );
