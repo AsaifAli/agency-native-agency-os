@@ -412,3 +412,68 @@ def test_worker_skips_global_retention_after_shutdown_is_requested(monkeypatch):
     )
 
     retention.assert_not_called()
+
+
+
+def test_worker_stops_starting_maintenance_stages_after_shutdown(monkeypatch):
+    stop_event = StopAfterWait()
+    capability = SimpleNamespace(
+        org_id="org-1", workspace_id="workspace-1", token=b"x" * 32,
+        worker_id="shutdown-worker", lease_seconds=120,
+    )
+
+    class NoopHeartbeat:
+        def __init__(self, session_factory, lease_seconds):
+            pass
+        def start(self):
+            pass
+        def assert_healthy(self):
+            pass
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(runner, "MaintenanceLeaseHeartbeat", NoopHeartbeat)
+    claim = Mock(return_value=capability)
+    monkeypatch.setattr(runner, "claim_worker_maintenance_scope", claim)
+    monkeypatch.setattr(
+        runner, "scoped_worker_workspace_session_factory",
+        lambda capability, factory: factory,
+    )
+    release = Mock()
+    monkeypatch.setattr(runner, "_release_maintenance_scope", release)
+
+    def maintenance_then_shutdown(*args, **kwargs):
+        stop_event.stopped = True
+        return (0, 0, 0)
+
+    maintenance = Mock(side_effect=maintenance_then_shutdown)
+    session_maintenance = Mock(return_value=0)
+    retention = Mock(return_value={
+        "agent_sessions_scrubbed": 0,
+        "tool_payloads_purged": 0,
+    })
+    outbox = Mock(return_value=(0, 0, 0, 0))
+    provider_usage = Mock(return_value=0)
+    browser_retention = Mock(return_value=0)
+    monkeypatch.setattr(runner, "_run_maintenance", maintenance)
+    monkeypatch.setattr(runner, "_run_session_maintenance", session_maintenance)
+    monkeypatch.setattr(runner, "_run_retention_maintenance", retention)
+    monkeypatch.setattr(runner, "_run_outbox_maintenance", outbox)
+    monkeypatch.setattr(runner, "_run_provider_usage_reconciliation", provider_usage)
+    monkeypatch.setattr(runner, "_run_browser_session_retention", browser_retention)
+
+    runner.run_worker(
+        stop_event=stop_event,
+        worker_id="shutdown-worker",
+        session_factory=FakeSession,
+        processor=Mock(),
+        clock=lambda: 100.0,
+    )
+
+    maintenance.assert_called_once()
+    session_maintenance.assert_not_called()
+    retention.assert_not_called()
+    outbox.assert_not_called()
+    provider_usage.assert_not_called()
+    browser_retention.assert_not_called()
+    release.assert_called_once()
