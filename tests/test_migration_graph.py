@@ -31,5 +31,5 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
     script = ScriptDirectory.from_config(config)
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
-    assert integrity_revision.down_revision == "z9d4f6a8b0c2"
+    assert integrity_revision.down_revision == "ab2c3d4e5f67"
     assert script.get_heads() == ["c9e2a4b6d810"]
