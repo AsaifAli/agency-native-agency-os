@@ -22,24 +22,21 @@
 
 A single administrator controlling PostgreSQL, signing keys, key registry, and immutable retention defeats the intended separation of trust. Document and test the actual provider IAM principals before enabling this control.
 
-## Additional worker-capability migration inconsistency to resolve first
+## Workspace-maintenance RLS restoration and verification status
 
-A further static review found that the workspace-maintenance capability path and the effective post-cutover RLS policy appear inconsistent:
+The original worker cutover (`a7c2e9f4b1d6`) and workspace-grant follow-up (`b1c3d5e7f9a2`) restricted worker RLS predicates to execution capabilities. That left the separate workspace-maintenance capability path in the runtime without the matching RLS authorization.
 
-- `app/db.py` establishes `agency_os_private.establish_worker_workspace_context(...)` when a `WorkerWorkspaceCapability` is attached to a worker session.
-- The workspace capability migration `e1f4a6b8c0d2` defines `worker_has_workspace_context(org_id, workspace_id)` and originally includes it in worker RLS predicates.
-- The later cutover `a7c2e9f4b1d6` replaces the worker policy predicate with `worker_has_execution_context(org_id, workspace_id, NULL)` only.
-- The follow-up `b1c3d5e7f9a2` recreates the worker predicate using that same execution-only helper; it does not restore the workspace-context branch.
-- The runtime still claims workspace maintenance capabilities and opens workspace-scoped sessions in `app/worker/runner.py`. The PostgreSQL boundary test `test_worker_claim_rpc_issues_a_live_workspace_bound_capability` expects those sessions to read workspace rows.
+A forward-only migration, `ab1c2d3e4f56`, now restores the separate workspace capability only when PostgreSQL verifies the exact organization, workspace, worker identity, backend PID, transaction ID, expiry and revocation state. It updates the affected workspace-scoped RLS policies, the workspace and execution-attempt policies, and the organization metadata visibility predicate. It preserves these boundaries:
 
-This is a **static migration/runtime contract inconsistency**, not a confirmed runtime failure: I have not executed the PostgreSQL integration test against the current migration head. It must be treated as a blocker until CI or a disposable PostgreSQL test run proves the actual policy behavior. In particular, do not assume the existing workspace maintenance capability is usable merely because its claim/establish/renew/release functions remain installed.
+- Execution-capability reads of `executions` remain bound to the exact leased execution ID; a workspace maintenance capability may inspect executions only within its exact workspace.
+- `outbox_events` worker access requires a non-null `workspace_id` and a valid execution or workspace-maintenance capability. This does not authorize organization-level checkpoint events.
+- Worker access to `machine_identities` remains denied by ordinary RLS and table privileges.
+- Organization metadata is not granted to the worker role; the organization RLS policy does not create a table grant.
+- Caller-controlled machine GUCs remain excluded from worker authorization.
 
-Before adding organization-level checkpoint authorization:
+The migration is joined to the main application history by the no-op merge revision `ab2c3d4e5f67`. PostgreSQL tests now assert workspace maintenance visibility, sibling-workspace denial, exact execution visibility for execution leases, and the alert lifecycle writer's scoped outbox behavior. These tests must pass against the complete merged Alembic head before this restoration is considered PostgreSQL-verified; until then it is implemented, with database verification pending.
 
-1. Run the repository's PostgreSQL worker capability integration tests against the complete current Alembic head.
-2. If the workspace capability is intended to remain supported, add a forward-only migration and regression tests restoring the narrowly scoped `worker_has_workspace_context` branch to the required workspace RLS predicates. Do not restore caller-controlled GUC authorization or relax outbox workspace constraints.
-3. If the workspace capability is intentionally retired, remove or disable the runner's maintenance claim path and rework its scheduled maintenance duties explicitly; do not leave a runtime that repeatedly claims capabilities it cannot use.
-4. Only after that boundary is verified, design the separate organization-scoped checkpoint capability. It must not be implemented by broadening the workspace capability.
+Before adding organization-level checkpoint authorization, continue to treat it as a separate capability. Do not attach an organization-wide checkpoint to an arbitrary workspace, duplicate it per workspace, or broaden the workspace-maintenance policy. The checkpoint capability must authorize only checkpoint work for the exact organization, expose no general tenant inventory, and remain unavailable to ordinary worker sessions.
 
 ## Existing OS outbox boundary and checkpoint-specific gap
 
