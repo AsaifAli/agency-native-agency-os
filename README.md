@@ -77,7 +77,8 @@ Docker Compose:
 ```bash
 cp .env.example .env
 cp .env.runtime.example .env.runtime
-# Replace all placeholders in both files with unique local-only secrets.
+# Generate unique local-only secrets for every required blank/placeholder value.
+# POSTGRES_CHECKPOINT_PASSWORD is mandatory; Compose refuses to start without it.
 docker compose up --build
 ```
 
