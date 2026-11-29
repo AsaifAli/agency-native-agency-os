@@ -18,6 +18,7 @@ from app.auth import (
     require_membership, require_role, require_workspace_access_from_context,
 )
 from app.db import get_db
+from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import Role, Workspace, Approval, ApprovalStatus, Execution, ExecutionStatus, Task, Agent, AuditEvent, Membership, User, WorkspaceGrant
 
 from app.domain_models import Project, Opportunity, Client, Milestone
@@ -930,7 +931,9 @@ def update_onboarding_checklist_item(
     org_id: str, onboarding_id: str, checklist_item_id: str, body: OnboardingItemUpdate,
     db: Session = Depends(get_db), p: Principal = Depends(get_principal),
 ):
-    onboarding = db.query(ClientOnboarding).filter_by(id=onboarding_id, org_id=org_id).with_for_update().first()
+    onboarding = db.query(ClientOnboarding).filter_by(
+        id=onboarding_id, org_id=org_id,
+    ).with_for_update().first()
     if onboarding is None:
         raise HTTPException(404, "Onboarding not found")
     if body.status == "waived":
@@ -945,34 +948,47 @@ def update_onboarding_checklist_item(
     ).with_for_update().first()
     if item is None:
         raise HTTPException(404, "Checklist item not found")
+    try:
+        safe_note, _ = sanitize_text(body.note.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Checklist evidence contains a blocked secret or invalid text") from exc
     if body.status == "waived":
         require_founder_authority(db, org_id, p.user.id)
-        if len(body.note.strip()) < 3:
+        if len(safe_note) < 3:
             raise HTTPException(422, "Founder waiver requires a reason")
         item.status = "waived"
         item.waived_by = p.user.id
         item.waived_at = datetime.now(timezone.utc)
         item.completed_by = None
         item.completed_at = None
-        item.completion_note = body.note.strip()
+        item.completion_note = safe_note
     elif body.status == "completed":
-        if len(body.note.strip()) < 3:
+        if len(safe_note) < 3:
             raise HTTPException(422, "Checklist completion requires an evidence note")
         item.status = "completed"
         item.completed_by = p.user.id
         item.completed_at = datetime.now(timezone.utc)
         item.waived_by = None
         item.waived_at = None
-        item.completion_note = body.note.strip()
+        item.completion_note = safe_note
     else:
         item.status = "open"
         item.completed_by = None
         item.completed_at = None
         item.waived_by = None
         item.waived_at = None
-        item.completion_note = body.note.strip()
-    _event(db, org_id, p.user.id, "delivery.onboarding_checklist_updated", "onboarding_checklist_item", item.id,
-           onboarding.workspace_id, {"status": item.status, "required": item.required})
+        item.completion_note = safe_note
+    _event(
+        db, org_id, p.user.id, "delivery.onboarding_checklist_updated",
+        "onboarding_checklist_item", item.id, onboarding.workspace_id,
+        {"status": item.status, "required": item.required},
+    )
+    _outbox(
+        db, org_id, onboarding.workspace_id, "delivery.onboarding_checklist_updated",
+        "onboarding_checklist_item", item.id,
+        {"onboarding_id": onboarding.id, "checklist_item_id": item.id, "status": item.status},
+        key_suffix=uuid.uuid4().hex,
+    )
     db.commit()
     db.refresh(item)
     return item
@@ -1050,6 +1066,12 @@ def reject_onboarding_activation(
     require_founder_authority(db, org_id, p.user.id)
     if item.status != "pending_approval" or item.approval_id != body.approval_id:
         raise HTTPException(409, "Onboarding is not awaiting this approval")
+    try:
+        safe_note, _ = sanitize_text(body.note.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Onboarding rejection note contains a blocked secret or invalid text") from exc
+    if len(safe_note) < 3:
+        raise HTTPException(422, "Onboarding rejection requires a meaningful reason")
     approval = db.query(Approval).filter_by(
         id=body.approval_id, org_id=org_id, workspace_id=item.workspace_id,
         action_type="delivery.activate", resource_id=item.id,
@@ -1059,14 +1081,18 @@ def reject_onboarding_activation(
     if approval.status == ApprovalStatus.pending:
         approval.status = ApprovalStatus.rejected
         approval.decided_by = p.user.id
-        approval.decision_note = body.note
+        approval.decision_note = safe_note
         approval.decided_at = datetime.now(timezone.utc)
     elif approval.status != ApprovalStatus.rejected or not approval.decided_by or not has_founder_authority(db, org_id, approval.decided_by):
         raise HTTPException(409, "Delivery activation approval is no longer rejectable")
     item.status = "preparing"
     item.approval_id = None
     _event(db, org_id, p.user.id, "delivery.onboarding_activation_rejected", "client_onboarding", item.id,
-           item.workspace_id, {"approval_id": approval.id, "note": body.note})
+           item.workspace_id, {"approval_id": approval.id, "note": safe_note})
+    _outbox(
+        db, org_id, item.workspace_id, "delivery.onboarding_activation_rejected",
+        "client_onboarding", item.id, {"approval_id": approval.id}, key_suffix=approval.id,
+    )
     db.commit()
     db.refresh(item)
     return item

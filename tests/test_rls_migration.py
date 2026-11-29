@@ -141,7 +141,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations", "qa_issues",
+        "provider_usage_observations", "qa_issues", "support_cases", "support_case_messages",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
@@ -409,6 +409,7 @@ def test_support_case_additive_migration_enforces_workspace_rls_and_restricted_w
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "user_has_workspace_access" in source
-    assert "REVOKE ALL ON TABLE public.support_cases FROM agency_os_worker" in source
+    assert "FROM agency_os_worker" in source
+    assert 'for table in ("support_cases", "support_case_messages")' in source
     assert "REVOKE UPDATE, DELETE ON TABLE public.support_case_messages FROM agency_os_app" in source
     assert "enforce_support_case_transition" in source
