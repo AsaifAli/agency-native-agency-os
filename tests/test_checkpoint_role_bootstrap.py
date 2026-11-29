@@ -22,6 +22,7 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     assert "POSTGRES_CHECKPOINT_PASSWORD: ${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}" in compose
     assert ': "${POSTGRES_CHECKPOINT_PASSWORD:?POSTGRES_CHECKPOINT_PASSWORD is required}"' in bootstrap
     assert "POSTGRES_CHECKPOINT_PASSWORD=" in env_example
+    assert "POSTGRES_CHECKPOINT_PASSWORD=replace-with" not in env_example
     assert "agency_os_checkpoint_worker" in test_init
     assert "NOBYPASSRLS" in test_init
     assert "NOINHERIT" in test_init
