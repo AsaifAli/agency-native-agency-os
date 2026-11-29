@@ -54,11 +54,11 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("orchestration_plan_delegations", None)
     # Requirement traceability was added by the later p3 migration, which has
     # its own FORCE-RLS policies; it is not part of the historical baseline.
-    expected.difference_update({
-        "project_requirements", "project_requirement_revisions",
-        "requirement_task_links", "requirement_qa_issue_links",
-        "requirement_evaluation_links",
-    })
+    expected.pop("project_requirements", None)
+    expected.pop("project_requirement_revisions", None)
+    expected.pop("requirement_task_links", None)
+    expected.pop("requirement_qa_issue_links", None)
+    expected.pop("requirement_evaluation_links", None)
     assert MIGRATION.ORG_TABLES == expected
 
 
