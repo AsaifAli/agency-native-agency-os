@@ -1489,3 +1489,93 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
         assert agent.instructions == "Original instructions."
     finally:
         verify_db.close()
+
+
+def test_agent_lifecycle_locks_follow_tool_gateway_order(app_client, monkeypatch):
+    """Workforce lifecycle locks identities, Agent, sessions, member, then grants."""
+    from sqlalchemy.orm import Query
+    from app.security_models import AgentSession, MachineIdentity
+    from app.workforce_models import WorkforceCapability, WorkforceMember
+    from app.workforce_routes import _lock_agent_lifecycle_rows
+
+    identity = app_client.identity
+    bootstrap = app_client.post(
+        f"/v1/orgs/{identity['org'].id}/workforce/bootstrap",
+        params={"workspace_id": identity["workspace"].id},
+    )
+    assert bootstrap.status_code == 200, bootstrap.text
+
+    db = app_client.factory()
+    try:
+        member = db.query(WorkforceMember).filter_by(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            department_key="ai_engineering_development",
+        ).one()
+        agent = db.query(Agent).filter_by(id=member.agent_id).one()
+        machine_identity = MachineIdentity(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            name="Lifecycle lock-order test identity",
+            subject_type="agent",
+            subject_id=agent.id,
+            token_hash="a" * 64,
+            token_prefix="aos_mi_test",
+            scopes=["sessions:create", "tools:invoke"],
+            allowed_data_classes=["synthetic"],
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            created_by_user_id=identity["user"].id,
+        )
+        db.add(machine_identity)
+        db.flush()
+        session = AgentSession(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            machine_identity_id=machine_identity.id,
+            purpose="Lifecycle lock-order regression",
+            data_class="synthetic",
+            status="active",
+            created_at=datetime.now(timezone.utc),
+            last_seen_at=datetime.now(timezone.utc),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+        )
+        capability = WorkforceCapability(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            member_id=member.id,
+            capability_key="lifecycle.lock.order",
+            scope="workspace",
+            allowed_data_classes=["synthetic"],
+            allowed_actions=["task.execute"],
+            tool_allowlist=["system.health.read"],
+            budget_minor=0,
+            currency="INR",
+            enabled=True,
+        )
+        db.add_all([session, capability])
+        db.commit()
+
+        locked_entities = []
+        original = Query.with_for_update
+
+        def record_lock(query, *args, **kwargs):
+            locked_entities.append(query.column_descriptions[0]["entity"])
+            return original(query, *args, **kwargs)
+
+        monkeypatch.setattr(Query, "with_for_update", record_lock)
+        locked_member, locked_agent, identities, sessions, capabilities = (
+            _lock_agent_lifecycle_rows(
+                db, identity["org"].id, identity["workspace"].id, member.id,
+            )
+        )
+
+        assert locked_member.id == member.id
+        assert locked_agent.id == agent.id
+        assert [row.id for row in identities] == [machine_identity.id]
+        assert [row.id for row in sessions] == [session.id]
+        assert [row.id for row in capabilities] == [capability.id]
+        assert locked_entities == [
+            MachineIdentity, Agent, AgentSession, WorkforceMember, WorkforceCapability,
+        ]
+    finally:
+        db.close()

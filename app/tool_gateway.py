@@ -238,6 +238,7 @@ def invoke_registered_tool(
                     member_id=member.id,
                     enabled=True,
                 )
+                .order_by(WorkforceCapability.id.asc())
                 .with_for_update()
                 .all()
             )

@@ -30,6 +30,84 @@ WRITERS = {Role.owner, Role.admin, Role.operator}
 from app.workforce_blueprints import list_specialists, list_blueprints
 
 
+def _lock_agent_lifecycle_rows(
+    db: Session, org_id: str, workspace_id: str, member_id: str,
+):
+    """Lock an Agent's lifecycle rows in the Tool Gateway's canonical order.
+
+    The first member read is deliberately unlocked and is used only to discover
+    the linked Agent. Every relationship is revalidated after the ordered locks.
+    """
+    member_ref = db.query(WorkforceMember).filter_by(
+        id=member_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if member_ref is None:
+        raise HTTPException(404, "Workforce member not found")
+    if member_ref.is_founder_reserved:
+        raise HTTPException(403, "Founder authority cannot be managed as an agent")
+
+    linked_agent_id = member_ref.agent_id
+    identities = []
+    sessions = []
+    agent = None
+
+    if linked_agent_id:
+        identities = (
+            db.query(MachineIdentity)
+            .filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                subject_type="agent", subject_id=linked_agent_id,
+            )
+            .order_by(MachineIdentity.id.asc())
+            .with_for_update()
+            .all()
+        )
+        agent = (
+            db.query(Agent)
+            .filter_by(id=linked_agent_id, org_id=org_id, workspace_id=workspace_id)
+            .with_for_update()
+            .first()
+        )
+        if agent is None:
+            raise HTTPException(409, "Linked Agent definition is missing")
+        identity_ids = [identity.id for identity in identities]
+        if identity_ids:
+            sessions = (
+                db.query(AgentSession)
+                .filter(
+                    AgentSession.org_id == org_id,
+                    AgentSession.workspace_id == workspace_id,
+                    AgentSession.machine_identity_id.in_(identity_ids),
+                    AgentSession.status == "active",
+                )
+                .order_by(AgentSession.id.asc())
+                .with_for_update()
+                .all()
+            )
+
+    member = (
+        db.query(WorkforceMember)
+        .filter_by(id=member_id, org_id=org_id, workspace_id=workspace_id)
+        .with_for_update()
+        .first()
+    )
+    if member is None:
+        raise HTTPException(404, "Workforce member not found")
+    if member.agent_id != linked_agent_id:
+        raise HTTPException(409, "Workforce member Agent assignment changed; retry the operation")
+    if member.is_founder_reserved:
+        raise HTTPException(403, "Founder authority cannot be managed as an agent")
+
+    capabilities = (
+        db.query(WorkforceCapability)
+        .filter_by(org_id=org_id, workspace_id=workspace_id, member_id=member.id)
+        .order_by(WorkforceCapability.id.asc())
+        .with_for_update()
+        .all()
+    )
+    return member, agent, identities, sessions, capabilities
+
+
 @router.get("/specialists")
 def get_specialist_catalog(
     org_id: str,
@@ -248,27 +326,16 @@ def activate_member(org_id: str, member_id: str,
     require_membership(org_id, p, db)
     require_founder_authority(db, org_id, p.user.id)
     _workspace(db, org_id, workspace_id)
-    member = db.query(WorkforceMember).filter_by(
-        id=member_id, org_id=org_id, workspace_id=workspace_id
-    ).with_for_update().first()
-    if member is None:
-        raise HTTPException(404, "Workforce member not found")
-    if member.is_founder_reserved:
-        raise HTTPException(403, "Founder authority cannot be activated as an agent")
+    member, agent, _identities, _sessions, capabilities = _lock_agent_lifecycle_rows(
+        db, org_id, workspace_id, member_id,
+    )
     if member.status == "retired":
         raise HTTPException(409, "Retired workforce members cannot be reactivated")
     if not member.agent_id:
         raise HTTPException(409, "Workforce member has no linked Agent definition")
-    agent = db.query(Agent).filter_by(
-        id=member.agent_id, org_id=org_id, workspace_id=workspace_id
-    ).with_for_update().first()
-    if agent is None:
-        raise HTTPException(409, "Linked Agent definition is missing")
     if not is_runtime_available(agent.runtime):
         raise HTTPException(409, "Agent runtime is not configured for this environment")
-    grants = db.query(WorkforceCapability).filter_by(
-        org_id=org_id, workspace_id=workspace_id, member_id=member.id, enabled=True
-    ).all()
+    grants = [grant for grant in capabilities if grant.enabled]
     execution_actions = {"task.execute", "research.execute", "report.generate"}
     eligible = [
         grant for grant in grants
@@ -325,45 +392,32 @@ def pause_member(org_id: str, member_id: str,
     require_membership(org_id, p, db)
     require_founder_authority(db, org_id, p.user.id)
     _workspace(db, org_id, workspace_id)
-    member = db.query(WorkforceMember).filter_by(
-        id=member_id, org_id=org_id, workspace_id=workspace_id
-    ).with_for_update().first()
-    if member is None:
-        raise HTTPException(404, "Workforce member not found")
-    if member.is_founder_reserved:
-        raise HTTPException(403, "Founder authority cannot be paused as an agent")
+    member, agent, identities, sessions, capabilities = _lock_agent_lifecycle_rows(
+        db, org_id, workspace_id, member_id,
+    )
     member.status = "paused"
-    if member.agent_id:
-        agent = db.query(Agent).filter_by(
-            id=member.agent_id, org_id=org_id, workspace_id=workspace_id
-        ).with_for_update().first()
-        if agent:
-            agent.enabled = False
-    cancelled_sessions = 0
-    if member.agent_id:
-        identities = db.query(MachineIdentity).filter_by(
-            org_id=org_id, workspace_id=workspace_id,
-            subject_type="agent", subject_id=member.agent_id,
-        ).with_for_update().all()
-        now = datetime.now(timezone.utc)
-        for identity in identities:
-            cancelled = db.query(AgentSession).filter_by(
-                org_id=org_id, workspace_id=workspace_id,
-                machine_identity_id=identity.id, status="active",
-            ).update(
-                {"status": "cancelled", "ended_at": now},
-                synchronize_session=False,
+    if agent is not None:
+        agent.enabled = False
+    now = datetime.now(timezone.utc)
+    cancelled_by_identity = {identity.id: 0 for identity in identities}
+    for session in sessions:
+        if session.status == "active":
+            session.status = "cancelled"
+            session.ended_at = now
+            cancelled_by_identity[session.machine_identity_id] = (
+                cancelled_by_identity.get(session.machine_identity_id, 0) + 1
             )
-            cancelled_sessions += cancelled
-            if cancelled:
-                record_event(
-                    db, org_id, p.user.id, "machine_identity.sessions_cancelled",
-                    "machine_identity", identity.id, workspace_id,
-                    {"reason_code": "WORKFORCE_MEMBER_PAUSED", "count": cancelled},
-                )
-    db.query(WorkforceCapability).filter_by(
-        org_id=org_id, workspace_id=workspace_id, member_id=member.id
-    ).update({"enabled": False})
+    cancelled_sessions = sum(cancelled_by_identity.values())
+    for identity in identities:
+        cancelled = cancelled_by_identity.get(identity.id, 0)
+        if cancelled:
+            record_event(
+                db, org_id, p.user.id, "machine_identity.sessions_cancelled",
+                "machine_identity", identity.id, workspace_id,
+                {"reason_code": "WORKFORCE_MEMBER_PAUSED", "count": cancelled},
+            )
+    for capability in capabilities:
+        capability.enabled = False
     db.query(WorkforcePosition).filter_by(
         org_id=org_id, workspace_id=workspace_id, assigned_member_id=member.id
     ).update({"status": "paused"})

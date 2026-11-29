@@ -67,11 +67,17 @@ def _require_active_agent_workforce_member(db: Session, identity: MachineIdentit
         return
     from app.workforce_models import WorkforceMember
 
-    members = db.query(WorkforceMember).filter_by(
-        org_id=identity.org_id,
-        workspace_id=identity.workspace_id,
-        agent_id=identity.subject_id,
-    ).with_for_update().all()
+    members = (
+        db.query(WorkforceMember)
+        .filter_by(
+            org_id=identity.org_id,
+            workspace_id=identity.workspace_id,
+            agent_id=identity.subject_id,
+        )
+        .order_by(WorkforceMember.id.asc())
+        .with_for_update()
+        .all()
+    )
     if (
         len(members) != 1
         or members[0].status != "active"

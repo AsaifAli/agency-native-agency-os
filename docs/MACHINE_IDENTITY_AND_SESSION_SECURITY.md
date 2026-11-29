@@ -35,3 +35,18 @@ Machine identities and bounded sessions are the authentication foundation for th
 - Do not issue production machine credentials until PostgreSQL migration verification, secret-manager configuration, token rotation procedures, retention/deletion and artifact cleanup policies, recovery tests and end-to-end authorization tests are complete.
 - No agent tool grants are enabled by default. The current scope strings are authorization vocabulary for a future gateway.
 - This work does not assert compliance or production readiness.
+
+
+## Lifecycle transaction lock order
+
+Agent machine operations and workforce lifecycle changes share this relative PostgreSQL row-lock order:
+
+1. Machine identities, ordered by ID.
+2. The linked Agent definition.
+3. Active AgentSession rows, ordered by ID.
+4. The WorkforceMember row.
+5. WorkforceCapability rows, ordered by ID.
+
+Initial bearer authentication performs a read-only Agent enabled-state check. Session creation and tool authorization revalidate the Agent after locking the machine identity. Workforce activation and pause use an unlocked member lookup only to discover the linked Agent, then acquire the ordered locks and revalidate the member-to-Agent relationship before changing state. Pause cancels the already-locked active sessions and disables already-locked capabilities in the same transaction.
+
+Operations may lock a subset of this sequence, but must not reverse the relative order. Machine identity revocation locks identity before its sessions. SQLite lock-order assertions are only a fast regression guard; PostgreSQL concurrency tests are required before this policy is considered verified.
