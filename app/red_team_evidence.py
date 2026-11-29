@@ -187,6 +187,13 @@ def write_red_team_evidence(
             artifact_id=artifact_id,
             object_version=provider_receipt.object_version,
         )
+        if (
+            not isinstance(read_back, bytes)
+            or len(read_back) != len(content)
+            or hashlib.sha256(read_back).hexdigest() != digest
+            or read_back != content
+        ):
+            raise RuntimeError("private evidence read-back failed integrity verification")
     except Exception as exc:
         object_version = getattr(provider_receipt, "object_version", None)
         if isinstance(object_version, str) and object_version:
@@ -207,14 +214,6 @@ def write_red_team_evidence(
                     artifact_id,
                 )
         raise RedTeamEvidenceError("private evidence storage failed integrity verification") from exc
-
-    if (
-        not isinstance(read_back, bytes)
-        or len(read_back) != len(content)
-        or hashlib.sha256(read_back).hexdigest() != digest
-        or read_back != content
-    ):
-        raise RedTeamEvidenceError("private evidence read-back failed integrity verification")
 
     return RedTeamEvidenceReceipt(
         artifact_id=artifact_id,
