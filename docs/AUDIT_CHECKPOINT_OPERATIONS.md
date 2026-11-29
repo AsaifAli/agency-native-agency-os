@@ -63,8 +63,8 @@ Suggested versioned event contract (not yet implemented): `security.audit_checkp
 1. Commit the audit event and its database-local chain entry/head in one PostgreSQL transaction.
 2. Persist a versioned checkpoint request in the OS-owned transactional outbox in that same transaction. The request contains only the organization and committed chain sequence needed to build the checkpoint; do not copy event payloads.
 3. A bounded worker claims the request using a persisted lease and execution record.
-4. The builder reads the committed chain head using a trusted read-only database connection and constructs the canonical versioned payload.
-5. The signer signs the domain-separated canonical bytes. Private key material never leaves the signer.
+4. Open a trusted read-only database connection in a REPEATABLE READ or SERIALIZABLE transaction. Call `build_checkpoint_payload_from_database` to verify the local chain and capture the exact committed head material.
+5. Close the database transaction before making any external call. Call `sign_and_persist_checkpoint` with the captured payload, injected signer, independent key registry, verifier, and immutable store. The signer signs domain-separated canonical bytes; private key material never leaves the signer.
 6. The store performs provider-side atomic conditional creation and per-organization monotonic enforcement. Client-side read-then-write is not sufficient.
 7. Read the exact object back, resolve the trusted key again, and verify the stored signature and payload.
 8. Persist the execution outcome and audit metadata. On timeout or ambiguous write, retry the same deterministic identity and read it before attempting any new write.
