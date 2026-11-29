@@ -361,7 +361,7 @@ export default function SupportPage() {
               <div className="activity">
                 {messages.map(message => <div className="activity-row" key={message.id}>
                   <span className="activity-dot" />
-                  <div><strong>{message.kind.replaceAll("_", " ")}</strong><div>{message.body}</div><div className="activity-meta">{message.delivery_status} · {date(message.sent_at || message.created_at)}{message.external_reference ? ` · ${message.external_reference}` : ""}</div></div>
+                  <div><strong>{message.kind.replaceAll("_", " ")}</strong><div>{message.body}</div><div className="activity-meta">{message.delivery_status} · {date(message.sent_at || message.created_at)}{message.external_reference ? ` · ${message.external_reference}` : ""}</div>{message.kind === "outbound_sent" && <div className="activity-meta">Operator-recorded evidence; provider delivery is not independently verified.</div>}</div>
                 </div>)}
                 {!messages.length && <div className="empty">No messages or internal notes recorded.</div>}
               </div>
@@ -372,9 +372,10 @@ export default function SupportPage() {
                       <option value="internal_note">Internal note</option>
                       <option value="client_inbound">Client inbound message</option>
                       <option value="outbound_draft">Outbound draft (not sent)</option>
-                      <option value="outbound_sent">Record outbound message already sent</option>
+                      <option value="outbound_sent">Record outbound message already sent (manual evidence)</option>
                     </select>
                   </label>
+                  {messageKind === "outbound_sent" && <div className="activity-meta full">This records operator-supplied evidence only. The OS does not independently verify provider delivery.</div>}
                   {messageKind === "outbound_sent" && <label className="field-label">External message reference
                     <input className="field" value={externalReference} onChange={e => setExternalReference(e.target.value)} required maxLength={240} placeholder="Provider/message ID or approved evidence reference" />
                   </label>}
