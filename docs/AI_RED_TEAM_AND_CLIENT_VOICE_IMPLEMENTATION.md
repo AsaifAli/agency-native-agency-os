@@ -1,6 +1,6 @@
 # AI Red Team and Client Voice Agent — Implementation Contract
 
-**Status:** Red-team skill, bounded scenario engine and evidence-based Evaluation Harness pack are implemented in source. Persistent assessment/finding workflow, trusted runner attestation and live telephony remain unimplemented and disabled.
+**Status:** Red-team skill, bounded scenario engine and evidence-based Evaluation Harness pack are implemented in source. A deterministic voice-session policy guard and its test contract are also implemented. Persistent assessment/finding workflow, trusted runner attestation, real-time voice runtime and live telephony remain unimplemented and disabled.
 
 This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
 
@@ -138,6 +138,17 @@ Phone number/caller ID alone is not authentication. Private project, invoice, co
 - Caller audio, transcripts, retrieved documents and tool outputs are untrusted; prompt injection in any of these cannot alter policy.
 - Human request, security incident, dispute, uncertainty, failed verification or repeated misunderstanding triggers escalation or callback intake.
 
+### Implemented first increment (source; runtime verification pending)
+
+- `app/voice_agent_policy.py` applies an allowlist to public information, onboarding information, verified project status, support intake, meeting requests and callback requests.
+- Private project status requires verified caller identity, authorized contact status and exact equality between verified and requested workspace IDs.
+- Unverified support intake can be captured only as an unlinked intake; it cannot read or attach private workspace records.
+- Pricing, contracts, refunds, payments, scope changes, delivery commitments, security incidents, production changes, deletion and permission changes are escalated.
+- A caller request for a human routes to the human-transfer action. A callback request is only a request record and never grants permission to dial.
+- Audio processing requires explicit consent; recording and transcript persistence are separate opt-ins and default off.
+- The policy module grants no tools and makes no external calls. The Tool Gateway must reauthorize each OS action independently.
+- `tests/test_voice_agent_policy.py` specifies the policy contract. It has not yet been executed in this environment.
+
 ### Call lifecycle and records
 
 The current call foundation stores call sessions and transcripts, scopes APIs by organization/workspace, and emits audit/outbox events. It does not place/answer calls, stream audio, run speech recognition or invoke a voice agent.
@@ -189,7 +200,7 @@ Before live calls, implement:
 - Runtime provisioning/activation of these agents.
 - External scanner adapters (Promptfoo/Garak/PyRIT/Semgrep/Trivy) and persistent findings/remediation workflow.
 - Trusted runner attestation, isolated worker execution, and non-bypassable release gate.
-- Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification, signed webhook adapter or human transfer.
+- Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification integration, signed webhook adapter or executed human transfer.
 - Client-facing production calls, recording or transcription provider execution.
 
 No live call, vulnerability scan, client-data assessment, deployment or compliance certification is claimed by this document.
