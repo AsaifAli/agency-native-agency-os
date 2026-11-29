@@ -398,3 +398,32 @@ def test_delete_rejects_stored_artifact_without_object_version(artifact_context)
     assert artifact.status == "quarantined"
     assert artifact.version == 1
     assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_delete_operation_requires_approved_founder_action_before_state_change(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "available"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = "object-version-approval"
+    artifact.sha256 = "e" * 64
+    artifact.scanner_sha256 = "e" * 64
+    artifact.scanner_byte_size = 10
+    artifact.byte_size = 10
+    artifact.scan_result = "clean"
+    artifact.scanner_name = "test-scanner"
+    artifact.scanner_version = "1"
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError, match="founder approval"):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-no-approval",
+        )
+
+    ctx["db"].refresh(artifact)
+    assert artifact.status == "available"
+    assert artifact.version == 1
+    assert ctx["db"].query(OutboxEvent).count() == 0
