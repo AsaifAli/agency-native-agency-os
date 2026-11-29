@@ -93,6 +93,21 @@ def test_worker_audit_events_are_bound_to_execution_or_maintenance_resources():
     assert "execution.agent_id = machine_identity.subject_id" in source
 
 
+def test_machine_identity_and_session_policies_use_the_authenticated_identity():
+    source = MIGRATION_PATH.read_text()
+
+    # Initial token authentication has only the identity lookup GUC; org and
+    # workspace are intentionally optional until the row is verified.
+    assert "id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
+    assert "machine_org_id', true), '') IS NULL" in source
+    assert "machine_workspace_id', true), '') IS NULL" in source
+
+    # Machine principals cannot enumerate other identities, sessions, or tool
+    # invocation payloads in the same workspace.
+    assert "machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
+    assert "s.machine_identity_id = nullif(" in source
+
+
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
     migration = _migration()
     outbox = migration.worker_workspace_predicate("outbox_events")
