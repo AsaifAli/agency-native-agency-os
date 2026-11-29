@@ -776,7 +776,7 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     assert first.status_code == 200, first.text
     first_approval_id = first.json()["approval_id"]
     rejected = client.post(
-        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation",
+        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation?workspace_id=" + client.ws_id,
         headers=headers(), json={"approval_id": first_approval_id, "note": "Revise the delivery budget"},
     )
     assert rejected.status_code == 200, rejected.text
