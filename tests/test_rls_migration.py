@@ -25,7 +25,6 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("workspace_grants")
     expected.pop("artifacts", None)  # introduced by the additive artifact metadata migration
     expected.pop("agent_versions", None)  # introduced with its own scoped RLS policy
-    expected.pop("provider_usage_observations", None)  # introduced by its dedicated append-only ledger migration
     # Outcome tables were introduced by a later additive migration; keep the
     # original tenant-RLS revision immutable.
     expected.pop("project_outcomes", None)
@@ -105,8 +104,6 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
         "provider_usage_observations",
-        "provider_usage_observations",
-        "provider_usage_observations",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -141,6 +138,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
+        "provider_usage_observations",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
