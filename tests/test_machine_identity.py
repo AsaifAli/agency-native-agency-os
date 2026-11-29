@@ -2016,8 +2016,16 @@ def test_monitor_endpoint_rejects_missing_scope_and_non_service_identity(securit
         security_client, scopes=["sessions:create"], subject_type="service",
     )
     wrong_subject = _create_identity(
-        security_client, scopes=["outbox:metrics:read"], subject_type="worker",
+        security_client, scopes=["sessions:create"], subject_type="worker",
     )
+    # Simulate malformed legacy/database state; the endpoint must still fail closed.
+    db = security_client.factory()
+    try:
+        identity = db.get(MachineIdentity, wrong_subject["id"])
+        identity.scopes = ["outbox:metrics:read"]
+        db.commit()
+    finally:
+        db.close()
 
     for issued in (no_scope, wrong_subject):
         response = security_client.get(
@@ -2041,3 +2049,30 @@ def test_revoked_monitor_identity_cannot_scrape_metrics(security_client):
         headers={"Authorization": "Bearer " + issued["token"]},
     )
     assert denied.status_code == 401
+
+
+
+def test_monitor_identity_provisioning_rejects_extra_scopes_and_long_ttl(security_client):
+    from app.security_routes import MachineIdentityCreate
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        MachineIdentityCreate(
+            workspace_id=security_client.workspace_id,
+            name="Invalid Monitor",
+            subject_type="service",
+            subject_id="prometheus",
+            scopes=["outbox:metrics:read", "sessions:create"],
+            allowed_data_classes=["synthetic"],
+            ttl_days=1,
+        )
+    with pytest.raises(ValidationError):
+        MachineIdentityCreate(
+            workspace_id=security_client.workspace_id,
+            name="Long Lived Monitor",
+            subject_type="service",
+            subject_id="prometheus",
+            scopes=["outbox:metrics:read"],
+            allowed_data_classes=["synthetic"],
+            ttl_days=8,
+        )
