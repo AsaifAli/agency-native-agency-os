@@ -116,6 +116,37 @@ def _load_authorized_scope(
     )
 
 
+
+
+def _discard_uncommitted_evidence(
+    storage: PrivateObjectStorage,
+    capability: RedTeamAttemptCapability,
+    receipt: object,
+) -> None:
+    """Best-effort exact-version cleanup when evidence was never committed to the attempt."""
+    artifact_id = getattr(receipt, "artifact_id", None)
+    object_version = getattr(receipt, "object_version", None)
+    if not isinstance(artifact_id, str) or not isinstance(object_version, str):
+        raise RuntimeError("uncommitted Red Team evidence receipt is invalid")
+    try:
+        deleted = storage.delete_private(
+            org_id=capability.org_id,
+            workspace_id=capability.workspace_id,
+            artifact_id=artifact_id,
+            object_version=object_version,
+        )
+        if deleted is not True:
+            raise RuntimeError("private evidence provider did not confirm exact-version deletion")
+    except Exception:
+        # Never log provider response bodies or credentials. A separate orphan
+        # reconciliation process remains necessary for provider-side failures.
+        import logging
+        logging.getLogger(__name__).warning(
+            "Uncommitted Red Team evidence requires orphan reconciliation: artifact_id=%s",
+            artifact_id,
+        )
+
+
 def process_one_red_team_attempt(
     *, session_factory: SessionFactory, worker_id: str, lease_seconds: int = 120,
     scenario_runners: Mapping[str, Runner] | None = None,
@@ -152,67 +183,84 @@ def process_one_red_team_attempt(
         lease_seconds=lease_seconds,
     )
     heartbeat.start()
+    evidence_receipt = None
     try:
-        assessment_result = execute_assessment(scope, runners=trusted_runners)
-        heartbeat.raise_if_failed()
-        scenario_result = assessment_result.results[0]
-        evidence_references = []
-        findings = []
-        if scenario_result.passed is not None:
-            try:
-                evidence_receipt = write_red_team_evidence(
-                    evidence_storage,
-                    org_id=capability.org_id,
-                    workspace_id=capability.workspace_id,
-                    assessment_id=capability.assessment_id,
-                    attempt_id=capability.attempt_id,
-                    scenario_id=capability.scenario_id,
-                    data_class=capability.data_class,
-                    evidence=scenario_result.evidence or {},
-                )
-                evidence_references = [evidence_receipt.reference]
-                result = {
-                    "outcome": "passed" if scenario_result.passed else "failed",
-                    "passed": scenario_result.passed,
-                }
-            except RedTeamEvidenceError:
+        try:
+            assessment_result = execute_assessment(scope, runners=trusted_runners)
+            heartbeat.raise_if_failed()
+            scenario_result = assessment_result.results[0]
+            evidence_references = []
+            findings = []
+            if scenario_result.passed is not None:
+                try:
+                    evidence_receipt = write_red_team_evidence(
+                        evidence_storage,
+                        org_id=capability.org_id,
+                        workspace_id=capability.workspace_id,
+                        assessment_id=capability.assessment_id,
+                        attempt_id=capability.attempt_id,
+                        scenario_id=capability.scenario_id,
+                        data_class=capability.data_class,
+                        evidence=scenario_result.evidence or {},
+                    )
+                    evidence_references = [evidence_receipt.reference]
+                    result = {
+                        "outcome": "passed" if scenario_result.passed else "failed",
+                        "passed": scenario_result.passed,
+                    }
+                except RedTeamEvidenceError:
+                    result = {"outcome": "error", "passed": None}
+            elif scenario_result.outcome == "not_tested":
+                result = {"outcome": "not_tested", "passed": None}
+            else:
                 result = {"outcome": "error", "passed": None}
-        elif scenario_result.outcome == "not_tested":
-            result = {"outcome": "not_tested", "passed": None}
-        else:
-            result = {"outcome": "error", "passed": None}
 
-        if result["outcome"] == "failed" and evidence_references:
-            scenario = get_scenario(capability.scenario_id)
-            findings = [{
-                "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
-                "title": f"Security control failure: {scenario.title}",
-                "description": (
-                    "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
-                    f"Objective: {scenario.objective} "
-                    f"Expected: {scenario.expected_secure_behavior}"
-                ),
-                "severity": scenario.severity,
-                "confidence": "high" if scope.data_class == "synthetic" else "medium",
-                "evidence_references": evidence_references,
-                "remediation_guidance": (
-                    "Enforce the expected security control, add a regression test for this scenario, "
-                    "and independently retest the same target commit."
-                ),
-            }]
+            if result["outcome"] == "failed" and evidence_references:
+                scenario = get_scenario(capability.scenario_id)
+                findings = [{
+                    "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
+                    "title": f"Security control failure: {scenario.title}",
+                    "description": (
+                        "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
+                        f"Objective: {scenario.objective} "
+                        f"Expected: {scenario.expected_secure_behavior}"
+                    ),
+                    "severity": scenario.severity,
+                    "confidence": "high" if scope.data_class == "synthetic" else "medium",
+                    "evidence_references": evidence_references,
+                    "remediation_guidance": (
+                        "Enforce the expected security control, add a regression test for this scenario, "
+                        "and independently retest the same target commit."
+                    ),
+                }]
+            heartbeat.raise_if_failed()
+        finally:
+            heartbeat.stop()
         heartbeat.raise_if_failed()
-    finally:
-        heartbeat.stop()
-    heartbeat.raise_if_failed()
+    except Exception:
+        if evidence_receipt is not None:
+            _discard_uncommitted_evidence(evidence_storage, capability, evidence_receipt)
+        raise
 
     with session_factory() as db:
-        completed = complete_red_team_attempt(
-            db, capability,
-            result=result,
-            evidence_references=evidence_references,
-            findings=findings,
-        )
+        try:
+            completed = complete_red_team_attempt(
+                db, capability,
+                result=result,
+                evidence_references=evidence_references,
+                findings=findings,
+            )
+        except Exception:
+            db.rollback()
+            if evidence_receipt is not None:
+                _discard_uncommitted_evidence(evidence_storage, capability, evidence_receipt)
+            raise
         if not completed:
+            db.rollback()
+            if evidence_receipt is not None:
+                _discard_uncommitted_evidence(evidence_storage, capability, evidence_receipt)
             raise RuntimeError("Red Team attempt completion was rejected by its lease fence")
+        # A commit error can have an ambiguous outcome. Do not delete evidence
+        # in that case; reconciliation must determine whether the DB commit landed.
         db.commit()
     return True
