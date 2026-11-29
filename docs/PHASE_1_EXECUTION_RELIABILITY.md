@@ -24,7 +24,8 @@ This increment adds durable dispatch mechanics to the existing PostgreSQL transa
 - At-least-once delivery with retry backoff and dead-letter transition.
 - Recovery/reconciliation of expired processing leases.
 - Worker maintenance integration for registered event handlers.
-- Synthetic SQLite tests and an opt-in PostgreSQL concurrency test.
+- Independent PostgreSQL heartbeat renewal for every claimed event in a batch, including events waiting behind a slow handler.
+- Synthetic SQLite tests and PostgreSQL concurrency, lease-expiry, redelivery and process-crash recovery tests.
 
 ## Delivery contract
 
@@ -48,16 +49,13 @@ Expected head: `e3f1a9c7b2d4`.
 
 ## Verification performed
 
-Verified GitHub Actions CI run on stabilization commit `4e914384bd1eef94c1ffe61b94ea5e284e6da8b0`:
+Verified current `main` GitHub Actions CI run [46247147830](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/46247147830) on commit `0cdbb57db3315fd5073d18019f559ae7a87d6e4c`:
 
-- `python -m pytest -q -rs`: **133 passed, 0 skipped, 1 upstream Starlette/httpx deprecation warning**.
-- PostgreSQL worker-concurrency, outbox-concurrency and expired-lease/dead-letter recovery tests ran as part of the suite and passed.
-- PostgreSQL execution-worker concurrency test passed.
-- PostgreSQL outbox-worker concurrency test passed.
-- PostgreSQL expired-lease recovery and dead-letter test passed.
-- `git diff --check`: passed.
-- `docker compose run --rm migrate alembic check`: no new upgrade operations detected.
-- Alembic graph had one head and all migrations applied successfully to disposable PostgreSQL 16 CI database.
+- `python -m pytest -q -rs`: **736 passed in 74.43 seconds**.
+- PostgreSQL 16 integration includes concurrent worker/outbox claims, expired-lease recovery, dead-letter handling, stale-claim fencing, process-crash recovery after a synthetic consumer effect, idempotent redelivery, long-handler heartbeat renewal and batch-queued heartbeat renewal.
+- Frontend TypeScript check and Next.js production build passed.
+- Hardened API/worker runtime image verification passed.
+- Isolated PostgreSQL role bootstrap, Alembic single-head validation, full disposable PostgreSQL migration upgrade and Python compilation passed.
 
 The PostgreSQL tests use the dedicated `agency_os_worker_test` database.
 The migration was applied to the development database after a backup was
@@ -70,10 +68,9 @@ They do not establish production readiness or compliance.
 
 - The outbox handler registry is intentionally empty.
 - No external event side effects are enabled.
-- The recovery integration test simulates an expired lease in PostgreSQL.
-  It does not kill and restart a running worker process.
-- Outbox handlers do not currently renew leases while running.
-- Consumers must implement idempotency using the supplied idempotency key.
+- PostgreSQL integration tests kill a dispatcher/worker subprocess after a synthetic consumer effect commits but before acknowledgement, then verify lease recovery and one durable effect after idempotent redelivery. This is not a live external-provider delivery test.
+- Every claimed event has a heartbeat while it waits in the batch and while its handler runs. Renewal, acknowledgement and failure updates remain fenced by worker ID, active lease and claim generation.
+- Consumers must implement idempotency using the supplied idempotency key; the outbox does not claim exactly-once side effects.
 - A founder-only, organization-scoped /outbox-health read endpoint reports status counts, retrying count, oldest pending timestamp and expired leases; alert delivery and metrics export remain unimplemented.
 
 ## Migration rollback policy
@@ -94,12 +91,10 @@ rollback procedure.
 
 ## Remaining acceptance work
 
-1. Perform an actual worker process crash/restart recovery test.
-2. Define handler-specific authorization, idempotency, timeout, and
-   failure behavior before registering any external handler.
-3. Add operational visibility for pending events, retries, and dead letters.
-4. Review lease duration and recovery behavior for long-running handlers.
-5. Complete the final code review and commit the Phase 1 changes.
+1. Define handler-specific authorization, idempotency, timeout, and failure behavior before registering any external handler.
+2. Add operational alert delivery and metrics export for pending events, retries, expired leases and dead letters.
+3. Validate lease duration and recovery behavior under representative staging load.
+4. Complete the final code review and production-readiness review; do not infer production readiness from CI alone.
 
 The prior version of this document also stated that PostgreSQL tests had not run, contradicting the validation record above. That stale statement has been removed. The CI result is reproducible evidence for this commit and its disposable PostgreSQL test database; it does not establish migration safety against the user's existing database or production readiness. No production event handlers are enabled.
 
@@ -114,7 +109,7 @@ Rows use `max_attempts=8` by default. Change this only through a reviewed schema
 ## Remaining before Phase 1 can be called production-validated
 
 1. Apply the additive migration after a verified backup.
-2. Run both PostgreSQL concurrency tests against the dedicated test database.
+2. Run the PostgreSQL concurrency, batch-heartbeat, process-crash and idempotent-redelivery tests against the dedicated test database (verified in CI run 46247147830).
 3. Register only the event handlers that have a defined consumer and idempotency strategy.
-4. Exercise worker crash/restart and expired outbox lease recovery against PostgreSQL.
+4. Exercise worker crash/restart and expired outbox lease recovery against PostgreSQL (synthetic subprocess recovery is covered; staging worker recovery remains outstanding).
 5. Add operational visibility/alerting for pending age, retries, and dead-letter counts.
