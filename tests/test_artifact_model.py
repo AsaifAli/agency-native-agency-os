@@ -219,7 +219,7 @@ def test_artifact_cannot_be_available_when_scanner_evidence_is_null():
 
 def test_artifact_evidence_migration_rejects_null_scanner_evidence():
     """The deployed PostgreSQL constraint must match the ORM's fail-closed rule."""
-    from pathlib import import Path
+    from pathlib import Path
 
     migration = (
         Path(__file__).resolve().parents[1]
