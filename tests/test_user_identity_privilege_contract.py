@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION = ROOT / "migrations" / "versions" / "b2c3d4e5f6a7_restrict_user_identity_mutations.py"
+READ_MIGRATION = ROOT / "migrations" / "versions" / "a7d9c2e4f610_restrict_user_identity_reads.py"
 
 
 def test_api_role_can_only_update_oidc_link_columns_on_users():
@@ -18,3 +19,22 @@ def test_api_role_can_only_update_oidc_link_columns_on_users():
 def test_user_identity_privilege_downgrade_fails_closed():
     source = MIGRATION.read_text()
     assert "Unsafe downgrade refused" in source
+
+
+def test_api_identity_reads_are_exact_security_definer_lookups_not_table_selects():
+    source = READ_MIGRATION.read_text()
+    normalized = " ".join(source.split())
+
+    assert "REVOKE SELECT ON TABLE public.users FROM PUBLIC, agency_os_app, agency_os_worker" in normalized
+    for name, signature in (
+        ("lookup_user_by_email", "text"),
+        ("lookup_user_by_id", "text"),
+        ("lookup_user_by_oidc_subject", "text, text"),
+        ("lock_user_by_email", "text"),
+    ):
+        assert f"CREATE OR REPLACE FUNCTION agency_os_private.{name}" in source
+        assert f"ALTER FUNCTION agency_os_private.{name}({signature}) OWNER TO agency_os_migrator" in normalized
+        assert f"GRANT EXECUTE ON FUNCTION agency_os_private.{name}({signature}) TO agency_os_app" in normalized
+    assert source.count("SECURITY DEFINER") == 4
+    assert source.count("SET search_path = pg_catalog") == 4
+    assert "RETURNS SETOF public.users" not in source
