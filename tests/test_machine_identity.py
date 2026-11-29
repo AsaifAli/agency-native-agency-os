@@ -2102,3 +2102,35 @@ def test_monitor_endpoint_rejects_persisted_identity_with_excessive_ttl(security
         headers={"Authorization": "Bearer " + issued["token"]},
     )
     assert denied.status_code == 403
+
+
+
+def test_monitoring_identity_cannot_create_agent_sessions(security_client):
+    from fastapi import HTTPException
+
+    issued = _create_identity(
+        security_client,
+        scopes=["outbox:metrics:read"],
+        classes=["synthetic"],
+        subject_type="service",
+    )
+    db = security_client.factory()
+    try:
+        principal = authenticate_machine_token(
+            "Bearer " + issued["token"], db,
+        )
+        with pytest.raises(HTTPException) as exc:
+            create_agent_session(
+                db,
+                principal,
+                purpose="Must be denied",
+                data_class="synthetic",
+                ttl_seconds=300,
+            )
+        assert exc.value.status_code == 403
+        assert db.query(AgentSession).filter_by(
+            machine_identity_id=issued["id"],
+        ).count() == 0
+    finally:
+        db.rollback()
+        db.close()
