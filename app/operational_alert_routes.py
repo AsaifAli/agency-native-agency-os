@@ -71,6 +71,32 @@ def list_operational_alerts(
     return {"items": [_serialize(row) for row in rows], "limit": limit}
 
 
+@router.get(
+    "/v1/orgs/{org_id}/workspaces/{workspace_id}/operational-alerts/{alert_id}"
+)
+def get_operational_alert(
+    org_id: str,
+    workspace_id: str,
+    alert_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    """Return one alert only within the founder-authorized workspace."""
+    _authorize(org_id, workspace_id, principal, db)
+    row = (
+        db.query(OperationalAlert)
+        .filter(
+            OperationalAlert.id == alert_id,
+            OperationalAlert.org_id == org_id,
+            OperationalAlert.workspace_id == workspace_id,
+        )
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Operational alert not found")
+    return _serialize(row)
+
+
 @router.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/operational-alerts/reconcile")
 def reconcile_operational_alerts(
     org_id: str,
