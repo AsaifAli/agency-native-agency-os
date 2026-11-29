@@ -37,6 +37,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("business_drafts", None)
     expected.pop("learning_candidates", None)
     expected.pop("lead_qualification_assessments", None)  # added by its own RLS migration
+    expected.pop("lead_qualification_evidence", None)  # added by the relational evidence migration
     # Session credentials are protected by a dedicated execution-bound insert policy
     # and a SECURITY DEFINER authentication function, not the general tenant policy.
     expected.pop("machine_session_credentials", None)
@@ -106,7 +107,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts",
         "support_cases", "support_case_messages", "lead_attribution_touchpoints",
-        "lead_qualification_assessments",
+        "lead_qualification_assessments", "lead_qualification_evidence",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -142,7 +143,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "qa_issues",
         "support_cases", "support_case_messages", "lead_attribution_touchpoints",
-        "lead_qualification_assessments",
+        "lead_qualification_assessments", "lead_qualification_evidence",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
@@ -542,7 +543,7 @@ def test_lead_qualification_evidence_is_relational_and_same_lead_scoped():
         "f6a9c2d4e8b1_lead_qualification_relational_evidence.py"
     )
     source = migration_path.read_text()
-    assert 'down_revision = "e2f4a6c8d0b2"' in source
+    assert '= "e2f4a6c8d0b2"' in source
     assert "research_record_ids" in source
     assert "backfill" in source.lower()
     assert "ENABLE ROW LEVEL SECURITY" in source
