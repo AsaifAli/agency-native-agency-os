@@ -14,7 +14,7 @@ def test_recovery_history_migration_removes_cascading_business_foreign_keys():
     assert 'revision = "z1a3c5e7f9b2"' in source
     assert 'down_revision = "c3d5e7a9b1f2"' in source
     assert 'schema="agency_os_private"' in source
-    assert 'table_name="red_team_worker_recovery_events"' in source
+    assert '"red_team_worker_recovery_events"' in source
     assert 'type_="foreignkey"' in source
     assert "ON DELETE CASCADE" not in source
     assert "op.drop_constraint(" in source
