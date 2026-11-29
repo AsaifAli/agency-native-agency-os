@@ -88,8 +88,12 @@ def upgrade() -> None:
                AND capability.invalidated_at IS NULL
                AND capability.completed_at IS NULL
                AND capability.expires_at > clock_timestamp()
-             FOR UPDATE OF event, capability;
+             ;
 
+            -- The transaction uses REPEATABLE READ, so this capability check
+            -- and chain scan share one MVCC snapshot. Do not row-lock the
+            -- lease here: the independent heartbeat must remain able to renew
+            -- while a large organization chain is being verified.
             IF NOT FOUND THEN
                 RETURN;
             END IF;
