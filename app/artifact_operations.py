@@ -179,6 +179,8 @@ def enqueue_artifact_operation(
             expected_request_payload={
                 "artifact_id": artifact_id,
                 "artifact_version": artifact.version,
+                "object_version": artifact.object_version,
+                "sha256": artifact.sha256,
                 "operation": "delete",
             },
         )
@@ -204,6 +206,7 @@ def enqueue_artifact_operation(
                 "approval_id": approval_id,
                 "artifact_version": artifact.version,
                 "object_version": artifact.object_version,
+                "sha256": artifact.sha256,
             },
         )
 
