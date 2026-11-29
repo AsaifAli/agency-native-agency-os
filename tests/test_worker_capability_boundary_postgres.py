@@ -66,10 +66,13 @@ def _next_workspace_fixture_ids(db):
     if previous is not None and len(previous) > 36:
         raise AssertionError("Workspace ID exceeds the declared 36-character limit")
 
-    if previous is None:
-        prefix = "0" * 35
-    elif len(previous) < 36:
-        prefix = previous + ("0" * (35 - len(previous)))
+    if previous is None or len(previous) < 36:
+        prefix = (
+            "0" * 35
+            if previous is None
+            else previous + ("0" * (35 - len(previous)))
+        )
+        first, second = prefix + "0", prefix + "1"
     else:
         def successor(value):
             chars = list(value)
@@ -84,8 +87,6 @@ def _next_workspace_fixture_ids(db):
 
         first = successor(previous)
         second = successor(first)
-    else:
-        first, second = prefix + "0", prefix + "1"
 
     if len(first) != 36 or len(second) != 36:
         raise AssertionError("Workspace fixture IDs must be exactly 36 characters")
