@@ -73,6 +73,16 @@ def build_machine_tool_executor(
             ):
                 raise ToolExecutionRejected("EXECUTION_NOT_ACTIVE")
 
+            control_request = (execution.request_metadata or {}).get("control_request")
+            if (
+                isinstance(control_request, dict)
+                and control_request.get("action") in {"pause", "cancel"}
+            ):
+                # The provider poll loop is not an authorization boundary: a control
+                # request may arrive after its last poll but before a tool callback.
+                # Reject inside the execution lock so no new OS side effect starts.
+                raise ToolExecutionRejected("EXECUTION_CONTROL_REQUESTED")
+
             attempt = (
                 db.query(ExecutionAttempt)
                 .filter_by(id=attempt_id, execution_id=execution_id)
