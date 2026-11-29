@@ -135,3 +135,62 @@ class PostgresCheckpointDatabase:
                 parameters,
             ).scalar_one()
         return status
+
+
+def verify_checkpoint_worker_database_role(engine: Engine) -> None:
+    """Fail closed unless the connection is the isolated checkpoint worker login."""
+    if engine.dialect.name != "postgresql":
+        raise RuntimeError("checkpoint role verification requires PostgreSQL")
+    with engine.connect() as connection:
+        role = connection.execute(text("""
+            SELECT session_user, current_user, role.rolcanlogin,
+                   role.rolsuper, role.rolcreatedb, role.rolcreaterole,
+                   role.rolinherit, role.rolbypassrls,
+                   pg_catalog.pg_has_role(session_user, 'agency_os_app', 'MEMBER') AS app_member,
+                   pg_catalog.pg_has_role(session_user, 'agency_os_worker', 'MEMBER') AS worker_member,
+                   pg_catalog.pg_has_role(session_user, 'agency_os_migrator', 'MEMBER') AS migrator_member
+              FROM pg_catalog.pg_roles AS role
+             WHERE role.rolname = session_user
+        """)).mappings().one_or_none()
+        if (
+            role is None
+            or role["session_user"] != "agency_os_checkpoint_worker"
+            or role["current_user"] != "agency_os_checkpoint_worker"
+            or role["rolcanlogin"] is not True
+            or any(role[key] for key in (
+                "rolsuper", "rolcreatedb", "rolcreaterole", "rolinherit",
+                "rolbypassrls", "app_member", "worker_member", "migrator_member",
+            ))
+        ):
+            raise RuntimeError("database connection is not the isolated checkpoint worker role")
+
+        schemas = connection.execute(text("""
+            SELECT
+                pg_catalog.has_schema_privilege(session_user, 'public', 'USAGE') AS public_usage,
+                pg_catalog.has_schema_privilege(session_user, 'agency_os_private', 'USAGE') AS private_usage,
+                pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE') AS checkpoint_usage
+        """)).mappings().one()
+        if schemas["public_usage"] or schemas["private_usage"] or not schemas["checkpoint_usage"]:
+            raise RuntimeError("checkpoint worker schema privileges differ from the reviewed policy")
+
+        functions = set(connection.execute(text("""
+            SELECT procedure.proname
+              FROM pg_catalog.pg_proc AS procedure
+              JOIN pg_catalog.pg_namespace AS namespace
+                ON namespace.oid = procedure.pronamespace
+             WHERE namespace.nspname = 'agency_os_checkpoint'
+               AND pg_catalog.has_function_privilege(
+                   session_user, procedure.oid, 'EXECUTE'
+               )
+        """)).scalars().all())
+        expected = {
+            "claim_audit_checkpoint",
+            "renew_audit_checkpoint",
+            "read_audit_checkpoint_material",
+            "complete_audit_checkpoint",
+            "fail_audit_checkpoint",
+            "verify_audit_checkpoint_snapshot",
+            "read_audit_checkpoint_created_at",
+        }
+        if functions != expected:
+            raise RuntimeError("checkpoint worker RPC grants differ from the reviewed allowlist")
