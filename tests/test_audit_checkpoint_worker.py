@@ -17,8 +17,8 @@ class FakeDatabase:
     def __init__(self, *, snapshot=None, claim=True, complete=True, renew=True):
         self.snapshot = snapshot or {
             "org_id": "org-synthetic-1",
-            "checkpoint_sequence": 100,
-            "checkpoint_hash": b"c" * 32,
+            "checkpoint_sequence": 105,
+            "checkpoint_hash": b"h" * 32,
             "head_sequence": 105,
             "head_hash": b"h" * 32,
             "serialization_version": 1,
@@ -138,7 +138,7 @@ def test_checkpoint_worker_persists_verified_prefix_before_completing_event():
 
     assert result["status"] == "completed"
     assert result["organization_id"] == "org-synthetic-1"
-    assert result["chain_sequence"] == 100
+    assert result["chain_sequence"] == 105
     assert result["checkpoint_id"]
     assert len(deps["store"].records) == 1
     assert len(database.complete_calls) == 1
@@ -148,8 +148,8 @@ def test_checkpoint_worker_persists_verified_prefix_before_completing_event():
 def test_checkpoint_worker_does_not_sign_or_store_an_invalid_local_chain():
     database = FakeDatabase(snapshot={
         "org_id": "org-synthetic-1",
-        "checkpoint_sequence": 100,
-        "checkpoint_hash": b"c" * 32,
+        "checkpoint_sequence": 105,
+        "checkpoint_hash": b"h" * 32,
         "head_sequence": 105,
         "head_hash": b"h" * 32,
         "serialization_version": 1,
@@ -169,8 +169,8 @@ def test_checkpoint_worker_does_not_sign_or_store_an_invalid_local_chain():
 def test_checkpoint_worker_rejects_snapshot_scope_or_sequence_mismatch():
     database = FakeDatabase(snapshot={
         "org_id": "org-other",
-        "checkpoint_sequence": 100,
-        "checkpoint_hash": b"c" * 32,
+        "checkpoint_sequence": 105,
+        "checkpoint_hash": b"h" * 32,
         "head_sequence": 105,
         "head_hash": b"h" * 32,
         "serialization_version": 1,
@@ -212,8 +212,8 @@ def test_checkpoint_worker_returns_idle_without_creating_provider_calls():
 def test_checkpoint_worker_rejects_untrusted_snapshot_serialization_version():
     database = FakeDatabase(snapshot={
         "org_id": "org-synthetic-1",
-        "checkpoint_sequence": 100,
-        "checkpoint_hash": b"c" * 32,
+        "checkpoint_sequence": 105,
+        "checkpoint_hash": b"h" * 32,
         "head_sequence": 105,
         "head_hash": b"h" * 32,
         "serialization_version": 2,
