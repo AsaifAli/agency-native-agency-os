@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
-from app.models import Membership, Organization, Role, User, Workspace, WorkspaceGrant, FounderAuthority, Approval, ApprovalStatus
+from app.models import Membership, Organization, Role, User, Workspace, WorkspaceGrant
 from app.domain_models import Lead, Contact
 from app.telephony.models import CallSession, CallTranscript, OutboxEvent
 from app.telephony.routes import router
@@ -29,7 +29,6 @@ def client():
     other_ws = Workspace(id="voice-other-ws", org_id=other_org.id, name="Other")
     db.add_all([ws, other_ws])
     db.add(Membership(org_id=org.id, user_id=user.id, role=Role.owner))
-    db.add(FounderAuthority(org_id=org.id, user_id=user.id, grant_source="telephony_test_fixture"))
     db.add(WorkspaceGrant(
         org_id=org.id, workspace_id=ws.id, user_id=user.id, granted_by=user.id,
     ))
@@ -52,28 +51,6 @@ def client():
     tc = TestClient(app); tc.org_id = org.id; tc.ws_id = ws.id
     tc.lead_id = lead.id; tc.foreign_lead_id = foreign_lead.id
     tc.contact_id = contact.id; tc.unconsented_contact_id = unconsented.id
-    def approve_call(call):
-        session = TestingSession()
-        payload = {
-            "call_id": call["id"],
-            "phone_number": call["phone_number"],
-            "contact_id": call["contact_id"],
-            "lead_id": call["lead_id"],
-            "purpose": call["purpose"],
-        }
-        approval = Approval(
-            org_id=org.id, workspace_id=ws.id,
-            action_type="telephony.outbound_call",
-            idempotency_key=f"telephony-test-{call['id']}",
-            resource_id=call["id"], request_payload=payload,
-            status=ApprovalStatus.approved,
-            requested_by=user.id, decided_by=user.id,
-        )
-        session.add(approval); session.commit()
-        approval_id = approval.id
-        session.close()
-        return approval_id
-    tc.approve_call = approve_call
     yield tc
     db.close(); Base.metadata.drop_all(engine); engine.dispose()
 
@@ -89,8 +66,7 @@ def test_outbound_call_transcript_and_transactional_events(client):
     assert r.status_code == 201, r.text
     call = r.json(); assert call["status"] == "planned"
     call_id = call["id"]
-    approval_id = client.approve_call(call)
-    r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "queued", "approval_id": approval_id})
+    r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "queued"})
     assert r.status_code == 200, r.text
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "ringing", "provider": "test-provider", "provider_call_id": "call-123"})
     assert r.status_code == 200, r.text
@@ -115,7 +91,7 @@ def test_outbound_call_requires_explicit_contact_consent(client):
         "phone_number": "+918888888888", "contact_id": client.unconsented_contact_id,
     })
     assert r.status_code == 201
-    blocked = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{r.json()['id']}", headers=headers(), json={"status": "queued", "approval_id": client.approve_call(r.json())})
+    blocked = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{r.json()['id']}", headers=headers(), json={"status": "queued"})
     assert blocked.status_code == 403
 
 
