@@ -305,11 +305,28 @@ def validate_checkpoint_key_for_record(
 def verify_checkpoint_signature(
     record: SignedAuditCheckpoint,
     verifier: CheckpointSignatureVerifier,
+    *,
+    key_registry: CheckpointKeyRegistry | None = None,
 ) -> bool:
-    """Verify detached signature using an injected public-key resolver adapter."""
+    """Verify signature, optionally enforcing independently resolved key lifecycle.
+
+    Production callers must provide the independently protected key registry.
+    The optional form remains for isolated cryptographic contract tests and
+    verifier adapters that demonstrably enforce the same registry policy.
+    """
     signature = _decode_signature(record.signature)
     if signature is None:
         return False
+    if key_registry is not None:
+        try:
+            trusted_key = key_registry.resolve(record.payload.signing_key_id)
+        except Exception as exc:
+            raise CheckpointVerificationUnavailable(
+                "trusted checkpoint key registry is unavailable"
+            ) from exc
+        if trusted_key is None:
+            raise CheckpointKeyNotTrustedError("checkpoint signing key is unknown")
+        validate_checkpoint_key_for_record(record, trusted_key)
     try:
         result = verifier.verify(
             signature,
