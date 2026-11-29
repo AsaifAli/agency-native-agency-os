@@ -16,7 +16,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
 from app.config import settings
-from app.models import Execution, ExecutionAttempt, AuditEvent, ProviderUsageObservation
+from app.models import (
+    Execution, ExecutionAttempt, ExecutionAttemptStatus, AuditEvent,
+    ProviderUsageObservation,
+)
 from app.security_models import MachineIdentity
 from app.worker.processor import process_one_execution
 from app.db import (
@@ -278,6 +281,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 idempotency_key=f"worker-capability-{suffix}",
             )
             execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+            # Simulate legacy/recovered state where the persisted attempt history
+            # is ahead of the denormalized execution counter.
+            setup.add(ExecutionAttempt(
+                execution_id=execution.id,
+                attempt_number=1,
+                runtime="mock",
+                status=ExecutionAttemptStatus.abandoned,
+                finished_at=datetime.now(timezone.utc),
+            ))
             execution_b = create_execution(
                 db, org_id=org.id, workspace_id=workspace_b.id,
                 task_id=task_b.id, agent_id=agent_b.id, requested_by=user.id,
@@ -308,6 +320,13 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert capability is not None
             assert capability.execution_id == execution_id
             claim_db.commit()
+
+        with Admin() as db:
+            claimed_execution = db.get(Execution, execution_id)
+            claimed_attempt = db.get(ExecutionAttempt, capability.attempt_id)
+            assert claimed_attempt is not None
+            assert claimed_attempt.attempt_number == 2
+            assert claimed_execution.attempt_count == 2
 
         scoped_factory = scoped_worker_capability_session_factory(capability, Worker)
         with scoped_factory() as db:
@@ -494,6 +513,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
         finally:
             cleanup_engine.dispose()
         with Admin() as db:
+            # Usage observations reference attempts with a restrictive FK.
+            db.execute(text("""
+                DELETE FROM public.provider_usage_observations
+                WHERE org_id = :org
+            """), {"org": org.id})
             db.execute(text("""
                 DELETE FROM public.execution_attempts
                 WHERE execution_id IN (
