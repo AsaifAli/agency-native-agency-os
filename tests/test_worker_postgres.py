@@ -335,6 +335,7 @@ def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
     org_id = execution_id = attempt_id = None
     usage = {"input_tokens": 31, "output_tokens": 12}
     insert_barrier = Barrier(2)
+    listener_registered = False
 
     def synchronize_duplicate_inserts(connection, cursor, statement, parameters, context, executemany):
         if "insert into provider_usage_observations" in statement.lower():
@@ -361,7 +362,9 @@ def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
                 title="Concurrent usage observation",
                 description="Synthetic idempotency test", created_by=user.id,
             )
-            setup.add_all([workspace, agent, task])
+            setup.add(workspace)
+            setup.flush()
+            setup.add_all([agent, task])
             setup.flush()
             execution = create_execution(
                 setup, org_id=org.id, workspace_id=workspace.id,
@@ -393,6 +396,7 @@ def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
                 db.commit()
 
         event.listen(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+        listener_registered = True
         try:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 futures = [pool.submit(record_same_snapshot) for _ in range(2)]
@@ -400,6 +404,7 @@ def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
                     future.result(timeout=30)
         finally:
             event.remove(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+            listener_registered = False
 
         with Session() as verify:
             observation_count = verify.execute(text("""
@@ -415,7 +420,8 @@ def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
             assert observation_count == 1
             assert audit_count == 1
     finally:
-        event.remove(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+        if listener_registered:
+            event.remove(engine, "before_cursor_execute", synchronize_duplicate_inserts)
         if execution_id and attempt_id:
             with engine.begin() as connection:
                 connection.execute(text("""
