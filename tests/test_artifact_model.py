@@ -6,6 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
 from app.models import Artifact, Organization, Workspace
+import app.operations_models  # noqa: F401
 
 
 def test_artifact_metadata_is_workspace_and_scope_bound():
