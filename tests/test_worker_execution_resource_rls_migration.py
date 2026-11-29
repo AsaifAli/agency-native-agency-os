@@ -89,6 +89,8 @@ def test_worker_audit_events_are_bound_to_execution_or_maintenance_resources():
     assert "CREATE OR REPLACE FUNCTION agency_os_private.worker_has_mcp_credential_context" in source
     assert "LANGUAGE plpgsql VOLATILE SECURITY DEFINER" in source
     assert "OWNER TO agency_os_migrator" in source
+    assert "execution.machine_session_id = credential.session_id" in source
+    assert "execution.agent_id = machine_identity.subject_id" in source
 
 
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
