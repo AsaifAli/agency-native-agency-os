@@ -108,8 +108,24 @@ def enqueue_artifact_operation(
         return existing
     if artifact.scope_type != "workspace" or artifact.scope_id != workspace_id:
         raise ArtifactOperationError("thread-scoped artifacts are not enabled")
-    if operation == "store" and artifact.status != "initiated":
-        raise ArtifactOperationError("store requires an initiated artifact")
+    if operation == "store":
+        if artifact.status != "initiated":
+            raise ArtifactOperationError("store requires an initiated artifact")
+        prior_store = (
+            db.query(OutboxEvent)
+            .filter_by(
+                org_id=org_id,
+                workspace_id=workspace_id,
+                aggregate_type="artifact",
+                aggregate_id=artifact_id,
+                event_type="artifact.store.requested",
+            )
+            .first()
+        )
+        if prior_store is not None:
+            raise ArtifactOperationError(
+                "artifact already has a store operation; retry with its original request key"
+            )
     if operation == "scan":
         if artifact.status != "quarantined":
             raise ArtifactOperationError("scan requires a quarantined artifact")
