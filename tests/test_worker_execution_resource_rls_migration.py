@@ -81,3 +81,14 @@ def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
     execution = migration.worker_workspace_predicate("executions")
     assert "worker_has_execution_context(org_id, workspace_id, id)" in execution
     assert "worker_has_workspace_context" in execution
+
+
+def test_machine_research_drafts_and_knowledge_are_identity_and_classification_bound():
+    source = MIGRATION_PATH.read_text()
+    assert (
+        "machine_identity_id = nullif(current_setting("
+        "'agency_os.machine_identity_lookup_id', true), '')"
+    ) in source
+    assert "classification = 'public'" in source
+    assert "status = 'approved'" in source
+    assert "client_id IS NULL" in source
