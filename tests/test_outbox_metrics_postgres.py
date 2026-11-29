@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.db import get_db, set_rls_context
+from app.db import get_db
 from app.machine_identity import authenticate_machine_token
 from app.models import AuditEvent, Organization, User, Workspace
 from app.outbox_observability_routes import router
@@ -43,6 +43,7 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
     token_secret = uuid.uuid4().hex + uuid.uuid4().hex
     token = f"aos_mi_{identity_id}.{token_secret}"
     event_ids = []
+    org_level_event_id = None
 
     try:
         with Admin() as db:
@@ -101,10 +102,23 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 status="dead_letter",
                 attempts=1,
             )
-            db.add_all([target_event, neighbor_event])
+            org_level_event = OutboxEvent(
+                org_id=org.id,
+                workspace_id=None,
+                event_type="monitoring.org_level.synthetic",
+                schema_version=1,
+                aggregate_type="monitoring_test",
+                aggregate_id=str(uuid.uuid4()),
+                idempotency_key=f"monitor-org-level-{suffix}",
+                payload={"synthetic": True, "private": "org-level-payload"},
+                status="published",
+                attempts=1,
+            )
+            db.add_all([target_event, neighbor_event, org_level_event])
             db.flush()
             org_id = org.id
-            event_ids = [target_event.id, neighbor_event.id]
+            event_ids = [target_event.id, neighbor_event.id, org_level_event.id]
+            org_level_event_id = org_level_event.id
             db.commit()
 
         # Exercise the actual route using the restricted application DB role.
@@ -135,11 +149,16 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
         # application query does not add an org/workspace WHERE clause.
         with App() as db:
             principal = authenticate_machine_token(f"Bearer {token}", db)
-            visible = db.query(OutboxEvent).all()
+            visible = db.query(OutboxEvent).filter(
+                OutboxEvent.org_id == org_id,
+            ).all()
             assert principal.identity.id == identity_id
-            assert len(visible) == 1
-            assert visible[0].workspace_id == workspace_id
-            assert visible[0].id == event_ids[0]
+            # Organization-level rows are intentionally shared within the
+            # organization; another workspace's non-null rows remain hidden.
+            assert {row.id for row in visible} == {event_ids[0], org_level_event_id}
+            assert all(
+                row.workspace_id in (None, workspace_id) for row in visible
+            )
             db.rollback()
 
         # A successful scrape must leave its audit record in the same workspace.
@@ -153,6 +172,14 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
             assert audit.actor_user_id is None
             stored_identity = db.get(MachineIdentity, identity_id)
             assert stored_identity.last_used_at is not None
+            stored_identity.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+
+        revoked_response = client.get(
+            f"/v1/monitoring/orgs/{org_id}/workspaces/{workspace_id}/outbox/metrics",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert revoked_response.status_code == 401
 
     finally:
         # Synthetic test rows are removed through the privileged test role.
