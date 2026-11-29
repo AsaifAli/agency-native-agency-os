@@ -127,6 +127,10 @@ def test_worker_cannot_read_private_lease_capability_storage():
                 )
             ).scalar_one()
             assert has_workspace_select is False
+            has_artifact_select = connection.execute(
+                text("SELECT has_table_privilege(current_user, 'public.artifacts', 'SELECT')")
+            ).scalar_one()
+            assert has_artifact_select is False
             identity_write_privileges = connection.execute(text("""
                 SELECT
                     has_table_privilege(current_user, 'public.machine_identities', 'INSERT'),
@@ -143,6 +147,10 @@ def test_worker_cannot_read_private_lease_capability_storage():
             with pytest.raises(DBAPIError):
                 connection.execute(
                     text("SELECT * FROM agency_os_private.worker_workspace_capabilities LIMIT 1")
+                ).all()
+            with pytest.raises(DBAPIError):
+                connection.execute(
+                    text("SELECT * FROM public.artifacts LIMIT 1")
                 ).all()
     finally:
         worker_engine.dispose()
