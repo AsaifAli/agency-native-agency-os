@@ -2647,3 +2647,51 @@ def test_worker_stops_queued_execution_when_capability_is_revoked(worker_context
     db.refresh(execution)
     assert execution.status == ExecutionStatus.failed
     assert execution.error_code == "WORKFORCE_CAPABILITY_REVOKED"
+
+
+@pytest.mark.parametrize("control_action", ["pause", "cancel"])
+def test_managed_agent_tool_callback_rejects_pending_execution_control(
+    worker_context, control_action,
+):
+    from types import SimpleNamespace
+
+    from app.worker.tool_executor import (
+        ToolExecutionRejected,
+        build_machine_tool_executor,
+    )
+
+    ctx = worker_context
+    agent = ctx["db"].get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    ctx["db"].commit()
+
+    execution, attempt, worker_id = start_running_attempt(
+        ctx, worker_id=f"managed-tool-control-{control_action}",
+    )
+    execution.request_metadata = {
+        "control_request": {"action": control_action, "requested_by": ctx["user_id"]},
+    }
+    ctx["db"].commit()
+
+    session_factory = sessionmaker(
+        bind=ctx["db"].get_bind(), autoflush=False, autocommit=False,
+    )
+    request = SimpleNamespace(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        agent_id=ctx["agent_id"],
+        data_class=execution.data_class,
+        task_id=ctx["task_id"],
+        task_title="Synthetic control enforcement test",
+    )
+    execute_tool = build_machine_tool_executor(
+        session_factory=session_factory,
+        request=request,
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        worker_id=worker_id,
+        session_ttl_seconds=300,
+    )
+
+    with pytest.raises(ToolExecutionRejected, match="EXECUTION_CONTROL_REQUESTED"):
+        execute_tool("os_system_health_read", {}, "sevt_control_gate")
