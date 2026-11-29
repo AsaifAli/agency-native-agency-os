@@ -393,6 +393,7 @@ def test_worker_skips_global_retention_after_shutdown_is_requested(monkeypatch):
     stop_event = StopAfterWait()
     session_factory = FakeSession
     retention = Mock(return_value=0)
+    claim = Mock()
 
     def request_shutdown(*args, **kwargs):
         stop_event.stopped = True
