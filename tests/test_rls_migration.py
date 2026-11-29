@@ -113,6 +113,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
         "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
+        "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -149,6 +150,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
         "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
+        "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
@@ -529,3 +531,19 @@ def test_lead_qualification_evidence_is_relational_and_same_lead_scoped():
     assert "lead_research_records_append_only" in source
     assert "lead_qualification_evidence_append_only" in source
     assert "Unsafe downgrade refused" in source
+
+
+
+def test_forward_migration_restores_exact_agent_session_scope_and_worker_version_read():
+    path = PATH.with_name(
+        "s1a2b3c4d5e6_restore_agent_session_scope_and_version_read.py"
+    )
+    source = path.read_text()
+    assert 'down_revision = "r3d7e9a1c5f2"' in source
+    assert "machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
+    assert "worker_has_workspace_context(org_id, workspace_id)" in source
+    assert "worker_has_execution_context(org_id, workspace_id, NULL)" in source
+    assert "GRANT SELECT ON TABLE public.agent_versions TO agency_os_worker" in source
+    assert "GRANT INSERT" not in source
+    assert "GRANT UPDATE" not in source
+    assert "GRANT DELETE" not in source
