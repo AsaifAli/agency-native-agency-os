@@ -335,3 +335,68 @@ def test_store_rejects_invalid_signature_before_writing():
             FakeVerifier(b"unit-test-only-secret"),
         )
     assert store.records == {}
+
+
+def test_database_checkpoint_verification_uses_snapshot_reader_and_verified_signature(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import verify_checkpoint_against_database
+
+    monkeypatch.setattr(
+        audit_chain,
+        "read_audit_chain_checkpoint_snapshot",
+        lambda connection, organization_id, *, checkpoint_sequence: {
+            "status": "snapshot_verified",
+            "org_id": organization_id,
+            "database_head_sequence": 57,
+            "database_head_hash": "c" * 64,
+            "database_hash_at_checkpoint": "a" * 64,
+            "database_serialization_version": 1,
+            "failures": [],
+        },
+    )
+    result = verify_checkpoint_against_database(
+        object(), signed_record(), FakeVerifier(b"unit-test-only-secret")
+    )
+    assert result.status == "verified_historical"
+    assert result.checkpoint_matches is True
+    assert result.uncheckpointed_events == 15
+
+
+def test_database_checkpoint_verification_fails_closed_on_invalid_local_chain(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import verify_checkpoint_against_database
+
+    monkeypatch.setattr(
+        audit_chain,
+        "read_audit_chain_checkpoint_snapshot",
+        lambda connection, organization_id, *, checkpoint_sequence: {
+            "status": "local_chain_invalid",
+            "org_id": organization_id,
+            "database_head_sequence": 42,
+            "database_head_hash": "a" * 64,
+            "database_hash_at_checkpoint": None,
+            "database_serialization_version": None,
+            "failures": [{"code": "EVENT_HASH_MISMATCH"}],
+        },
+    )
+    result = verify_checkpoint_against_database(
+        object(), signed_record(), FakeVerifier(b"unit-test-only-secret")
+    )
+    assert result.status == "local_chain_invalid"
+    assert result.signature_valid is True
+    assert result.checkpoint_matches is False
+
+
+def test_database_checkpoint_verification_rejects_bad_signature_before_database_read(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import verify_checkpoint_against_database
+
+    def unexpected_read(*args, **kwargs):
+        raise AssertionError("database snapshot must not be read for invalid signature")
+
+    monkeypatch.setattr(audit_chain, "read_audit_chain_checkpoint_snapshot", unexpected_read)
+    result = verify_checkpoint_against_database(
+        object(), signed_record(), FakeVerifier(b"wrong-secret")
+    )
+    assert result.status == "invalid_signature"
+    assert result.checkpoint_matches is False
