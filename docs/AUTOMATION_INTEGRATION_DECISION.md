@@ -62,11 +62,9 @@ For each workflow, test duplicate delivery, worker death before/after network ca
 | Transactional outbox and event schema version | Implemented |
 | Leased claiming, heartbeat, bounded retry and dead-letter recovery | Implemented; CI-verified |
 | Founder-only, workspace-scoped dead-letter inspection | Implemented; CI-verified |
-| Minimized HMAC-signed n8n outbox adapter | Implemented; CI-verified; opt-in disabled by default |
-| Receiver signature verification and replay/idempotency ledger | Planned; not implemented |
+| Minimized HMAC-signed n8n outbox adapter | Implemented; initial CI passed; response-streaming hardening awaits CI |
 | External outbox handler registration | One website-lead handler; disabled unless explicitly configured |
-| Signed n8n webhook adapter | Implemented; CI-verified |
-| Receiver replay protection and idempotency ledger | Planned |
+| Receiver signature verification and replay/idempotency ledger | Planned; not implemented |
 | Authenticated OS action endpoints for workflow use | Partial; existing APIs must be individually reviewed |
 | n8n deployment, hardening and license sign-off | Not performed |
 | Synthetic lead, outreach-stop and onboarding end-to-end proofs | Not performed |
