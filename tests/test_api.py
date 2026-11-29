@@ -888,3 +888,65 @@ def test_task_rejects_a_milestone_from_another_workspace():
         },
     )
     assert response.status_code == 404
+
+
+
+def test_org_member_with_one_workspace_grant_cannot_read_or_write_another_workspace():
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        org = db.query(Organization).filter_by(name="Test Org").one()
+        foreign_workspace = Workspace(
+            id=f"ws-ungranted-{uuid.uuid4().hex[:10]}",
+            org_id=org.id,
+            name="Same organization, no grant",
+            created_by=user.id,
+        )
+        db.add(foreign_workspace)
+        db.flush()
+        foreign_task = Task(
+            org_id=org.id,
+            workspace_id=foreign_workspace.id,
+            title="Private task in ungranted workspace",
+            description="Synthetic cross-workspace isolation fixture",
+            created_by=user.id,
+        )
+        db.add(foreign_task)
+        db.commit()
+        foreign_workspace_id = foreign_workspace.id
+        foreign_task_id = foreign_task.id
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:owner@test.local"}
+
+    # Organization ownership/membership and a grant to ws-test do not imply
+    # access to another workspace in the same organization.
+    denied_list = client.get(
+        f"/v1/orgs/{_org_id()}/tasks",
+        params={"workspace_id": foreign_workspace_id},
+        headers=headers,
+    )
+    assert denied_list.status_code == 404
+
+    denied_create = client.post(
+        f"/v1/orgs/{_org_id()}/tasks",
+        headers=headers,
+        json={
+            "workspace_id": foreign_workspace_id,
+            "title": "Unauthorized task",
+            "description": "Must not be created without an exact workspace grant",
+        },
+    )
+    assert denied_create.status_code == 404
+
+    # Supplying the foreign resource ID while selecting the authorized
+    # workspace must not reveal or mutate the foreign record.
+    authorized_list = client.get(
+        f"/v1/orgs/{_org_id()}/tasks",
+        params={"workspace_id": "ws-test"},
+        headers=headers,
+    )
+    assert authorized_list.status_code == 200
+    assert foreign_task_id not in {item["id"] for item in authorized_list.json()}
