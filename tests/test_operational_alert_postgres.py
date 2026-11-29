@@ -141,22 +141,7 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
                     "workspace": workspace.id,
                     })
 
-            # The successful alert INSERT remains intact because the failed
-            # forged write was isolated to a savepoint.
-            db.execute(text("""
-                INSERT INTO public.operational_alerts (
-                    id, org_id, workspace_id, source, alert_key, severity,
-                    status, facts, occurrence_count, first_observed_at,
-                    last_observed_at, created_at, updated_at
-                ) VALUES (
-                    :id, :org, :workspace, 'outbox', 'pending_age_exceeded',
-                    'warning', 'active', '{}'::json, 1, :observed, :observed,
-                    :observed, :observed
-                )
-            """), {
-                "id": alert_id, "org": org.id, "workspace": workspace.id,
-                "observed": observed_at,
-            })
+            # The original active alert remains intact after the rejected write.
             writer = text("""
                 SELECT agency_os_private.enqueue_operational_alert_event(
                     :org, :workspace, :alert, 'pending_age_exceeded',
