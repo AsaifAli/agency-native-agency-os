@@ -14,3 +14,5 @@ def test_checkpoint_idempotency_suffix_avoids_sqlalchemy_bind_parsing():
     assert source.count("chr(58) || '1'") == 2
     assert source.count("exec_driver_sql") >= 2
     assert "|| ':1'" not in source
+    assert "MOD(NEW.chain_sequence, 100)" in source
+    assert "NEW.chain_sequence % 100" not in source
