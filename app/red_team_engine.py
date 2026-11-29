@@ -172,7 +172,7 @@ def validate_scope(scope: AssessmentScope, *, now: datetime | None = None) -> No
         raise AuthorizationError("assessment must be bound to an immutable commit SHA")
     if scope.data_class not in {"synthetic", "public"}:
         raise AuthorizationError("assessment data class is not eligible for this runner")
-    if scope.authorized_at.tzinfo is None or scope.expires_at.tzinfo is None:
+    if (\n        scope.authorized_at.tzinfo is None or scope.authorized_at.utcoffset() is None\n        or scope.expires_at.tzinfo is None or scope.expires_at.utcoffset() is None\n    ):
         raise AuthorizationError("authorization timestamps must be timezone-aware")
     if scope.authorized_at > current:
         raise AuthorizationError("authorization cannot begin in the future")
