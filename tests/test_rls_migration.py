@@ -447,7 +447,9 @@ def test_onboarding_workspace_integrity_migration_preflights_and_adds_composite_
     assert 'down_revision = "f4c0e2a6b8d1"' in source
     assert "uq_client_onboardings_scope_id" in source
     assert "fk_onboardings_client_scope" in source
-    assert "fk_onboardings_contract_scope" in source
+    assert "fk_onboardings_contract_client_scope" in source
+    assert "fk_contract_records_client_scope" in source
+    assert "uq_contract_records_scope_client" in source
     assert "fk_onboardings_project_scope" in source
     assert "fk_onboardings_approval_scope" in source
     assert "uq_onboarding_checklist_scope_id" in source
