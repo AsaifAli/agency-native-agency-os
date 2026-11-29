@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Page from "@/components/page";
 import Stat from "@/components/stat";
 import { api, orgId, Workspace, Execution, OutboxSummary } from "@/lib/api";
@@ -13,16 +13,21 @@ export default function Monitoring() {
   const [error, setError] = useState("");
   const [outboxError, setOutboxError] = useState("");
   const [loading, setLoading] = useState(false);
+  const loadGeneration = useRef(0);
 
   async function load(workspaceId = workspace) {
     if (!workspaceId) return;
+    const generation = ++loadGeneration.current;
     setLoading(true);
     setError("");
     setOutboxError("");
+    setItems([]);
+    setOutbox(null);
     const [executionResult, outboxResult] = await Promise.allSettled([
       api<Execution[]>(`/v1/orgs/${orgId()}/executions?workspace_id=${encodeURIComponent(workspaceId)}&limit=500`),
       api<OutboxSummary>(`/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspaceId)}/outbox/summary`),
     ]);
+    if (generation !== loadGeneration.current) return;
     if (executionResult.status === "fulfilled") {
       setItems(executionResult.value);
     } else {
@@ -31,7 +36,6 @@ export default function Monitoring() {
     if (outboxResult.status === "fulfilled") {
       setOutbox(outboxResult.value);
     } else {
-      setOutbox(null);
       setOutboxError((outboxResult.reason as Error).message);
     }
     setLoading(false);
@@ -89,7 +93,7 @@ export default function Monitoring() {
       {outboxError && <div className="notice">Outbox health is unavailable: {outboxError}</div>}
       {outbox && <>
         <div className="grid stats">
-          <Stat label="Pending" value={outbox.counts.pending} foot={pendingAge === null ? "No pending event" : `Oldest pending: ${formatAge(pendingAge)}`} icon="◷"/>
+          <Stat label="Pending" value={outbox.counts.pending} foot={pendingAge === null || pendingAge === undefined ? "No pending event" : `Oldest pending: ${formatAge(pendingAge)}`} icon="◷"/>
           <Stat label="Processing" value={outbox.counts.processing} foot={`${outbox.expired_leases} expired lease(s)`} icon="↻"/>
           <Stat label="Published" value={outbox.counts.published} foot="Persisted successful deliveries" icon="✓"/>
           <Stat label="Dead letter" value={outbox.counts.dead_letter} foot={`${outbox.exhausted_pending} exhausted pending`} icon="!"/>
