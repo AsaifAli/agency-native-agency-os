@@ -386,36 +386,34 @@ def process_one_audit_checkpoint(
         heartbeat.stop()
 
 
-def run_checkpoint_worker(
+def run_audit_checkpoint_worker(
     *,
-    database: CheckpointDatabase,
+    stop_event: Event,
     worker_id: str,
+    database: CheckpointDatabase,
     signer: CheckpointSigner,
     verifier: CheckpointSignatureVerifier,
     key_registry: CheckpointKeyRegistry,
     store: ImmutableCheckpointStore,
     signing_key_id: str,
     signature_algorithm: str,
-    stop_event: Event,
+    poll_interval_seconds: float = 5.0,
     lease_seconds: int = 120,
-    poll_interval_seconds: float = 2.0,
+    heartbeat_interval_seconds: float = 30.0,
     batch_size: int = 5,
-) -> int:
-    """Run the isolated checkpoint queue with bounded batches and graceful stop.
+) -> None:
+    """Run the isolated consumer loop with injected, reviewed provider adapters.
 
-    This loop is intentionally not wired into the tenant worker. A separate
-    process must construct the database adapter from its dedicated login and
-    supply reviewed signer, verifier, key-registry and immutable-store adapters.
+    This loop is deliberately not registered in the ordinary tenant worker.
+    Deployment must start it as a separate process with the checkpoint-only
+    database login and explicitly configured signer, key registry and store.
+    Work is processed in bounded batches so shutdown is checked between claims.
     """
     if not 0.1 <= poll_interval_seconds <= 60:
         raise ValueError("poll_interval_seconds must be between 0.1 and 60")
     if not 1 <= batch_size <= 10:
         raise ValueError("batch_size must be between 1 and 10")
-    if not 15 <= lease_seconds <= 300:
-        raise ValueError("lease_seconds must be between 15 and 300")
 
-    processed = 0
-    heartbeat_interval = min(30.0, lease_seconds / 3)
     while not stop_event.is_set():
         should_wait = False
         for _ in range(batch_size):
@@ -432,80 +430,23 @@ def run_checkpoint_worker(
                     signing_key_id=signing_key_id,
                     signature_algorithm=signature_algorithm,
                     lease_seconds=lease_seconds,
-                    heartbeat_interval_seconds=heartbeat_interval,
+                    heartbeat_interval_seconds=heartbeat_interval_seconds,
                 )
+            except CheckpointLeaseLost:
+                logger.warning("Audit checkpoint lease lost; waiting before next claim")
+                should_wait = True
+                break
             except Exception as exc:
-                # Provider/database exception messages may contain request data.
-                # Log only the exception type; the durable failure RPC stores a
-                # bounded code without payloads, credentials or stack contents.
+                # Provider exception text can contain URLs, request fragments or
+                # other sensitive material. Log only the exception class.
                 logger.error(
-                    "Audit checkpoint attempt failed; error_type=%s",
+                    "Audit checkpoint processing failed (%s); retrying after poll interval",
                     type(exc).__name__,
                 )
                 should_wait = True
                 break
-
             if result is None:
                 should_wait = True
                 break
-            processed += 1
-
         if should_wait and not stop_event.is_set():
             stop_event.wait(poll_interval_seconds)
-
-    return processed
-
-
-
-def run_audit_checkpoint_worker(
-    *,
-    stop_event: Event,
-    worker_id: str,
-    database: CheckpointDatabase,
-    signer: CheckpointSigner,
-    verifier: CheckpointSignatureVerifier,
-    key_registry: CheckpointKeyRegistry,
-    store: ImmutableCheckpointStore,
-    signing_key_id: str,
-    signature_algorithm: str,
-    poll_interval_seconds: float = 5.0,
-    lease_seconds: int = 120,
-    heartbeat_interval_seconds: float = 30.0,
-) -> None:
-    """Run the isolated consumer loop with injected, reviewed provider adapters.
-
-    This loop is deliberately not registered in the ordinary tenant worker.
-    Deployment must start it as a separate process with the checkpoint-only
-    database login and explicitly configured signer, key registry and store.
-    """
-    if not 0.1 <= poll_interval_seconds <= 60:
-        raise ValueError("poll_interval_seconds must be between 0.1 and 60")
-
-    while not stop_event.is_set():
-        try:
-            result = process_one_audit_checkpoint(
-                database=database,
-                worker_id=worker_id,
-                signer=signer,
-                verifier=verifier,
-                key_registry=key_registry,
-                store=store,
-                signing_key_id=signing_key_id,
-                signature_algorithm=signature_algorithm,
-                lease_seconds=lease_seconds,
-                heartbeat_interval_seconds=heartbeat_interval_seconds,
-            )
-        except CheckpointLeaseLost:
-            logger.warning("Audit checkpoint lease lost; waiting before next claim")
-            stop_event.wait(poll_interval_seconds)
-        except Exception as exc:
-            # Provider exception text can contain URLs, request fragments or
-            # other sensitive material. Log only the exception class.
-            logger.error(
-                "Audit checkpoint processing failed (%s); retrying after poll interval",
-                type(exc).__name__,
-            )
-            stop_event.wait(poll_interval_seconds)
-        else:
-            if result is None:
-                stop_event.wait(poll_interval_seconds)
