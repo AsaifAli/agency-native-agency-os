@@ -284,6 +284,10 @@ class Execution(Base):
             "org_id", "idempotency_key",
             name="uq_execution_org_idempotency",
         ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_execution_scope_id",
+        ),
         CheckConstraint("max_attempts >= 1", name="ck_execution_max_attempts"),
         CheckConstraint("attempt_count >= 0", name="ck_execution_attempt_count"),
         UniqueConstraint(
@@ -538,6 +542,18 @@ class ProviderUsageObservation(Base):
             name="uq_provider_usage_observation_snapshot",
         ),
         ForeignKeyConstraint(
+            ["org_id", "workspace_id"],
+            ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT",
+            name="fk_provider_usage_observation_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "execution_id"],
+            ["executions.org_id", "executions.workspace_id", "executions.id"],
+            ondelete="RESTRICT",
+            name="fk_provider_usage_observation_execution_scope",
+        ),
+        ForeignKeyConstraint(
             ["execution_id", "attempt_id"],
             ["execution_attempts.execution_id", "execution_attempts.id"],
             ondelete="RESTRICT",
@@ -554,9 +570,9 @@ class ProviderUsageObservation(Base):
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
-    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
-    execution_id: Mapped[str] = mapped_column(ForeignKey("executions.id"), nullable=False)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
     attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
     provider: Mapped[str] = mapped_column(String(80), nullable=False)
     provider_session_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
