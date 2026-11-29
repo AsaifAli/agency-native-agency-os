@@ -177,8 +177,7 @@ def upgrade() -> None:
                 OLD.org_id, OLD.workspace_id, OLD.lead_id, OLD.score,
                 OLD.confidence_score, OLD.recommendation,
                 OLD.created_by, OLD.created_at
-            ) OR NEW.score_components::jsonb IS DISTINCT FROM OLD.score_components::jsonb
-            ) THEN
+            ) OR NEW.score_components::jsonb IS DISTINCT FROM OLD.score_components::jsonb THEN
                 RAISE EXCEPTION 'qualification evidence and scoring are immutable'
                     USING ERRCODE = '23514';
             END IF;
