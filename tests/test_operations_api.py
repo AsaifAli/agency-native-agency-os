@@ -1612,7 +1612,7 @@ def test_retainer_period_usage_rollover_and_closed_period_guard(client):
 def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(client):
     org, ws = client.org_id, client.ws_id
     contract_id = _create_executed_contract(
-        client, "AG-2026-SUPPORT-SLA", {"support_response_hours": 8},
+        client, "AG-2026-SUPPORT-SLA", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 8, "auto_renew": false},
     )
     created = client.post(
         f"/v1/orgs/{org}/operations/support-cases",
@@ -1647,7 +1647,7 @@ def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(
 
 def test_support_case_requires_executed_contract_and_records_first_response_only_when_sent(client):
     org, ws = client.org_id, client.ws_id
-    proposal_id = _create_approved_proposal_for_contract(client, {"support_response_hours": 4})
+    proposal_id = _create_approved_proposal_for_contract(client, {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": false})
     draft = client.post(
         f"/v1/orgs/{org}/operations/contracts", headers=headers(),
         json={"workspace_id": ws, "proposal_id": proposal_id,
@@ -1722,6 +1722,12 @@ def test_support_case_lifecycle_requires_resolution_evidence_and_audits_transiti
     assert created.status_code == 201, created.text
     case_id = created.json()["id"]
 
+    started = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Investigation started."},
+    )
+    assert started.status_code == 200, started.text
     no_evidence = client.patch(
         f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
         headers=headers(),
