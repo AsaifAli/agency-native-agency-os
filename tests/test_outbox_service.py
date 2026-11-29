@@ -522,3 +522,35 @@ def test_dispatch_renews_leases_for_events_waiting_in_claimed_batch(outbox_conte
         dispatch_thread.join(timeout=3)
     assert not dispatch_thread.is_alive()
     assert set(delivered) == {first_id, second_id}
+
+def test_dispatch_does_not_ack_after_lease_is_reclaimed_during_handler(outbox_context):
+    """A handler finishing after lease loss cannot publish another worker's claim."""
+    ctx = outbox_context
+    event_id = add_event(ctx)
+
+    def handler(_message):
+        # Simulate another worker reclaiming the event while this handler is
+        # still running. The claim generation changes even if worker IDs match.
+        with ctx["Session"]() as db:
+            row = db.query(OutboxEvent).filter_by(id=event_id).one()
+            row.attempts += 1
+            row.claimed_by = "replacement-worker"
+            row.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+            db.commit()
+        time.sleep(0.05)
+
+    result = dispatch_outbox_batch(
+        ctx["Session"],
+        worker_id="original-worker",
+        handlers={"test.event": handler},
+        lease_seconds=15,
+        heartbeat_interval_seconds=0.01,
+    )
+
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    assert result == (0, 0, 0)
+    assert row.status == "processing"
+    assert row.claimed_by == "replacement-worker"
+    assert row.attempts == 2
+    assert row.published_at is None
+
