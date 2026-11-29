@@ -212,14 +212,51 @@ def test_delete_request_marks_artifact_unavailable_before_async_work(artifact_co
     artifact.scanner_version = "1"
     ctx["db"].commit()
 
+    from datetime import datetime, timezone
+    from app.models import Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership, User
+
+    actor = User(email=f"artifact-founder-{uuid.uuid4().hex}@example.test", active=True)
+    ctx["db"].add(actor)
+    ctx["db"].flush()
+    ctx["db"].add(Membership(org_id=ctx["org_id"], user_id=actor.id))
+    ctx["db"].add(FounderAuthority(org_id=ctx["org_id"], user_id=actor.id, active=True))
+    approval = Approval(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        action_type="resource.delete",
+        idempotency_key=f"artifact-delete-approval-{uuid.uuid4().hex}",
+        request_payload={
+            "artifact_id": ctx["artifact_id"],
+            "artifact_version": artifact.version,
+            "operation": "delete",
+        },
+        resource_id=ctx["artifact_id"],
+        status=ApprovalStatus.approved,
+        requested_by=actor.id,
+        decided_by=actor.id,
+        decided_at=datetime.now(timezone.utc),
+    )
+    ctx["db"].add(approval)
+    ctx["db"].commit()
+
     event = enqueue_artifact_operation(
         ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
         artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-1",
+        approval_id=approval.id, actor_user_id=actor.id,
     )
 
     assert artifact.status == "deleting"
     assert artifact.version == 2
     assert event.payload["artifact_version"] == 2
+    ctx["db"].flush()
+    ctx["db"].refresh(approval)
+    assert approval.consumed_at is not None
+    assert approval.consumed_by == actor.id
+    audit_event = ctx["db"].query(AuditEvent).filter_by(
+        org_id=ctx["org_id"], resource_id=ctx["artifact_id"],
+        event_type="artifact.deletion_requested",
+    ).one()
+    assert audit_event.payload["approval_id"] == approval.id
     ctx["db"].commit()
 
 
