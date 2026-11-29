@@ -1,7 +1,7 @@
 """Snapshot service catalogue revision on proposal drafts.
 
 Revision ID: h7f3a5b9d261
-Revises: g6e2f4a8c195, d3a7c9e1b542
+Revises: g6e2f4a8c195
 """
 from typing import Sequence, Union
 
@@ -9,10 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "h7f3a5b9d261"
-down_revision: Union[str, Sequence[str], None] = (
-    "g6e2f4a8c195",
-    "d3a7c9e1b542",
-)
+down_revision: Union[str, Sequence[str], None] = "g6e2f4a8c195"
 branch_labels = None
 depends_on = None
 
