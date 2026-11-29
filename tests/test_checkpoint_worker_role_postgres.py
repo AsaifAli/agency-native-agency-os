@@ -76,6 +76,7 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                 "complete_audit_checkpoint",
                 "fail_audit_checkpoint",
                 "verify_audit_checkpoint_snapshot",
+                "read_audit_checkpoint_created_at",
             }
             function_security = connection.execute(text("""
                 SELECT procedure.proname, procedure.prosecdef,
