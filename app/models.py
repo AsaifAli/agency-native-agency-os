@@ -407,6 +407,10 @@ class ExecutionAttempt(Base):
             "execution_id", "attempt_number",
             name="uq_execution_attempt_number",
         ),
+        UniqueConstraint(
+            "execution_id", "id",
+            name="uq_execution_attempt_execution_id",
+        ),
         CheckConstraint(
             "attempt_number >= 1",
             name="ck_execution_attempt_number",
@@ -521,6 +525,45 @@ class AuditEvent(Base):
     resource_type: Mapped[str] = mapped_column(String(80), nullable=False)
     resource_id: Mapped[str] = mapped_column(String(36), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+
+class ProviderUsageObservation(Base):
+    """Append-only, tenant-scoped snapshots of provider-reported usage."""
+
+    __tablename__ = "provider_usage_observations"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "attempt_id", "snapshot_sha256",
+            name="uq_provider_usage_observation_snapshot",
+        ),
+        ForeignKeyConstraint(
+            ["execution_id", "attempt_id"],
+            ["execution_attempts.execution_id", "execution_attempts.id"],
+            ondelete="RESTRICT",
+            name="fk_provider_usage_observation_attempt_execution",
+        ),
+        Index(
+            "ix_provider_usage_observations_workspace_observed",
+            "org_id", "workspace_id", "observed_at",
+        ),
+        Index(
+            "ix_provider_usage_observations_execution_observed",
+            "execution_id", "observed_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
+    execution_id: Mapped[str] = mapped_column(ForeignKey("executions.id"), nullable=False)
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider: Mapped[str] = mapped_column(String(80), nullable=False)
+    provider_session_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source: Mapped[str] = mapped_column(String(80), nullable=False)
+    snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    usage: Mapped[dict] = mapped_column(JSON, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
 
 
