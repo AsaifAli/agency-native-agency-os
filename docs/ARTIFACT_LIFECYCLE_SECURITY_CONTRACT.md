@@ -55,19 +55,46 @@ State transitions should be implemented in a dedicated service with row locking 
 
 ## 4. Durable operations and idempotency
 
-Introduce a minimal `artifact_operations` table rather than a second workflow engine. Suggested fields:
+Implementation update (2026-11-29): the initial artifact lifecycle uses the existing
+OS transactional outbox rather than introducing a second `artifact_operations`
+queue/table. This keeps one canonical claim/lease/retry/dead-letter/reconciliation
+implementation. The outbox event is the durable operation record; PostgreSQL
+artifact metadata remains the source of truth for lifecycle state.
 
-- `id`, `org_id`, `workspace_id`, `artifact_id`
-- `operation_type`: upload_finalize, scan, extract, delete, reconcile
-- `status`: pending, leased, succeeded, retryable_failed, dead_lettered, cancelled
-- `idempotency_key`, `attempt_count`, `max_attempts`, `available_at`
-- `lease_owner`, `lease_expires_at`, `heartbeat_at`
-- `input_digest`, `result_digest`, `error_code` (sanitized)
-- `created_at`, `updated_at`, `completed_at`
+The initial operation events are:
+- `artifact.store.requested`
+- `artifact.scan.requested`
+- `artifact.delete.requested`
 
-Enforce a unique idempotency key within the relevant tenant/artifact operation scope. Claim work with row locking / SKIP LOCKED and a bounded lease. Heartbeat long operations. Expired leases are recoverable. Use bounded exponential backoff, dead-letter terminal failures, and reconciliation for uncertain external outcomes. Never keep an external storage or scanner call inside a database transaction.
+Each event carries `org_id`, `workspace_id`, `aggregate_type=artifact`,
+`aggregate_id`, `schema_version`, a tenant-scoped deterministic idempotency
+key, and a minimized payload containing only artifact ID, metadata version and
+operation. File bytes, object credentials, filenames and provider error text do
+not belong in the event payload.
 
-Outbox event and operation creation must commit atomically with the artifact state change. Consumers must tolerate duplicate delivery.
+The enqueue service requires workspace scope and resolves the artifact through
+the exact organization/workspace/artifact tuple. Thread-scoped artifacts remain
+disabled pending canonical thread ownership. It validates the lifecycle state
+and exact object evidence. A scan request transitions `quarantined` to
+`scanning`; a deletion request transitions an eligible artifact to `deleting`
+after checking legal hold. Those state changes and the outbox insert are flushed
+in the caller's single transaction. The caller must commit once or roll back
+both. Artifact row locking serializes concurrent lifecycle requests; retries
+with the original idempotency key return the original event. A second store
+request with a different key is rejected.
+
+The shared outbox provides at-least-once delivery, claim leases, heartbeats,
+bounded retries, dead-lettering and lease reconciliation. Artifact handlers
+must still be idempotent and verify the current artifact version/state before
+performing external side effects. External storage/scanner calls must run
+outside database transactions. Do not treat an event's existence as proof that
+an external operation completed.
+
+Remaining work includes registering and testing artifact-specific outbox
+handlers, audit integration, durable reconciliation for uncertain provider
+outcomes, and provider/scanner adapters. No artifact upload, download,
+extraction, scan execution or physical deletion path is enabled by this
+enqueue service alone.
 
 ## 5. Upload and quarantine protocol
 
