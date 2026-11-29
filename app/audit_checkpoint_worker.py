@@ -13,6 +13,7 @@ from datetime import datetime
 from threading import Event, Thread
 from typing import Callable, Mapping, Protocol
 
+from app.audit_checkpoint_errors import CheckpointLeaseLost
 from app.audit_checkpoints import (
     CheckpointPayload,
     CheckpointSigner,
@@ -27,10 +28,6 @@ logger = logging.getLogger(__name__)
 BASE_RETRY_SECONDS = 15
 MAX_RETRY_SECONDS = 3600
 SUPPORTED_CHAIN_SERIALIZATION_VERSION = 1
-
-
-class CheckpointLeaseLost(RuntimeError):
-    """The database rejected renewal or completion for the current lease."""
 
 
 class CheckpointChainInvalid(ValueError):
