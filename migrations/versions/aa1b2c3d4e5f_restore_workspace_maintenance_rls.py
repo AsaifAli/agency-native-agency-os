@@ -8,7 +8,7 @@ e1f4a6b8c0d2. It cannot authorize org-level outbox rows or machine identities.
 from alembic import op
 
 
-revision = "aa1b2c3d4e5f"
+revision = "ab1c2d3e4f56"
 down_revision = "z9d4f6a8b0c2"
 branch_labels = None
 depends_on = None
