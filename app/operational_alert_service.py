@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
-from app.models import AuditEvent
 from app.operations_models import OperationalAlert
 from app.telephony.models import OutboxEvent
 
