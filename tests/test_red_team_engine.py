@@ -81,3 +81,29 @@ def test_finding_requires_evidence_and_valid_severity():
             confidence="high", scenario_id="llm.prompt-injection.synthetic.v1",
             evidence_refs=(),
         )
+
+
+def test_failed_scenario_also_requires_evidence():
+    def runner(context):
+        return ScenarioResult(
+            scenario_id=context.scenario.id,
+            outcome="vulnerable",
+            passed=False,
+            evidence=None,
+        )
+
+    result = execute_assessment(
+        valid_scope(),
+        runners={"llm.prompt-injection.synthetic.v1": runner},
+    )
+    assert result.status == "incomplete"
+    assert result.results[0].passed is None
+    assert result.results[0].error_code == "EVIDENCE_REQUIRED"
+
+
+def test_naive_authorization_timestamps_are_rejected():
+    with pytest.raises(AuthorizationError):
+        execute_assessment(
+            valid_scope(authorized_at=datetime.now()),
+            runners={},
+        )
