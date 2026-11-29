@@ -245,6 +245,7 @@ class Project(Base):
     __table_args__ = (
         Index("ix_projects_scope_status", "org_id", "workspace_id", "status"),
         Index("uq_projects_scope_id", "org_id", "workspace_id", "id", unique=True),
+        UniqueConstraint("org_id", "workspace_id", "id", "client_id", name="uq_projects_scope_client"),
         CheckConstraint("budget_minor >= 0", name="ck_project_budget_nonnegative"),
     )
 
