@@ -149,12 +149,12 @@ def _validate_snapshot(\n    claim: Mapping, snapshot: Mapping, *, signing_key_i
     if not isinstance(snapshot, Mapping):
         raise ValueError("checkpoint snapshot response is invalid")
     if snapshot.get("chain_valid") is not True:
-        raise ValueError("local audit chain is invalid; checkpoint production refused")
+        raise CheckpointChainInvalid("local audit chain is invalid; checkpoint production refused")
     if (
         snapshot.get("org_id") != claim["org_id"]
         or snapshot.get("checkpoint_sequence") != claim["chain_sequence"]
     ):
-        raise ValueError("checkpoint snapshot scope or sequence mismatch")
+        raise CheckpointSnapshotScopeMismatch("checkpoint snapshot scope or sequence mismatch")
 
     checkpoint_hash = snapshot.get("checkpoint_hash")
     head_hash = snapshot.get("head_hash")
@@ -173,7 +173,7 @@ def _validate_snapshot(\n    claim: Mapping, snapshot: Mapping, *, signing_key_i
 
     serialization_version = snapshot.get("serialization_version")
     if serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION:
-        raise ValueError("checkpoint snapshot serialization version is unsupported")
+        raise CheckpointSerializationUnsupported("checkpoint snapshot serialization version is unsupported")
 
     return CheckpointPayload(
         checkpoint_format_version=1,
