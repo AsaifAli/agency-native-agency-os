@@ -25,7 +25,7 @@ def upgrade() -> None:
     op.add_column("support_cases", sa.Column("escalated_by_user_id", sa.String(36), nullable=True))
     op.create_foreign_key(
         "fk_support_cases_escalated_by_user",
-        "support_cases", "users", ["escalated_by_user_id"], ["id"], ondelete="SET NULL",
+        "support_cases", "users", ["escalated_by_user_id"], ["id"], ondelete="RESTRICT",
     )
     op.create_check_constraint(
         "ck_support_case_escalation_level",
