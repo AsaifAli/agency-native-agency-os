@@ -1,0 +1,113 @@
+# Audit checkpoint operations runbook
+
+**Status:** Procedure specification; not evidence of a completed provider-backed restore or key-rotation drill.
+**Scope:** Issue #77. This runbook is provider-neutral. It does not configure a signer, key registry, immutable store, scheduler, or production checkpoint worker.
+
+## Security invariants
+
+1. PostgreSQL is not the trust anchor for its own audit history.
+2. The signing private key and trusted public-key registry must be administered independently of the database being verified.
+3. Checkpoints must be retained outside PostgreSQL in a separately administered destination with tested retention protection.
+4. A checkpoint identity is deterministic for organization, sequence, and format. Existing content is never overwritten.
+5. A failed or unavailable verification is not a successful verification. Do not fall back to local-chain validity and report it as checkpoint verified.
+6. Audit-event commits must not depend on external signer or storage availability. Checkpoint work is asynchronous and must remain durably pending on failure.
+7. Never place private keys, credentials, raw audit payloads, or signed URLs in this runbook, CI logs, issue comments, or application logs.
+
+## Roles and separation of duties
+
+- **Founder / security owner:** approves provider, account and region boundary, retention policy, recovery objectives, and production enablement.
+- **Database operator:** restores PostgreSQL and runs the trusted local-chain verifier. Must not be able to alter the independently retained checkpoint or signing-key trust records.
+- **Checkpoint operator:** administers signer and immutable checkpoint destination. Must not have authority to rewrite PostgreSQL audit history.
+- **Verifier:** obtains a checkpoint and public-key trust metadata from independent sources, verifies the signature, and compares the exact checkpoint prefix using a trusted stable PostgreSQL snapshot.
+
+A single administrator controlling PostgreSQL, signing keys, key registry, and immutable retention defeats the intended separation of trust. Document and test the actual provider IAM principals before enabling this control.
+
+## Normal checkpoint operation
+
+1. Commit the audit event and its database-local chain entry/head in one PostgreSQL transaction.
+2. Persist a versioned checkpoint request in the OS-owned transactional outbox in that same transaction. The request contains only the organization and committed chain sequence needed to build the checkpoint; do not copy event payloads.
+3. A bounded worker claims the request using a persisted lease and execution record.
+4. The builder reads the committed chain head using a trusted read-only database connection and constructs the canonical versioned payload.
+5. The signer signs the domain-separated canonical bytes. Private key material never leaves the signer.
+6. The store performs provider-side atomic conditional creation and per-organization monotonic enforcement. Client-side read-then-write is not sufficient.
+7. Read the exact object back, resolve the trusted key again, and verify the stored signature and payload.
+8. Persist the execution outcome and audit metadata. On timeout or ambiguous write, retry the same deterministic identity and read it before attempting any new write.
+9. Reconciliation compares database heads with independently retained checkpoints. Expose pending age, failed attempts, latest checkpoint sequence, key ID, and last successful verification without exposing payloads or credentials.
+
+A gap between the database head and latest checkpoint is an explicit uncheckpointed interval, not a verified interval.
+
+## Database restore procedure
+
+Do not restore production data as an audit verification experiment. Use an isolated recovery environment and an approved backup copy.
+
+1. Freeze and record the source backup identity, restore point, environment, and operator approvals.
+2. Restore PostgreSQL into an isolated environment with outbound integrations disabled. Do not enable checkpoint creation from the restored database.
+3. Obtain the expected checkpoint records and public-key trust metadata from their independent systems, not from the restored database.
+4. Verify checkpoint format, canonical encoding, signature, key ID, key fingerprint, key lifecycle policy, organization identity, and monotonic sequence before trusting any database comparison.
+5. Run the local audit-chain verifier for each in-scope organization using the trusted security connection.
+6. Compare each independently retained checkpoint against the exact sequence/hash prefix in a stable REPEATABLE READ or SERIALIZABLE snapshot.
+7. Classify each organization separately:
+   - **Verified current:** local chain valid and latest database head equals a trusted checkpoint.
+   - **Verified historical:** checkpoint matches its exact prefix, but newer database events remain uncheckpointed.
+   - **Database rollback:** restored database head is behind the trusted checkpoint.
+   - **Chain mismatch / local invalid:** sequence, prefix, event, or head comparison fails.
+   - **Unavailable / untrusted:** key registry, signer verification, or independent store cannot be trusted or reached.
+8. Never repair a mismatch by rewriting checkpoints or silently regenerating the chain. Preserve evidence, stop automated checkpoint writes, alert the founder/security owner, and investigate from independent backups and logs.
+9. Record the restore test evidence: backup identifier, checkpoint identities, key IDs, organization IDs, sequence numbers, verification statuses, timestamps, operator approvals, and sanitized failure details.
+10. Keep the restored environment isolated until the owner approves any recovery or cutover.
+
+A restored database that predates the latest trusted checkpoint must fail closed as a rollback. A valid local chain alone is insufficient.
+
+## Planned signing-key rotation
+
+1. Approve the new key, algorithm profile, provider identity, activation time, and overlap window. Confirm the signer and offline verifier support the exact same algorithm and encoding.
+2. Register the new public key and fingerprint in the independently protected trust registry before signing with it.
+3. Preserve the old public key and metadata for at least the full checkpoint and audit retention periods.
+4. Test a synthetic checkpoint with the new key and verify it independently before activation.
+5. Activate the new key for new checkpoints. Do not rewrite historical checkpoint records.
+6. Verify old checkpoints with the retained old public key and new checkpoints with the new key.
+7. Retire the old key only after successful overlap verification and recovery testing. Retirement must not invalidate historical signatures created while the key was trusted.
+8. Record approval, key IDs, fingerprints, validity windows, activation and retirement timestamps, and test evidence. Never record private key material.
+
+## Suspected key compromise
+
+1. Stop new checkpoint signing and checkpoint-worker retries that would use the suspect key. Do not stop audit-event recording.
+2. Preserve independent signer, registry, storage, and database logs.
+3. Revoke the key in the independently administered registry and record the compromise boundary. Apply the documented policy to checkpoints created at or after that boundary.
+4. Do not delete or overwrite existing checkpoint objects. Preserve them for investigation.
+5. Generate and register a replacement key through the approved provider recovery process.
+6. Re-establish a trusted checkpoint anchor only after independent review of the last known-good checkpoint and the affected interval. Never silently re-anchor potentially rewritten history.
+7. Reconcile all organizations, document any unverifiable interval, and obtain founder/security approval before resuming checkpoint signing.
+
+## Provider acceptance and adversarial test gate
+
+Before production enablement, test against the selected real signer, key registry, and immutable store:
+
+- Atomic conditional create with concurrent writers for the same organization and sequence.
+- Concurrent writes for different organizations without cross-organization ordering interference.
+- Same-identity identical retry and same-identity conflicting content.
+- Lower/equal sequence rejection, explicit sequence gaps, and rollback attempts.
+- Timeout after durable write followed by read-before-retry reconciliation.
+- Read-after-write consistency and attempted deletion/replacement under retention lock.
+- Wrong organization, wrong sequence, wrong format, malformed canonical bytes, invalid signature, unknown key, expired key, retired key, revoked key, and fingerprint mismatch.
+- Historical verification before and after key rotation.
+- Database restore before and after a retained checkpoint.
+- Privileged database rewrite of both event rows and local chain metadata, followed by detection against the independently retained checkpoint.
+- Signer, registry, and storage outage with durable pending work, bounded retries, dead-letter visibility, and successful reconciliation after recovery.
+- IAM tests proving database operators cannot alter signing keys or immutable retention, and checkpoint operators cannot rewrite database history.
+
+Use synthetic organizations and payloads. Retain sanitized test reports and provider configuration evidence. A fake signer, in-memory store, or unit test is not a substitute for these provider-backed tests.
+
+## Production enablement gate
+
+Production remains **NO-GO** until all of the following are evidenced:
+
+- Founder approval of provider, region, account boundary, IAM separation, cost, retention, and operational ownership.
+- Real signer, independent key registry, and immutable store adapters.
+- Durable outbox integration, worker lifecycle, bounded retries, dead letters, cancellation, and reconciliation.
+- Provider-backed concurrency, immutability, read-after-write, restore, rotation, and compromise drills.
+- Monitoring and founder-visible failure status.
+- Reviewed backup/restore and key-recovery procedures with recorded RPO/RTO.
+- Security review of migration and runtime privileges.
+
+No compliance or cryptographic tamper-evidence claim is permitted before the release gate passes.
