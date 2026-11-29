@@ -388,6 +388,7 @@ class SupportCase(Base):
         CheckConstraint("status IN ('open','in_progress','waiting_on_client','resolved','closed')", name="ck_support_case_status"),
         CheckConstraint("priority IN ('low','normal','high','urgent')", name="ck_support_case_priority"),
         CheckConstraint("response_sla_hours IS NULL OR response_sla_hours BETWEEN 1 AND 720", name="ck_support_case_sla_hours"),
+        CheckConstraint("escalation_level BETWEEN 0 AND 3", name="ck_support_case_escalation_level"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
