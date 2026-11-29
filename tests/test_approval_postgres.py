@@ -15,6 +15,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.action_policy import require_approved_action
+from app.db import set_rls_context
 from app.models import (
     Approval,
     ApprovalStatus,
@@ -113,6 +114,7 @@ def test_postgres_approval_is_consumed_once_with_protected_action_in_transaction
             session = Session()
             try:
                 barrier.wait(timeout=10)
+                set_rls_context(session, user_id=actor_id)
                 require_approved_action(
                     session,
                     approval_id=approval_id,
