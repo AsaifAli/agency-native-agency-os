@@ -731,3 +731,67 @@ def test_checkpoint_snapshot_returns_verified_prefix_and_current_head(monkeypatc
     assert result["database_head_sequence"] == 3
     assert result["database_head_hash"] == "b" * 64
     assert result["database_serialization_version"] == 1
+
+
+def test_checkpoint_snapshot_reads_exact_prefix_in_repeatable_read_postgres_transaction():
+    from app.audit_chain import read_audit_chain_checkpoint_snapshot
+
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Checkpoint snapshot synthetic test"},
+            )
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.checkpoint_snapshot',
+                     'test', :resource_id, CAST(:payload AS json), now())
+            """), {
+                "id": event_id,
+                "org_id": org_id,
+                "resource_id": event_id,
+                "payload": '{"synthetic": true, "checkpoint_snapshot": true}',
+            })
+
+        with engines["migrator"].connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as connection:
+            with connection.begin():
+                snapshot = read_audit_chain_checkpoint_snapshot(
+                    connection, org_id, checkpoint_sequence=1
+                )
+
+        assert snapshot["status"] == "snapshot_verified"
+        assert snapshot["org_id"] == org_id
+        assert snapshot["database_head_sequence"] == 1
+        assert snapshot["database_hash_at_checkpoint"] is not None
+        assert len(snapshot["database_hash_at_checkpoint"]) == 64
+        assert snapshot["database_head_hash"] == snapshot["database_hash_at_checkpoint"]
+        assert snapshot["database_serialization_version"] == 1
+        assert snapshot["failures"] == []
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                {"org_id": org_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
