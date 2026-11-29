@@ -10,13 +10,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from app.db import set_rls_context, verify_postgres_role
+from app.domain_models import Lead, LeadResearchRecord, LeadQualificationAssessment
 from app.models import (
-    FounderAuthority,
-    Lead,
-    LeadResearchRecord,
-    LeadQualificationAssessment,
+    FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant,
 )
-from app.models import Membership, Organization, Role, User, Workspace, WorkspaceGrant
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
 APP_URL = os.getenv("AGENCY_OS_TEST_RLS_DATABASE_URL")
