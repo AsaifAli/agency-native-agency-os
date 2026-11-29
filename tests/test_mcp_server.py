@@ -111,12 +111,13 @@ def test_mcp_session_is_reauthenticated_after_credential_revocation(monkeypatch)
         requests_per_minute=30,
     )
 
-    with TestClient(app, base_url="https://mcp.example.test") as client:
-        headers = {"Authorization": "Bearer aos_ms_test"}
-        first = client.post(f"/{SESSION_ID}", headers=headers)
-        assert first.status_code == 200
-        revoked = client.post(f"/{SESSION_ID}", headers=headers)
-        assert revoked.status_code == 401
+    client = TestClient(app, base_url="https://mcp.example.test")
+    headers = {"Authorization": "Bearer aos_ms_test"}
+    first = client.post(f"/{SESSION_ID}", headers=headers)
+    assert first.status_code == 200
+    revoked = client.post(f"/{SESSION_ID}", headers=headers)
+    assert revoked.status_code == 401
+    client.close()
 
     assert authentication_calls == 2
     assert downstream_calls == 1
