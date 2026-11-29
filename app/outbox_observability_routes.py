@@ -4,7 +4,8 @@ This surface intentionally returns aggregate counts and timestamps only. Event
 payloads, idempotency keys, provider errors and workspace identifiers are not
 exposed in the response.
 """
-from fastapi import APIRouter, Depends, Query\nfrom fastapi.responses import PlainTextResponse
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.auth import (
