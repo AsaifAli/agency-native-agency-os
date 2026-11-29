@@ -179,10 +179,16 @@ def upgrade() -> None:
               FROM agency_os_private.audit_event_chain_heads AS head
              WHERE head.org_id = capability_row.org_id;
 
-            IF NOT FOUND
-               OR head_row.last_sequence IS DISTINCT FROM verified_head_sequence
-               OR head_row.last_hash IS DISTINCT FROM verified_head_hash
-               OR verified_head_sequence < capability_row.chain_sequence
+            IF NOT FOUND THEN
+                is_chain_valid := false;
+            ELSE
+                IF head_row.last_sequence IS DISTINCT FROM verified_head_sequence
+                   OR head_row.last_hash IS DISTINCT FROM verified_head_hash THEN
+                    is_chain_valid := false;
+                END IF;
+            END IF;
+
+            IF verified_head_sequence < capability_row.chain_sequence
                OR checkpoint_prefix_hash IS NULL
                OR checkpoint_serialization_version IS DISTINCT FROM 1 THEN
                 is_chain_valid := false;
