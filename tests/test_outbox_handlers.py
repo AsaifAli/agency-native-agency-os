@@ -14,7 +14,7 @@ def _message(payload=None):
         aggregate_type="operational_alert",
         aggregate_id="alert-1",
         idempotency_key="operational-alert:alert-1:created:20261129T000000",
-        payload=payload or {
+        payload=payload if payload is not None else {
             "alert_id": "alert-1",
             "source": "outbox",
             "alert_key": "pending_age_exceeded",
@@ -40,3 +40,9 @@ def test_internal_alert_lifecycle_handler_accepts_only_committed_alert_events():
 def test_internal_alert_lifecycle_handler_rejects_untrusted_event_shape(payload):
     with pytest.raises(ValueError):
         consume_internal_operational_alert_event(_message(payload))
+
+
+def test_internal_alert_lifecycle_sink_is_registered_without_external_delivery():
+    from app.outbox_handlers import OUTBOX_HANDLERS
+
+    assert OUTBOX_HANDLERS["operations.alert.lifecycle"] is consume_internal_operational_alert_event
