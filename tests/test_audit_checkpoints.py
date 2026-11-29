@@ -147,8 +147,8 @@ def test_store_retry_accepts_identical_existing_record_without_replacement():
 
     store = MemoryCheckpointStore()
     record = signed_record()
-    first = persist_checkpoint_idempotently(store, record)
-    retry = persist_checkpoint_idempotently(store, record)
+    first = persist_checkpoint_idempotently(store, record, FakeVerifier(b"unit-test-only-secret"))
+    retry = persist_checkpoint_idempotently(store, record, FakeVerifier(b"unit-test-only-secret"))
     assert first == "created"
     assert retry == "already_present"
     assert len(store.records) == 1
@@ -160,12 +160,16 @@ def test_store_rejects_conflicting_payload_at_same_deterministic_identity():
     store.put_if_absent(checkpoint_identity(record.payload), record)
 
     conflicting_payload = payload(chain_head_hash="b" * 64)
+    from app.audit_checkpoints import sign_checkpoint
+    conflicting_signature = sign_checkpoint(
+        conflicting_payload, FakeSigner(b"unit-test-only-secret")
+    )
     conflicting_record = SignedAuditCheckpoint(
         payload=conflicting_payload,
-        signature=record.signature,
+        signature=base64.urlsafe_b64encode(conflicting_signature).rstrip(b"=").decode("ascii"),
     )
     with pytest.raises(CheckpointConflictError):
-        persist_checkpoint_idempotently(store, conflicting_record)
+        persist_checkpoint_idempotently(store, conflicting_record, FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_store_detects_put_if_absent_without_read_after_write_record():
@@ -174,7 +178,7 @@ def test_store_detects_put_if_absent_without_read_after_write_record():
             return False
 
     with pytest.raises(RuntimeError, match="not readable"):
-        persist_checkpoint_idempotently(BrokenStore(), signed_record())
+        persist_checkpoint_idempotently(BrokenStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_store_created_record_requires_successful_read_after_write():
@@ -186,7 +190,7 @@ def test_store_created_record_requires_successful_read_after_write():
 
     with pytest.raises(RuntimeError, match="not readable"):
         persist_checkpoint_idempotently(
-            WriteWithoutVisibilityStore(), signed_record()
+            WriteWithoutVisibilityStore(), signed_record(), FakeVerifier(b"unit-test-only-secret")
         )
 
 
@@ -202,7 +206,7 @@ def test_store_created_record_rejects_mismatched_read_after_write():
             return True
 
     with pytest.raises(CheckpointConflictError):
-        persist_checkpoint_idempotently(CorruptingStore(), signed_record())
+        persist_checkpoint_idempotently(CorruptingStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_signature_verification_distinguishes_provider_unavailability_from_bad_signature():
