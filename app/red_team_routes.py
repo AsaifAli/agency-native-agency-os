@@ -1,0 +1,219 @@
+"""Founder-approved, workspace-scoped Red Team assessment authorization API.
+
+This API persists an exact, time-bounded campaign manifest. It does not enqueue
+or execute scenarios; execution is delegated to the durable worker subsystem.
+"""
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from app.action_policy import red_team_assessment_resource_id, require_approved_action
+from app.auth import (
+    Principal, get_principal, has_founder_authority, require_membership,
+    require_workspace_access_from_context,
+)
+from app.audit import record_event
+from app.db import get_db
+from app.domain_models import Project
+from app.models import Approval, ApprovalStatus, Role
+from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessment_id, validate_scope
+from app.red_team_models import RedTeamAssessment
+
+
+router = APIRouter(prefix="/v1/orgs/{org_id}/red-team", tags=["red-team"])
+
+ASSESSMENT_ACTION = "security.assessment.execute"
+ASSESSMENT_TTL = timedelta(hours=24)
+ASSESSMENT_REQUEST_ROLES = {Role.owner, Role.admin, Role.operator, Role.reviewer}
+
+
+class RedTeamAssessmentCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    project_id: str = Field(min_length=1, max_length=36)
+    target_asset_ref: str = Field(min_length=1, max_length=240)
+    commit_sha: str = Field(min_length=40, max_length=64)
+    environment: Literal["local", "development", "staging"]
+    data_class: Literal["public", "synthetic"]
+    pack_version: str = Field(min_length=1, max_length=40)
+    scenario_ids: list[str] = Field(min_length=1, max_length=20)
+    approval_id: str = Field(min_length=1, max_length=36)
+
+
+class RedTeamAssessmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    project_id: str
+    approval_id: str
+    authorization_ref: str
+    authorized_by_user_id: str
+    target_asset_ref: str
+    commit_sha: str
+    environment: str
+    data_class: str
+    pack_version: str
+    scenario_ids: list
+    status: str
+    expires_at: datetime
+    created_by_user_id: str
+    created_at: datetime
+
+
+def _request_payload(body: RedTeamAssessmentCreate) -> dict:
+    """Canonical payload which the founder approves; scenario order is immaterial."""
+    return {
+        "workspace_id": body.workspace_id,
+        "project_id": body.project_id,
+        "target_asset_ref": body.target_asset_ref,
+        "commit_sha": body.commit_sha,
+        "environment": body.environment,
+        "data_class": body.data_class,
+        "pack_version": body.pack_version,
+        "scenario_ids": sorted(body.scenario_ids),
+    }
+
+
+def _authorize(org_id: str, workspace_id: str, principal: Principal, db: Session) -> None:
+    role = require_membership(org_id, principal, db)
+    if role not in ASSESSMENT_REQUEST_ROLES and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Insufficient permission to request a Red Team assessment")
+    require_workspace_access_from_context(org_id, workspace_id, db)
+
+
+@router.post("/assessments", response_model=RedTeamAssessmentOut, status_code=201)
+def authorize_red_team_assessment(
+    org_id: str,
+    body: RedTeamAssessmentCreate,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize(org_id, body.workspace_id, principal, db)
+
+    project = db.query(Project).filter_by(
+        id=body.project_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+    ).first()
+    if project is None:
+        raise HTTPException(404, "Project not found in this workspace")
+
+    try:
+        resource_id = red_team_assessment_resource_id(
+            workspace_id=body.workspace_id,
+            project_id=body.project_id,
+            target_asset_ref=body.target_asset_ref,
+            commit_sha=body.commit_sha,
+            pack_version=body.pack_version,
+            scenario_ids=body.scenario_ids,
+        )
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(422, "Invalid Red Team scenario manifest") from exc
+
+    # Lock and inspect the decision timestamp before consuming approval. This
+    # ensures the assessment's authorization window is bounded from the actual
+    # founder decision, not from a caller-supplied timestamp.
+    approval = (
+        db.query(Approval)
+        .filter_by(
+            id=body.approval_id,
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+        )
+        .with_for_update()
+        .first()
+    )
+    if approval is None:
+        raise HTTPException(403, "Approval does not authorize this assessment")
+    if approval.decided_by is None or approval.decided_at is None:
+        raise HTTPException(403, "A founder decision is required")
+    authorized_at = approval.decided_at
+    if authorized_at.tzinfo is None or authorized_at.utcoffset() is None:
+        authorized_at = authorized_at.replace(tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
+    expires_at = authorized_at + ASSESSMENT_TTL
+    if authorized_at > now or expires_at <= now:
+        raise HTTPException(403, "Founder approval is outside the 24-hour authorization window")
+
+    assessment_id = new_assessment_id()
+    scope = AssessmentScope(
+        assessment_id=assessment_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        asset_id=body.target_asset_ref,
+        environment=body.environment,
+        commit_sha=body.commit_sha,
+        authorization_ref=approval.id,
+        authorized_by=approval.decided_by,
+        authorized_at=authorized_at,
+        expires_at=expires_at,
+        data_class=body.data_class,
+        scenario_ids=tuple(sorted(body.scenario_ids)),
+        max_scenarios=20,
+    )
+    try:
+        validate_scope(scope, now=now)
+    except AuthorizationError as exc:
+        raise HTTPException(422, "Assessment scope is not eligible for the Red Team runner") from exc
+
+    try:
+        require_approved_action(
+            db,
+            approval_id=approval.id,
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            action_type=ASSESSMENT_ACTION,
+            resource_id=resource_id,
+            actor_user_id=principal.user.id,
+            expected_request_payload=_request_payload(body),
+        )
+        assessment = RedTeamAssessment(
+            id=assessment_id,
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            project_id=body.project_id,
+            approval_id=approval.id,
+            authorization_ref=approval.id,
+            authorized_by_user_id=approval.decided_by,
+            target_asset_ref=body.target_asset_ref,
+            commit_sha=body.commit_sha,
+            environment=body.environment,
+            data_class=body.data_class,
+            pack_version=body.pack_version,
+            scenario_ids=list(scope.scenario_ids),
+            status="authorized",
+            expires_at=expires_at,
+            created_by_user_id=principal.user.id,
+        )
+        db.add(assessment)
+        db.flush()
+        record_event(
+            db,
+            org_id,
+            principal.user.id,
+            "red_team.assessment.authorized",
+            "red_team_assessment",
+            assessment.id,
+            body.workspace_id,
+            {
+                "project_id": body.project_id,
+                "approval_id": approval.id,
+                "target_asset_ref": body.target_asset_ref,
+                "commit_sha": body.commit_sha,
+                "environment": body.environment,
+                "data_class": body.data_class,
+                "pack_version": body.pack_version,
+                "scenario_count": len(scope.scenario_ids),
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+        db.commit()
+        db.refresh(assessment)
+        return assessment
+    except Exception:
+        db.rollback()
+        raise

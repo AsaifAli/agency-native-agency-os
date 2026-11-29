@@ -1262,6 +1262,11 @@ from app.outbox_observability_routes import router as outbox_observability_route
 app.include_router(revenue_research_router)
 app.include_router(outbox_observability_router)
 
+# Governed Red Team assessment authorization and persistence.
+from app.red_team_routes import router as red_team_router
+app.include_router(red_team_router)
+
+
 # Workspace-scoped QA defect lifecycle and audit-backed retesting.
 from app.qa_routes import router as qa_router
 app.include_router(qa_router)

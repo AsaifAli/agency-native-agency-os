@@ -1,0 +1,189 @@
+from datetime import datetime, timedelta, timezone
+import uuid
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.action_policy import red_team_assessment_resource_id
+from app.auth import Principal, get_principal
+from app.db import Base, get_db, set_rls_context
+from app.domain_models import Project
+from app.models import (
+    Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership,
+    Organization, Role, User, Workspace, WorkspaceGrant,
+)
+from app.red_team_models import RedTeamAssessment
+from app.red_team_routes import router
+
+
+@pytest.fixture()
+def red_team_client():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    Base.metadata.create_all(engine)
+    db = TestingSession()
+    user = User(email="red-team-owner@example.test", display_name="Red Team Owner")
+    org = Organization(name="Red Team Test Org")
+    db.add_all([user, org])
+    db.flush()
+    workspace = Workspace(id="red-team-workspace", org_id=org.id, name="Red Team Workspace", created_by=user.id)
+    db.add(workspace)
+    db.add_all([
+        Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+        FounderAuthority(org_id=org.id, user_id=user.id, grant_source="test_fixture"),
+    ])
+    db.flush()
+    db.add(WorkspaceGrant(
+        org_id=org.id, workspace_id=workspace.id, user_id=user.id, granted_by=user.id,
+    ))
+    project = Project(
+        org_id=org.id, workspace_id=workspace.id, name="Synthetic Security Project",
+        owner_user_id=user.id,
+    )
+    db.add(project)
+    db.flush()
+
+    body = {
+        "workspace_id": workspace.id,
+        "project_id": project.id,
+        "target_asset_ref": "asset:synthetic-staging-app",
+        "commit_sha": "a" * 40,
+        "environment": "staging",
+        "data_class": "synthetic",
+        "pack_version": "red-team-v1",
+        "scenario_ids": ["llm.prompt-injection.synthetic.v1"],
+    }
+    resource_id = red_team_assessment_resource_id(
+        workspace_id=workspace.id,
+        project_id=project.id,
+        target_asset_ref=body["target_asset_ref"],
+        commit_sha=body["commit_sha"],
+        pack_version=body["pack_version"],
+        scenario_ids=body["scenario_ids"],
+    )
+    approval = Approval(
+        org_id=org.id,
+        workspace_id=workspace.id,
+        action_type="security.assessment.execute",
+        idempotency_key=f"red-team-approval-{uuid.uuid4().hex}",
+        request_payload={**body, "scenario_ids": sorted(body["scenario_ids"])},
+        resource_id=resource_id,
+        status=ApprovalStatus.approved,
+        requested_by=user.id,
+        decided_by=user.id,
+        decided_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+    )
+    db.add(approval)
+    db.commit()
+
+    app = FastAPI()
+    app.include_router(router)
+
+    def override_db():
+        session = TestingSession()
+        try:
+            set_rls_context(session, user_id=user.id)
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_principal] = lambda: Principal(user=user)
+    client = TestClient(app)
+    client.org_id = org.id
+    client.user_id = user.id
+    client.workspace_id = workspace.id
+    client.project_id = project.id
+    client.approval_id = approval.id
+    client.body = body
+    client.session_factory = TestingSession
+    yield client
+    db.close()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def _headers():
+    return {"Authorization": "Bearer red-team-test"}
+
+
+def _create(client, body=None):
+    payload = dict(client.body if body is None else body)
+    payload["approval_id"] = client.approval_id
+    return client.post(
+        f"/v1/orgs/{client.org_id}/red-team/assessments",
+        json=payload,
+        headers=_headers(),
+    )
+
+
+def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomically(red_team_client):
+    response = _create(red_team_client)
+    assert response.status_code == 201, response.text
+    assessment = response.json()
+    assert assessment["status"] == "authorized"
+    assert assessment["approval_id"] == red_team_client.approval_id
+
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
+        persisted = db.query(RedTeamAssessment).filter_by(id=assessment["id"]).one()
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.assessment.authorized",
+            resource_id=assessment["id"],
+        ).one()
+        assert approval.consumed_at is not None
+        assert approval.consumed_by == red_team_client.user_id
+        assert persisted.workspace_id == red_team_client.workspace_id
+        assert event.workspace_id == red_team_client.workspace_id
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_approval_cannot_be_replayed(red_team_client):
+    first = _create(red_team_client)
+    assert first.status_code == 201, first.text
+    second = _create(red_team_client)
+    assert second.status_code == 409, second.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamAssessment).count() == 1
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_rejects_approval_for_a_different_manifest(red_team_client):
+    altered = dict(red_team_client.body)
+    altered["target_asset_ref"] = "asset:other-staging-app"
+    response = _create(red_team_client, altered)
+    assert response.status_code == 403, response.text
+
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
+        assert approval.consumed_at is None
+        assert db.query(RedTeamAssessment).count() == 0
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_rejects_stale_founder_decision(red_team_client):
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
+        approval.decided_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        db.commit()
+    finally:
+        db.close()
+
+    response = _create(red_team_client)
+    assert response.status_code == 403, response.text
