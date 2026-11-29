@@ -677,3 +677,41 @@ def test_checkpoint_verification_entrypoints_require_explicit_trusted_registry(f
 
     parameter = inspect.signature(getattr(checkpoints, function_name)).parameters["key_registry"]
     assert parameter.default is inspect.Parameter.empty
+
+
+def test_checkpoint_key_validity_window_includes_exact_until_boundary():
+    from app.audit_checkpoints import (
+        CheckpointKeyNotTrustedError,
+        TrustedCheckpointKey,
+        validate_checkpoint_key_for_record,
+    )
+
+    record = signed_record()
+    key = TrustedCheckpointKey(
+        key_id="test-key-v1",
+        signature_algorithm="test-hmac-sha256",
+        public_key_fingerprint="b" * 64,
+        status="active",
+        valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        valid_until=record.payload.checkpoint_created_at,
+    )
+    validate_checkpoint_key_for_record(record, key)
+
+    expired_key = key.model_copy(update={
+        "valid_until": datetime(2026, 11, 29, 10, 30, 0, 123455, tzinfo=timezone.utc)
+    })
+    with pytest.raises(CheckpointKeyNotTrustedError):
+        validate_checkpoint_key_for_record(record, expired_key)
+
+
+def test_checkpoint_key_rejects_timezone_naive_lifecycle_timestamp():
+    with pytest.raises(ValidationError):
+        from app.audit_checkpoints import TrustedCheckpointKey
+
+        TrustedCheckpointKey(
+            key_id="test-key-v1",
+            signature_algorithm="test-hmac-sha256",
+            public_key_fingerprint="b" * 64,
+            status="active",
+            valid_from=datetime(2026, 1, 1),
+        )
