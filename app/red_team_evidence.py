@@ -144,7 +144,7 @@ def write_red_team_evidence(
             artifact_id=artifact_id,
             object_version=provider_receipt.object_version,
         )
-    except (StorageIntegrityError, OSError, RuntimeError, ValueError) as exc:
+    except Exception as exc:
         raise RedTeamEvidenceError("private evidence storage failed integrity verification") from exc
 
     if (
@@ -205,7 +205,7 @@ def verify_red_team_evidence(
             artifact_id=receipt.artifact_id,
             object_version=receipt.object_version,
         )
-    except (StorageIntegrityError, OSError, RuntimeError, ValueError) as exc:
+    except Exception as exc:
         raise RedTeamEvidenceError("evidence object is unavailable or outside this workspace") from exc
 
     if (
