@@ -18,6 +18,7 @@ def test_red_team_evidence_round_trips_through_exact_private_object_version():
         assessment_id="00000000-0000-4000-8000-000000000001",
         attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
         evidence={"probe": "synthetic canary", "blocked": True},
     )
 
@@ -40,6 +41,7 @@ def test_red_team_evidence_cannot_be_read_from_another_workspace():
         assessment_id="00000000-0000-4000-8000-000000000001",
         attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.secret-disclosure.synthetic.v1",
+        data_class="synthetic",
         evidence={"canary_disclosed": False},
     )
 
@@ -57,7 +59,7 @@ def test_red_team_evidence_rejects_non_json_and_oversized_payloads():
     common = dict(
         org_id="org-1", workspace_id="workspace-1",
         assessment_id="00000000-0000-4000-8000-000000000001", attempt_id="00000000-0000-4000-8000-000000000002",
-        scenario_id="llm.prompt-injection.synthetic.v1",
+        scenario_id="llm.prompt-injection.synthetic.v1", data_class="synthetic",
     )
     with pytest.raises(RedTeamEvidenceError):
         write_red_team_evidence(storage, **common, evidence={"secret": object()})
@@ -170,3 +172,17 @@ def test_red_team_evidence_rejects_ineligible_data_class_before_storage():
             evidence={"blocked": True},
         )
     assert storage._objects == {}
+
+
+def test_red_team_evidence_rejects_non_synthetic_data_without_writing():
+    storage = InMemoryPrivateObjectStorage()
+    with pytest.raises(RedTeamEvidenceError, match="synthetic data only"):
+        write_red_team_evidence(
+            storage,
+            org_id="org-1", workspace_id="workspace-1",
+            assessment_id="00000000-0000-4000-8000-000000000001",
+            attempt_id="00000000-0000-4000-8000-000000000002",
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            data_class="public",
+            evidence={"blocked": True},
+        )
