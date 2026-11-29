@@ -714,7 +714,10 @@ def test_postgres_worker_process_killed_during_runtime_recovers_execution(monkey
     org_id = workspace_id = task_id = agent_id = user_id = execution_id = None
     process = None
     suffix = uuid.uuid4().hex[:12]
-    worker_id = f"crash-test-worker-{suffix}"
+    # Keep the worker identifier alphabetic: the CI log redactor otherwise
+    # mistakes a UUID hex suffix containing digits for a government ID.
+    worker_id_suffix = suffix.translate(str.maketrans("0123456789", "abcdefghij"))
+    worker_id = f"crash-test-worker-{worker_id_suffix}"
 
     try:
         setup = Session()
