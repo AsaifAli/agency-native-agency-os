@@ -550,17 +550,17 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 SET status = 'running' WHERE id = :id
             """), {"id": delegation_a_id})
             db.commit()
-            with pytest.raises(DBAPIError):
-                db.execute(text("""
-                    UPDATE public.orchestration_plan_drafts
-                    SET status = 'failed' WHERE id = :id
-                """), {"id": draft_a_other_id})
+            denied_draft_update = db.execute(text("""
+                UPDATE public.orchestration_plan_drafts
+                SET status = 'failed' WHERE id = :id
+            """), {"id": draft_a_other_id})
+            assert denied_draft_update.rowcount == 0
             db.rollback()
-            with pytest.raises(DBAPIError):
-                db.execute(text("""
-                    UPDATE public.delegations
-                    SET status = 'failed' WHERE id = :id
-                """), {"id": delegation_a_other_id})
+            denied_delegation_update = db.execute(text("""
+                UPDATE public.delegations
+                SET status = 'failed' WHERE id = :id
+            """), {"id": delegation_a_other_id})
+            assert denied_delegation_update.rowcount == 0
             db.rollback()
 
             # CRM records are workspace-scoped business data, not execution
