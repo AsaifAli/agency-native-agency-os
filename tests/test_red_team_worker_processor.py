@@ -112,3 +112,8 @@ def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
             session_factory=factory, worker_id="worker-1", lease_seconds=120,
         )
     complete.assert_not_called()
+
+
+def test_scenario_runner_registry_is_immutable_until_reviewed_adapter_release():
+    with pytest.raises(TypeError):
+        red_team_processor.SCENARIO_RUNNERS["llm.prompt-injection.synthetic.v1"] = lambda _ctx: None
