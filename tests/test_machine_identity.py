@@ -101,7 +101,7 @@ def _create_identity(client, scopes=None, classes=None, subject_type="worker"):
         "workspace_id": client.workspace_id, "name": "Research Worker",
         "subject_type": subject_type, "subject_id": "research-worker",
         "scopes": scopes or ["sessions:create", "tools:invoke", "tool:research.read"],
-        "allowed_data_classes": classes or ["synthetic", "public"], "ttl_days": 14,
+        "allowed_data_classes": classes or ["synthetic", "public"], "ttl_days": 1 if "outbox:metrics:read" in (scopes or []) else 14,
     }
     expected = {
         "operation": "create", "name": payload["name"],
