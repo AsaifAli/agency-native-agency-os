@@ -596,3 +596,33 @@ def test_founder_authority_records_have_no_direct_runtime_table_grants():
     )
     assert "GRANT " not in source
 
+
+
+def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_function():
+    path = PATH.with_name(
+        "s8b0d2f4a6c8_founder_authority_definer_lookup.py"
+    )
+    source = path.read_text()
+
+    assert 'down_revision = "s7a9c1d3f5b7"' in source
+    assert "CREATE OR REPLACE FUNCTION agency_os_private.user_has_founder_authority" in source
+    assert "SECURITY DEFINER" in source
+    assert "SET search_path = pg_catalog, public" in source
+    assert "ALTER FUNCTION agency_os_private.user_has_founder_authority(text, text)" in source
+    assert "REVOKE ALL ON FUNCTION agency_os_private.user_has_founder_authority(text, text) FROM PUBLIC" in source
+    assert "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_founder_authority(text, text) TO agency_os_app" in source
+    assert "DROP POLICY IF EXISTS workspace_update ON public.workspaces" in source
+    assert "DROP POLICY IF EXISTS workspace_delete ON public.workspaces" in source
+    assert "public.founder_authorities AS f" not in source
+    assert "agency_os_private.user_has_founder_authority" in source
+    assert "Unsafe downgrade refused" in source
+
+
+def test_application_founder_authorization_uses_definer_lookup_not_table_model():
+    source = (Path(__file__).parents[1] / "app" / "auth.py").read_text()
+    function_body = source.split("def has_founder_authority", 1)[1].split(
+        "def require_founder_authority", 1
+    )[0]
+
+    assert "FounderAuthority" not in function_body
+    assert "agency_os_private.user_has_founder_authority" in function_body
