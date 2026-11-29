@@ -4,7 +4,7 @@ This surface intentionally returns aggregate counts and timestamps only. Event
 payloads, idempotency keys, provider errors and workspace identifiers are not
 exposed in the response.
 """
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -93,7 +93,6 @@ def get_machine_outbox_metrics(
         or set(identity.scopes or []) != {"outbox:metrics:read"}
         or identity.allowed_data_classes != ["synthetic"]
     ):
-        from fastapi import HTTPException
         raise HTTPException(403, "Monitoring credential is not authorized for this workspace")
 
     summary = summarize_outbox(db, org_id=org_id, workspace_id=workspace_id)
