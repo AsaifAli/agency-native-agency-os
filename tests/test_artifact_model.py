@@ -121,3 +121,66 @@ def test_artifact_records_exact_scan_evidence_and_deletion_controls():
     assert "version" in columns
     assert "legal_hold" in columns
     assert columns["legal_hold"].nullable is False
+
+
+
+def test_artifact_version_and_legal_hold_defaults_are_safe():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        org = Organization(name="Org")
+        db.add(org)
+        db.flush()
+        workspace = Workspace(org_id=org.id, name="Workspace")
+        db.add(workspace)
+        db.flush()
+        artifact = Artifact(
+            org_id=org.id, workspace_id=workspace.id,
+            scope_type="workspace", scope_id=workspace.id,
+            status="initiated", classification="synthetic",
+            storage_provider="pending", original_filename="report.pdf",
+            media_type="application/pdf", byte_size=0,
+            created_by_principal="user:test",
+        )
+        db.add(artifact)
+        db.flush()
+        assert artifact.version == 1
+        assert artifact.legal_hold is False
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_artifact_availability_binds_scanner_evidence_to_exact_object():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    digest = "a" * 64
+    try:
+        org = Organization(name="Org")
+        db.add(org)
+        db.flush()
+        workspace = Workspace(org_id=org.id, name="Workspace")
+        db.add(workspace)
+        db.flush()
+        artifact = Artifact(
+            org_id=org.id, workspace_id=workspace.id,
+            scope_type="workspace", scope_id=workspace.id,
+            status="available", classification="synthetic",
+            storage_provider="test", object_key="opaque/object",
+            object_version="generation-1", original_filename="report.pdf",
+            media_type="application/pdf", byte_size=100, sha256=digest,
+            created_by_principal="user:test", scanner_name="test-scanner",
+            scanner_version="1.0", scanner_sha256=digest,
+            scanner_byte_size=100, scan_result="clean",
+        )
+        db.add(artifact)
+        db.commit()
+
+        artifact.scanner_byte_size = 99
+        with pytest.raises(IntegrityError):
+            db.commit()
+    finally:
+        db.close()
+        engine.dispose()
