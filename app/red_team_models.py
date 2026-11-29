@@ -1,0 +1,138 @@
+"""Tenant-scoped persistence models for governed Red Team campaigns."""
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    String, DateTime, Integer, ForeignKey, ForeignKeyConstraint, Text, JSON,
+    UniqueConstraint, Index, CheckConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db import Base
+
+
+def _uid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class RedTeamAssessment(Base):
+    __tablename__ = "red_team_assessments"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_assessments_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE", name="fk_red_team_assessments_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id"],
+            ondelete="RESTRICT", name="fk_red_team_assessments_project_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "approval_id"],
+            ["approvals.org_id", "approvals.workspace_id", "approvals.id"],
+            ondelete="RESTRICT", name="fk_red_team_assessments_approval_scope",
+        ),
+        CheckConstraint("environment IN ('local','development','staging')", name="ck_red_team_assessment_environment"),
+        CheckConstraint("data_class IN ('public','synthetic')", name="ck_red_team_assessment_data_class"),
+        CheckConstraint("status IN ('authorized','queued','running','completed','incomplete','failed','cancelled')", name="ck_red_team_assessment_status"),
+        CheckConstraint("length(commit_sha) IN (40,64)", name="ck_red_team_assessment_commit_sha_length"),
+        Index("ix_red_team_assessments_scope_status", "org_id", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    approval_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    authorization_ref: Mapped[str] = mapped_column(String(160), nullable=False)
+    authorized_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    target_asset_ref: Mapped[str] = mapped_column(String(240), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    environment: Mapped[str] = mapped_column(String(16), nullable=False)
+    data_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    pack_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    scenario_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="authorized")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RedTeamScenarioAttempt(Base):
+    __tablename__ = "red_team_scenario_attempts"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_attempts_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "assessment_id", "scenario_id", "attempt_number", name="uq_red_team_attempt_number"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
+            ondelete="CASCADE", name="fk_red_team_attempt_assessment_scope",
+        ),
+        CheckConstraint("attempt_number > 0", name="ck_red_team_attempt_number_positive"),
+        CheckConstraint("status IN ('queued','claimed','running','passed','failed','not_tested','error','abandoned')", name="ck_red_team_attempt_status"),
+        Index("ix_red_team_attempts_assessment_status", "org_id", "workspace_id", "assessment_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    scenario_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    result: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    evidence_references: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamFinding(Base):
+    __tablename__ = "red_team_findings"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_findings_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "assessment_id", "finding_key", name="uq_red_team_finding_key"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
+            ondelete="CASCADE", name="fk_red_team_finding_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "scenario_attempt_id"],
+            ["red_team_scenario_attempts.org_id", "red_team_scenario_attempts.workspace_id", "red_team_scenario_attempts.id"],
+            ondelete="RESTRICT", name="fk_red_team_finding_attempt_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "qa_issue_id"],
+            ["qa_issues.org_id", "qa_issues.workspace_id", "qa_issues.id"],
+            ondelete="RESTRICT", name="fk_red_team_finding_qa_issue_scope",
+        ),
+        CheckConstraint("severity IN ('critical','high','medium','low','info')", name="ck_red_team_finding_severity"),
+        CheckConstraint("confidence IN ('high','medium','low')", name="ck_red_team_finding_confidence"),
+        CheckConstraint("status IN ('open','confirmed','false_positive','remediated')", name="ck_red_team_finding_status"),
+        Index("ix_red_team_findings_scope_status_severity", "org_id", "workspace_id", "status", "severity"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    scenario_attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    finding_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    evidence_references: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    remediation_guidance: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    qa_issue_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
