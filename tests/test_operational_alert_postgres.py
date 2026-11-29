@@ -128,7 +128,7 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
                     last_observed_at, created_at, updated_at
                 ) VALUES (
                     :id, :org, :workspace, 'outbox', 'pending_age_exceeded',
-                    'warning', 'active', '{"oldest_pending_age_seconds":1200}'::json,
+                    'warning', 'active', '{"oldest_pending_age_seconds": 1200}'::json,
                     1, :observed, :observed, :observed, :observed
                 )
             """), {
