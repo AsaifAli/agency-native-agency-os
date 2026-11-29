@@ -32,11 +32,18 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
     )
 
     findings = actual.get("findings", [])
-    if not isinstance(findings, list):
-        findings = []
-    unresolved_blockers = any(
-        isinstance(item, dict)
-        and str(item.get("severity", "")).lower() in {"critical", "high"}
+    valid_severities = {"critical", "high", "medium", "low", "informational"}
+    valid_statuses = {"suspected", "confirmed", "accepted-risk", "fixed", "retest-failed", "closed"}
+    malformed_findings = not isinstance(findings, list) or any(
+        not isinstance(item, dict)
+        or str(item.get("severity", "")).lower() not in valid_severities
+        or str(item.get("status", "")).lower() not in valid_statuses
+        or not isinstance(item.get("evidence_refs"), list)
+        or not item.get("evidence_refs")
+        for item in findings
+    )
+    unresolved_blockers = malformed_findings or any(
+        str(item.get("severity", "")).lower() in {"critical", "high"}
         and str(item.get("status", "")).lower() not in {"fixed", "closed"}
         for item in findings
     )
