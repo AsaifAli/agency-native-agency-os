@@ -188,3 +188,59 @@ def test_audit_chain_verifier_detects_payload_rewrite_by_database_superuser():
             connection.execute(text("DELETE FROM public.organizations WHERE id = :org_id"), {"org_id": org_id})
         for engine in engines.values():
             engine.dispose()
+
+
+
+def test_audit_chain_verifier_detects_superuser_deletion_of_audit_event():
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Audit chain deletion test"},
+            )
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.audit_chain',
+                     'test', :resource_id, '{"synthetic": true}'::json, now())
+            """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
+
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE id = :event_id"),
+                {"event_id": event_id},
+            )
+
+        with engines["migrator"].connect() as connection:
+            result = verify_audit_chain(connection, org_id)
+        assert result["valid"] is False
+        assert any(
+            failure["code"] == "ORPHANED_CHAIN_ENTRY"
+            and failure["event_id"] == event_id
+            for failure in result["failures"]
+        )
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE id = :event_id"),
+                {"event_id": event_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
