@@ -119,6 +119,16 @@ def test_outbound_call_transcript_and_transactional_events(client):
         "status": "completed", "outcome": "qualified", "summary": "Interested in workflow automation", "duration_seconds": 240
     })
     assert r.status_code == 200, r.text
+    consent = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/recording-consent",
+        headers=headers(),
+        json={
+            "status": "granted",
+            "source": "verbal",
+            "evidence_reference": "consent-evidence:happy-call",
+        },
+    )
+    assert consent.status_code == 200, consent.text
     r = client.post(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/transcripts", headers=headers(), json={
         "transcript_text": "Client: We need to automate reporting.", "language": "en", "source": "manual"
     })
