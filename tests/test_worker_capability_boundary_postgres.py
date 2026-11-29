@@ -283,7 +283,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
             # Simulate legacy/recovered state where the persisted attempt history
             # is ahead of the denormalized execution counter.
-            setup.add(ExecutionAttempt(
+            db.add(ExecutionAttempt(
                 execution_id=execution.id,
                 attempt_number=1,
                 runtime="mock",
