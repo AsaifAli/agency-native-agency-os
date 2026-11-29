@@ -8,6 +8,7 @@ from app.db import get_db, set_rls_context
 from app.models import User, Membership, FounderAuthority, Role, Workspace, WorkspaceGrant
 from app.browser_sessions import authenticate_browser_session
 from app.jwt_keys import decode_jwt, encode_jwt
+from app.user_identity import get_user_by_email, get_user_by_id
 
 @dataclass
 class Principal:
@@ -53,7 +54,7 @@ def get_principal(
         token = authorization.removeprefix("Bearer ").strip()
         if settings.dev_auth_enabled and settings.app_env != "production" and token.startswith("dev:"):
             email = _decode_token(token)
-            user = db.query(User).filter(User.email == email, User.active.is_(True)).first()
+            user = get_user_by_email(db, email)
         elif _is_development_access_token(token):
             # Only tokens explicitly marked by the dev-token endpoint bypass the
             # persistent browser-session ledger. Production never accepts this.
@@ -61,18 +62,12 @@ def get_principal(
             user = db.query(User).filter(User.email == email, User.active.is_(True)).first()
         else:
             browser_session = authenticate_browser_session(db, token)
-            user = db.query(User).filter(
-                User.id == browser_session.user_id,
-                User.active.is_(True),
-            ).first()
+            user = get_user_by_id(db, browser_session.user_id)
             if user is not None and user.email.lower() != _decode_token(token):
                 user = None
     elif session_cookie:
         browser_session = authenticate_browser_session(db, session_cookie)
-        user = db.query(User).filter(
-            User.id == browser_session.user_id,
-            User.active.is_(True),
-        ).first()
+        user = get_user_by_id(db, browser_session.user_id)
         if user is not None and user.email.lower() != _decode_token(session_cookie):
             user = None
     else:
@@ -133,8 +128,8 @@ def require_workspace_access_from_context(
     user_id = context.get("user_id")
     if not user_id:
         raise HTTPException(401, "Authenticated session required")
-    user = db.query(User).filter_by(id=user_id, active=True).first()
-    if user is None:
+    user = get_user_by_id(db, user_id)
+    if user is None or not user.active:
         raise HTTPException(401, "Authenticated session required")
     return require_workspace_access(org_id, workspace_id, Principal(user), db)
 
@@ -155,9 +150,11 @@ def issue_access_token(email: str, ttl_seconds: int = 1800) -> str:
 def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
     # A grant is effective only while the user is active and remains a member
     # of the organization. Authority is separate from the membership role.
+    user = get_user_by_id(db, user_id)
+    if user is None or not user.active:
+        return False
     return (
         db.query(FounderAuthority.id)
-        .join(User, User.id == FounderAuthority.user_id)
         .join(
             Membership,
             (Membership.user_id == FounderAuthority.user_id)
@@ -167,7 +164,6 @@ def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
             FounderAuthority.org_id == org_id,
             FounderAuthority.user_id == user_id,
             FounderAuthority.active.is_(True),
-            User.active.is_(True),
         )
         .first()
         is not None
