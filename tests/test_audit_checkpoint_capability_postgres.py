@@ -133,6 +133,22 @@ def test_checkpoint_claim_and_material_are_bound_to_one_null_workspace_event():
         assert material["head_sequence"] == chain
         assert len(bytes(material["event_hash"])) == 32
         assert len(bytes(material["head_hash"])) == 32
+        with admin.connect() as connection:
+            expected_created_at = connection.execute(text("""
+                SELECT created_at FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).scalar_one()
+        with checkpoint.connect() as connection:
+            capability_created_at = connection.execute(text("""
+                SELECT agency_os_checkpoint.read_audit_checkpoint_created_at(
+                    :event_id, :token_hash, :worker_id, :generation
+                )
+            """), {
+                "event_id": event_id,
+                "token_hash": hashlib.sha256(token).digest(),
+                "worker_id": worker_id,
+                "generation": claim["lease_generation"],
+            }).scalar_one()
+        assert capability_created_at == expected_created_at
     finally:
         _cleanup(admin, org_id, audit_id, event_id)
         checkpoint.dispose()
