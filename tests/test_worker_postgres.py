@@ -1013,6 +1013,7 @@ def test_postgres_outbox_batch_heartbeat_renews_events_waiting_in_queue():
             setup.add(workspace)
             setup.flush()
             org_id, workspace_id = org.id, workspace.id
+            batch_created_at = datetime.now(timezone.utc)
             for index in range(2):
                 event = OutboxEvent(
                     org_id=org_id, workspace_id=workspace_id, event_type=event_type,
@@ -1020,6 +1021,8 @@ def test_postgres_outbox_batch_heartbeat_renews_events_waiting_in_queue():
                     aggregate_id=f"batch-{suffix}-{index}",
                     idempotency_key=f"outbox-batch-heartbeat-{suffix}-{index}",
                     payload={"synthetic": True},
+                    available_at=batch_created_at,
+                    created_at=batch_created_at + timedelta(microseconds=index),
                 )
                 setup.add(event)
                 setup.flush()

@@ -70,9 +70,19 @@ They do not establish production readiness or compliance.
 
 - The outbox handler registry is intentionally empty.
 - No external event side effects are enabled.
-- The recovery integration test simulates an expired lease in PostgreSQL.
-  It does not kill and restart a running worker process.
-- Outbox dispatch renews every claimed event lease through one bounded batch-heartbeat thread, including events waiting their turn in the sequential batch. Renewal verifies processing state, current worker ownership, and an unexpired lease before extending it. Acknowledgement and failure transitions independently reject expired owners. SQLite regression coverage passes; PostgreSQL concurrency/crash behavior still requires the dedicated test database.
+- The PostgreSQL execution-worker recovery integration test kills a real child
+  worker process after it has claimed and started an execution, then fast-forwards
+  the test-owned lease and verifies persisted recovery and audit state.
+- Outbox dispatch renews every claimed event lease through one bounded
+  batch-heartbeat thread, including events waiting their turn in the sequential
+  batch. Renewal verifies processing state, current worker ownership, and an
+  unexpired lease before extending it. Acknowledgement and failure transitions
+  independently reject expired owners.
+- PostgreSQL tests for batch heartbeat renewal and dispatcher process death after
+  a committed idempotent side effect have been added. They kill the dispatcher
+  before acknowledgement, recover the expired lease, redeliver, and assert one
+  consumer side effect. Their latest GitHub Actions attempt was cancelled before
+  the backend integration suite; they are implemented but not yet CI-verified.
 - Consumers must implement idempotency using the supplied idempotency key.
 - The Founder Operations page displays founder-only, workspace-scoped outbox counts for pending, processing, retrying, expired leases, dead letters, published events, and oldest pending age. The API returns aggregate metadata only; alert delivery and metrics export remain unimplemented.
 
@@ -94,12 +104,13 @@ rollback procedure.
 
 ## Remaining acceptance work
 
-1. Perform an actual worker process crash/restart recovery test.
-2. Define handler-specific authorization, idempotency, timeout, and
-   failure behavior before registering any external handler.
-3. Add alert delivery and metrics export for pending age, retries, expired leases, and dead letters.
-4. Verify lease renewal and recovery behavior for long-running handlers against PostgreSQL; SQLite unit coverage alone is not sufficient.
-5. Complete the final code review and commit the Phase 1 changes.
+1. Obtain a completed PostgreSQL CI run for the new outbox batch-heartbeat and
+   dispatcher process-crash/idempotent-redelivery tests.
+2. Define handler-specific authorization, idempotency, timeout, and failure
+   behavior before registering any external handler.
+3. Add alert delivery and metrics export for pending age, retries, expired leases,
+   and dead letters.
+4. Complete the final code review and Phase 1 acceptance review.
 
 The prior version of this document also stated that PostgreSQL tests had not run, contradicting the validation record above. That stale statement has been removed. The CI result is reproducible evidence for this commit and its disposable PostgreSQL test database; it does not establish migration safety against the user's existing database or production readiness. No production event handlers are enabled.
 

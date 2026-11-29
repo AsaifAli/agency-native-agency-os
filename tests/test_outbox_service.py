@@ -315,8 +315,12 @@ def test_expired_handler_failure_is_not_counted_as_a_retry(outbox_context):
 
 def test_dispatch_renews_leases_for_events_waiting_in_claimed_batch(outbox_context):
     ctx = outbox_context
-    first_id = add_event(ctx)
-    second_id = add_event(ctx)
+    batch_created_at = datetime.now(timezone.utc)
+    first_id = add_event(ctx, available_at=batch_created_at, created_at=batch_created_at)
+    second_id = add_event(
+        ctx, available_at=batch_created_at,
+        created_at=batch_created_at + timedelta(microseconds=1),
+    )
     first_started = threading.Event()
     release_first = threading.Event()
     delivered = []
