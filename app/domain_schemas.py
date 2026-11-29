@@ -120,6 +120,34 @@ class LeadOut(BaseModel):
     created_at: datetime
 
 
+class LeadAttributionCreate(BaseModel):
+    workspace_id: str
+    idempotency_key: str = Field(min_length=8, max_length=160, pattern="^[A-Za-z0-9._:-]+$")
+    source: str = Field(min_length=1, max_length=120)
+    medium: str = Field(default="", max_length=80)
+    campaign: str = Field(default="", max_length=160)
+    campaign_id: str = Field(default="", max_length=160)
+    referrer_url: str = Field(default="", max_length=2000)
+    landing_page_url: str = Field(default="", max_length=2000)
+    occurred_at: datetime | None = None
+
+
+class LeadAttributionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    lead_id: str
+    idempotency_key: str
+    source: str
+    medium: str
+    campaign: str
+    campaign_id: str
+    referrer_url: str
+    landing_page_url: str
+    occurred_at: datetime
+    created_at: datetime
+
+
 class LeadResearchSource(BaseModel):
     label: str = Field(min_length=2, max_length=240)
     url: str = Field(min_length=8, max_length=2000)
