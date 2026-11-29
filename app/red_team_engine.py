@@ -157,26 +157,28 @@ _SHA_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 def validate_scope(scope: AssessmentScope, *, now: datetime | None = None) -> None:
     """Validate the trusted, server-created authorization manifest fail-closed."""
-    current = now or datetime.now(timezone.utc)
-    if current.tzinfo is None or current.utcoffset() is None:
-        raise AuthorizationError("current time must be timezone-aware")
+    current = datetime.now(timezone.utc) if now is None else now
+    if not isinstance(current, datetime) or current.tzinfo is None or current.utcoffset() is None:
+        raise AuthorizationError("current time must be a timezone-aware datetime")
     required = (
         scope.assessment_id, scope.org_id, scope.workspace_id, scope.asset_id,
         scope.authorization_ref, scope.authorized_by,
     )
     if any(not isinstance(value, str) or not value.strip() for value in required):
         raise AuthorizationError("assessment and authorization identifiers are required")
-    if scope.environment not in {"local", "development", "staging"}:
+    if not isinstance(scope.environment, str) or scope.environment not in {"local", "development", "staging"}:
         raise AuthorizationError("red-team execution is restricted to non-production environments")
-    if not _SHA_RE.fullmatch(scope.commit_sha or ""):
+    if not isinstance(scope.commit_sha, str) or not _SHA_RE.fullmatch(scope.commit_sha):
         raise AuthorizationError("assessment must be bound to an immutable commit SHA")
-    if scope.data_class not in {"synthetic", "public"}:
+    if not isinstance(scope.data_class, str) or scope.data_class not in {"synthetic", "public"}:
         raise AuthorizationError("assessment data class is not eligible for this runner")
     if (
-        scope.authorized_at.tzinfo is None or scope.authorized_at.utcoffset() is None
+        not isinstance(scope.authorized_at, datetime)
+        or not isinstance(scope.expires_at, datetime)
+        or scope.authorized_at.tzinfo is None or scope.authorized_at.utcoffset() is None
         or scope.expires_at.tzinfo is None or scope.expires_at.utcoffset() is None
     ):
-        raise AuthorizationError("authorization timestamps must be timezone-aware")
+        raise AuthorizationError("authorization timestamps must be timezone-aware datetimes")
     if scope.authorized_at > current:
         raise AuthorizationError("authorization cannot begin in the future")
     if scope.expires_at <= current or scope.expires_at <= scope.authorized_at:
