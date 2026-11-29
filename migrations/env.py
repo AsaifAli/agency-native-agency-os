@@ -16,6 +16,7 @@ import app.outreach.models  # noqa: F401 — register governed outbound communic
 import app.workforce_models  # noqa: F401 — register governed workforce metadata
 import app.security_models  # noqa: F401 — register machine identity/session metadata
 import app.private_ops_models  # noqa: F401 — register governed knowledge, learning and business drafts
+import app.red_team_models  # noqa: F401 — register tenant-scoped Red Team assessments
 
 
 config = context.config
