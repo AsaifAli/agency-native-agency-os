@@ -1,8 +1,8 @@
 """Lifecycle boundary for the isolated audit-checkpoint process.
 
 Provider construction belongs to the deployment-specific entrypoint. This
-module owns signal-driven shutdown and consumer cleanup once dependencies have
-been explicitly constructed and validated by that entrypoint.
+module owns dependency validation, signal-driven shutdown and consumer cleanup
+once dependencies have been explicitly constructed by that entrypoint.
 """
 
 from __future__ import annotations
@@ -43,6 +43,54 @@ def checkpoint_signal_handlers(
             signal_module.signal(signum, previous)
 
 
+def _require_callable(value: Any, *, dependency: str, method: str) -> None:
+    if not callable(getattr(value, method, None)):
+        raise TypeError(
+            f"checkpoint {dependency} adapter must provide {method}()"
+        )
+
+
+def validate_checkpoint_process_dependencies(
+    *,
+    stop_event: Any,
+    worker_id: str,
+    database: Any,
+    signer: Any,
+    verifier: Any,
+    key_registry: Any,
+    store: Any,
+    signing_key_id: str,
+    signature_algorithm: str,
+) -> None:
+    """Fail closed before worker startup if an injected adapter is incomplete."""
+    for method in ("is_set", "set", "wait"):
+        _require_callable(stop_event, dependency="stop_event", method=method)
+
+    if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 160:
+        raise ValueError("checkpoint worker_id must contain 1 to 160 characters")
+    if not isinstance(signing_key_id, str) or not signing_key_id.strip():
+        raise ValueError("checkpoint signing_key_id is required")
+    if (
+        not isinstance(signature_algorithm, str)
+        or not signature_algorithm.strip()
+    ):
+        raise ValueError("checkpoint signature_algorithm is required")
+
+    for method in ("claim", "renew", "verify_snapshot", "complete", "fail"):
+        _require_callable(database, dependency="database", method=method)
+    _require_callable(signer, dependency="signer", method="sign")
+    _require_callable(verifier, dependency="verifier", method="verify")
+    _require_callable(key_registry, dependency="key_registry", method="resolve")
+    for method in ("put_if_absent_monotonic", "get", "list_for_org"):
+        _require_callable(store, dependency="store", method=method)
+
+    signer_algorithm = getattr(signer, "algorithm", None)
+    if signer_algorithm != signature_algorithm:
+        raise ValueError(
+            "checkpoint signer algorithm does not match configured signature_algorithm"
+        )
+
+
 def run_checkpoint_process(
     *,
     stop_event: Event,
@@ -59,14 +107,26 @@ def run_checkpoint_process(
     """Run the isolated consumer and dispose its DB pool on every exit path.
 
     Provider dependencies must be explicitly injected; this module does not
-    select a provider or create credentials. The database adapter must expose
-    close() so the dedicated checkpoint-role pool is always disposed.
+    select a provider or create credentials. Startup validation and worker
+    execution share one cleanup boundary so an invalid adapter cannot leak the
+    dedicated checkpoint-role pool.
     """
     close_database = getattr(database, "close", None)
     if not callable(close_database):
         raise TypeError("checkpoint database adapter must provide close()")
 
     try:
+        validate_checkpoint_process_dependencies(
+            stop_event=stop_event,
+            worker_id=worker_id,
+            database=database,
+            signer=signer,
+            verifier=verifier,
+            key_registry=key_registry,
+            store=store,
+            signing_key_id=signing_key_id,
+            signature_algorithm=signature_algorithm,
+        )
         with checkpoint_signal_handlers(stop_event):
             run_audit_checkpoint_worker(
                 stop_event=stop_event,
