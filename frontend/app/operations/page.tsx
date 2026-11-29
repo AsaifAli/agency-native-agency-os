@@ -15,12 +15,26 @@ type AgentMetric = {
   agent_id: string; name: string; department: string;
   executions: number; succeeded: number; failed: number; active: number; attempts: number;
 };
+type OutboxHealth = {
+  observed_at: string;
+  pending_count: number;
+  oldest_pending_age_seconds: number | null;
+  processing_count: number;
+  retrying_count: number;
+  expired_lease_count: number;
+  dead_letter_count: number;
+  published_count: number;
+};
 
 export default function OperationsPage() {
   const [workspace, setWorkspace] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [exceptions, setExceptions] = useState<ExceptionItem[]>([]);
   const [agents, setAgents] = useState<AgentMetric[]>([]);
+  const [outbox, setOutbox] = useState<OutboxHealth | null>(null);
+  const [outboxError, setOutboxError] = useState("");
+  const [outboxLoading, setOutboxLoading] = useState(false);
+  const [outboxRefresh, setOutboxRefresh] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -61,6 +75,36 @@ export default function OperationsPage() {
     loadWorkspace();
   }, [workspace]);
 
+  useEffect(() => {
+    if (!workspace) return;
+    let cancelled = false;
+    async function loadOutbox() {
+      setOutboxLoading(true);
+      setOutboxError("");
+      try {
+        const summary = await api<OutboxHealth>(
+          `/v1/orgs/${orgId()}/operations/outbox-health?workspace_id=${encodeURIComponent(workspace)}`,
+        );
+        if (!cancelled) setOutbox(summary);
+      } catch (e) {
+        if (!cancelled) {
+          setOutbox(null);
+          setOutboxError((e as Error).message);
+        }
+      } finally {
+        if (!cancelled) setOutboxLoading(false);
+      }
+    }
+    void loadOutbox();
+    return () => { cancelled = true; };
+  }, [workspace, outboxRefresh]);
+
+  const oldestPendingAge = outbox?.oldest_pending_age_seconds;
+  const oldestPendingLabel = oldestPendingAge == null ? "—" : oldestPendingAge >= 3600
+    ? `${Math.floor(oldestPendingAge / 3600)}h ${Math.floor((oldestPendingAge % 3600) / 60)}m`
+    : oldestPendingAge >= 60 ? `${Math.floor(oldestPendingAge / 60)}m` : `${oldestPendingAge}s`;
+  const outboxNeedsAttention = !!outbox && (outbox.expired_lease_count > 0 || outbox.dead_letter_count > 0);
+
   return (
     <Page eyebrow="FOUNDER CONTROL" title="Operations" description="Exceptions, delivery reliability and workforce execution signals.">
       <Notice>Read-only operational views. Failed executions and pending approvals require review; this screen does not retry jobs or approve protected actions.</Notice>
@@ -96,6 +140,40 @@ export default function OperationsPage() {
             </div>
           </div>
         )}</div> : <div className="empty">No execution history is available for this workspace yet.</div>}
+      </section>
+      <div style={{height:16}}/>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <div className="panel-title">Transactional outbox</div>
+            <div className="activity-meta">Founder-only aggregate delivery health · No event payloads or idempotency keys</div>
+          </div>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            {outbox && <span className={`status ${outboxNeedsAttention ? "blocked" : "active"}`}>{outboxNeedsAttention ? "Needs attention" : "Operational"}</span>}
+            <button className="button secondary" type="button" onClick={() => setOutboxRefresh(value => value + 1)} disabled={outboxLoading || !workspace}>Refresh</button>
+          </div>
+        </div>
+        {outboxLoading ? <div className="empty">Loading outbox health…</div> : outboxError ?
+          <div className="error">{outboxError}</div> : outbox ? <>
+            <div className="stats" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(125px,1fr))",gap:10}}>
+              {[
+                ["Pending", outbox.pending_count],
+                ["Processing", outbox.processing_count],
+                ["Retrying", outbox.retrying_count],
+                ["Expired leases", outbox.expired_lease_count],
+                ["Dead letters", outbox.dead_letter_count],
+                ["Published", outbox.published_count],
+              ].map(([label, value]) => <div className="stat" key={label}>
+                <div className="stat-label">{label}</div>
+                <div className="stat-value">{value}</div>
+              </div>)}
+              <div className="stat">
+                <div className="stat-label">Oldest pending age</div>
+                <div className="stat-value">{oldestPendingLabel}</div>
+              </div>
+            </div>
+            <div className="activity-meta">Observed {new Date(outbox.observed_at).toLocaleString()}. This view is read-only; recovery and replay controls are not enabled.</div>
+          </> : <div className="empty">Select a workspace to view outbox health.</div>}
       </section>
     </Page>
   );
