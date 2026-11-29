@@ -86,5 +86,5 @@ def test_finding_evidence_references_are_validated_as_json_strings_before_member
     assert "finding_evidence_item jsonb" in source
     assert "jsonb_typeof(finding_evidence_item) <> 'string'" in source
     assert "finding_evidence_item #>> '{}'" in source
-    assert "finding_evidence_item #>> '{}' !~" in source
+    assert "(finding_evidence_item #>> '{}') !~" in source
     assert "jsonb_array_elements_text(finding_refs)" not in source
