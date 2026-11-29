@@ -115,3 +115,8 @@ def test_naive_authorization_timestamps_are_rejected():
             valid_scope(authorized_at=datetime.now()),
             runners={},
         )
+
+
+def test_assessment_rejects_unhashable_scenario_manifest_items():
+    with pytest.raises(AuthorizationError):
+        execute_assessment(valid_scope(scenario_ids=(["nested"],)), runners={})
