@@ -18,7 +18,6 @@ from app.oidc_auth import configure_oidc, link_provisioned_user, oidc_client, ve
 from app.config import settings
 from app.workforce_service import initialize_workforce
 from app.auth import (
-from app.user_identity import get_user_by_email, get_user_by_id
     get_principal,
     require_membership,
     require_workspace_access_from_context,
@@ -28,6 +27,7 @@ from app.user_identity import get_user_by_email, get_user_by_id
     Principal,
     issue_access_token,
 )
+from app.user_identity import get_user_by_email, get_user_by_id
 from app.models import (
     User,
     Workspace,
