@@ -3,12 +3,27 @@ from datetime import datetime, timedelta, timezone
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import update
+from sqlalchemy import text, update
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
 from app.models import Approval, ApprovalStatus, Membership, User
 from app.auth import has_founder_authority
+
+
+def _approval_decider_is_active_founder(
+    db: Session, *, org_id: str, approval_id: str, decided_by: str,
+) -> bool:
+    """Verify the stored approver without impersonating that user in RLS context."""
+    if db.get_bind().dialect.name == "postgresql":
+        return db.execute(
+            text(
+                "SELECT agency_os_private.approval_decider_is_active_founder("
+                ":org_id, :approval_id)"
+            ),
+            {"org_id": org_id, "approval_id": approval_id},
+        ).scalar_one() is True
+    return has_founder_authority(db, org_id, decided_by)
 
 
 # Short-lived authorization for actions that initiate live external contact.
@@ -216,8 +231,11 @@ def require_approved_action(
         if datetime.now(timezone.utc) - decided_at > max_age:
             raise HTTPException(409, detail="Approval has expired; request a new approval")
 
-    if approval.decided_by is None or not has_founder_authority(
-        db, org_id, approval.decided_by
+    if approval.decided_by is None or not _approval_decider_is_active_founder(
+        db,
+        org_id=org_id,
+        approval_id=approval.id,
+        decided_by=approval.decided_by,
     ):
         raise HTTPException(
             status_code=403,
