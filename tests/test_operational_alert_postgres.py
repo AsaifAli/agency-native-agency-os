@@ -86,8 +86,23 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
                     has_table_privilege(current_user, 'public.operational_alerts', 'INSERT'),
                     has_table_privilege(current_user, 'public.operational_alerts', 'UPDATE'),
                     has_column_privilege(current_user, 'public.operational_alerts', 'status', 'UPDATE'),
-                    has_column_privilege(current_user, 'public.operational_alerts', 'acknowledged_at', 'UPDATE')
-            """)).one() == (True, False, False, True, False)
+                    has_column_privilege(current_user, 'public.operational_alerts', 'acknowledged_at', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.outbox_events', 'INSERT')
+            """)).one() == (True, False, False, True, False, False)
+
+            # A valid alert identifier is not enough: the writer rejects an
+            # unscoped worker session that has no live workspace capability.
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        SELECT agency_os_private.enqueue_operational_alert_event(
+                            :org, :workspace, :alert, 'pending_age_exceeded',
+                            'active', 'created', now()
+                        )
+                    """), {
+                        "org": org.id, "workspace": f"alert-foreign-{suffix}",
+                        "alert": foreign_alert_id,
+                    })
 
         with Worker() as claim_db:
             capability = claim_worker_maintenance_scope(
