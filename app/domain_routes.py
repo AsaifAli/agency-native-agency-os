@@ -329,6 +329,8 @@ def create_lead_attribution(
     if occurred_at > datetime.now(timezone.utc):
         raise HTTPException(422, "Attribution timestamps cannot be future-dated")
     source = body.source.strip()
+    if not source:
+        raise HTTPException(422, "Attribution source must not be blank")
     medium = body.medium.strip()
     campaign = body.campaign.strip()
     campaign_id = body.campaign_id.strip()
@@ -340,7 +342,13 @@ def create_lead_attribution(
         "landing_page_url": landing_page_url, "occurred_at": occurred_at,
     }
     if existing is not None:
-        if any(getattr(existing, key) != value for key, value in values.items()):
+        stored_occurred_at = existing.occurred_at
+        if stored_occurred_at.tzinfo is None or stored_occurred_at.utcoffset() is None:
+            stored_occurred_at = stored_occurred_at.replace(tzinfo=timezone.utc)
+        if any(
+            (stored_occurred_at != value if key == "occurred_at" else getattr(existing, key) != value)
+            for key, value in values.items()
+        ):
             raise HTTPException(409, "Idempotency key was already used for a different attribution touchpoint")
         response.status_code = 200
         return existing
