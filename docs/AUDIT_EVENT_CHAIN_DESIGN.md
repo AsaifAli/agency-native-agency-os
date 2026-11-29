@@ -1,11 +1,11 @@
 # Audit event chain design (ADR)
 
-**Status:** Proposed design; implementation and independent checkpointing are not yet present.
+**Status:** Database-local chain and verifier implemented; independent signed checkpoints are not implemented. Production readiness remains NO-GO for tamper-evidence against privileged database rewrites.
 **Scope:** Issue #77 — cryptographic tamper-evident audit event chaining and verification.
 
 ## Existing boundary
 
-`audit_events` is append-only for ordinary application and worker roles. The current trigger rejects UPDATE and DELETE for non-superuser sessions. `AuditEvent` currently stores the event identity, organization/workspace, actor, event/resource types, resource ID, sanitized JSON payload, and creation timestamp. It does not store a sequence, previous hash, or event hash. A database superuser can therefore rewrite history without an independently verifiable signal.
+`audit_events` remains append-only for ordinary application and worker roles. A database-local companion ledger now stores per-organization sequence numbers, previous hashes, event hashes, and chain heads. The verifier recomputes the ledger against retained event rows and reports missing/orphaned evidence. A database superuser can still rewrite both event and local ledger state; independent signed checkpoints are not configured, so this is not yet proof against privileged database rewriting.
 
 ## Security goals and threat model
 
@@ -47,7 +47,7 @@ Use the existing `agency_os_private` schema for chain entries, per-organization 
 
 The application and worker roles must not have direct privileges on private chain tables or functions that mutate them. The trigger function must use a fixed safe `search_path`, be owned by the trusted migration role, and have EXECUTE revoked from PUBLIC where appropriate. Existing row-level security remains responsible for tenant authorization; the trigger is not a substitute for RLS.
 
-Prefer PostgreSQL's built-in `pg_catalog.sha256(bytea)` binary-string function for the event digest. It is documented in PostgreSQL 11 and later, so it avoids an extension-install dependency; this repository's CI currently runs PostgreSQL 16. Before implementation, verify the exact function signature in the CI database and the declared minimum supported PostgreSQL version. Do not silently fall back to application-supplied hashes if the database primitive is unavailable. The `pgcrypto` extension is not required for SHA-256 and should not be installed solely for this feature.
+The current migration uses PostgreSQL's built-in `pg_catalog.sha256(bytea)` binary-string function and CI runs PostgreSQL 16. Confirm the declared minimum supported PostgreSQL version before production rollout. Do not silently fall back to application-supplied hashes if the database primitive is unavailable. The `pgcrypto` extension is not required for SHA-256 and should not be installed solely for this feature.
 
 ## Verification
 
@@ -96,4 +96,4 @@ No cloud storage provider, KMS, key, or immutable-retention capability is assume
 
 ## Release gate
 
-Until the database-enforced chain, verifier, independent signed checkpoint adapter, and adversarial PostgreSQL tests are implemented and operationally verified, describe audit logging as append-only with partial tamper resistance—not cryptographically tamper-evident. Production readiness remains NO-GO for this control.
+The database-enforced local chain and verifier are implemented and exercised by PostgreSQL integration tests. Until an independent signed checkpoint adapter, adversarial concurrency/tampering tests, restore tests, and operational checkpoint verification are implemented and verified, describe audit logging as append-only with database-local tamper detection—not cryptographically tamper-evident against a privileged database attacker. Production readiness remains NO-GO for this control.

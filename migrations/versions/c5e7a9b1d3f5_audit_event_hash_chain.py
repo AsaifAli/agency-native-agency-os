@@ -15,8 +15,7 @@ def upgrade() -> None:
     op.execute("SET LOCAL statement_timeout = '5min'")
     op.execute("""
         CREATE TABLE agency_os_private.audit_event_chain (
-            event_id varchar(36) PRIMARY KEY
-                REFERENCES public.audit_events(id) ON DELETE RESTRICT,
+            event_id varchar(36) PRIMARY KEY,
             org_id varchar(36) NOT NULL
                 REFERENCES public.organizations(id) ON DELETE RESTRICT,
             chain_sequence bigint NOT NULL CHECK (chain_sequence > 0),
