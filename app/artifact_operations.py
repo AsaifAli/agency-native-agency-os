@@ -11,7 +11,8 @@ import hashlib
 
 from sqlalchemy.orm import Session
 
-from app.models import Artifact
+from app.auth import Principal, require_membership, require_role, require_workspace_access
+from app.models import Artifact, Role, User
 from app.action_policy import require_approved_action
 from app.audit import record_event
 from app.artifact_gateway import build_object_key
@@ -157,6 +158,14 @@ def enqueue_artifact_operation(
             raise ArtifactOperationError(
                 "founder approval and authenticated actor are required for artifact deletion"
             )
+        actor = db.query(User).filter_by(id=actor_user_id, active=True).one_or_none()
+        if actor is None:
+            raise ArtifactOperationError("active authenticated actor is required for artifact deletion")
+        principal = Principal(actor)
+        role = require_membership(org_id, principal, db)
+        require_role(role, {Role.owner, Role.admin, Role.operator})
+        require_workspace_access(org_id, workspace_id, principal, db)
+
         # Approval consumption, artifact unavailability, audit and outbox
         # persistence all remain in the caller's single transaction.
         require_approved_action(
