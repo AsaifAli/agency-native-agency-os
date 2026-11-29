@@ -116,6 +116,7 @@ def _next_workspace_fixture_ids(db):
         raise AssertionError("Database collation does not order fixture workspace IDs")
     return first, second, previous
 
+
 def test_forged_workspace_gucs_do_not_authorize_worker_reads():
     """A worker with no lease capability cannot impersonate a workspace."""
     admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
