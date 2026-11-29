@@ -16,7 +16,7 @@ For an authorized founder session:
 
 The endpoint is scoped to the exact organization and workspace and requires membership, workspace access, and founder authority. It returns counts, oldest eligible pending-event age, expired lease count, exhausted pending count, configured thresholds, and warning names.
 
-The default warning thresholds are initial operational values, not an agreed service-level objective:
+The founder-authorized Prometheus snapshot is available at `GET /v1/orgs/{org_id}/workspaces/{workspace_id}/outbox/metrics`. It exports lifecycle counts plus oldest eligible pending age, expired leases and exhausted pending counts. It deliberately has no organization/workspace labels, event payloads, IDs or provider error text. Scrapers must authenticate as a founder-authorized principal and request one exact workspace; do not expose this route publicly or bypass OS authorization. The endpoint has not yet been validated with the deployed Prometheus scrape configuration.\n\nThe default warning thresholds are initial operational values, not an agreed service-level objective:
 
 | Signal | Default threshold | Meaning |
 |---|---:|---|
