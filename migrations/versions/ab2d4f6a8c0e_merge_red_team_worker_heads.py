@@ -1,10 +1,9 @@
-"""Join the independent telephony, worker-maintenance, and Red Team migration heads."""
+"""Join the independent worker-maintenance and application migration heads."""
 from alembic import op
 
 
 revision = "ab2d4f6a8c0e"
 down_revision = (
-    "c5e7a9b1d3f5",
     "aa1c3e5f7b9d",
     "b3e5f7a9c1d2",
 )
