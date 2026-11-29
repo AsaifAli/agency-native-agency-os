@@ -446,6 +446,19 @@ def upgrade() -> None:
                 "OR id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')))",
                 worker_workspace_predicate(table),
             ))
+        elif table == "lead_research_drafts":
+            # Machine principals may only write a founder-review draft under
+            # the exact bearer identity authenticated for this transaction.
+            predicate = " OR ".join((
+                "agency_os_private.user_has_workspace_access("
+                "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))",
+                "(session_user <> 'agency_os_worker' "
+                "AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '') "
+                "AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '') "
+                "AND machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '') "
+                "AND status = 'pending_review' AND promoted_lead_id IS NULL)",
+                worker_workspace_predicate(table),
+            ))
         check_predicate = predicate
         if table == "agent_sessions":
             # A new session is inserted before executions.machine_session_id is
@@ -474,6 +487,9 @@ def upgrade() -> None:
                 OR (
                     org_id = nullif(current_setting('agency_os.machine_org_id', true), '')
                     AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '')
+                    AND classification = 'public'
+                    AND status = 'approved'
+                    AND client_id IS NULL
                 )
             )
         )
