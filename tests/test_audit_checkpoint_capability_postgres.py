@@ -444,6 +444,25 @@ def test_workspace_worker_cannot_claim_organization_checkpoint_event():
                       )
                 """), {"token_hash": bytes(32)})
             connection.rollback()
+
+            with pytest.raises(DBAPIError):
+                connection.execute(text("""
+                    SELECT agency_os_checkpoint.complete_audit_checkpoint(
+                        '00000000-0000-0000-0000-000000000000',
+                        :token_hash, 'ordinary-worker', 1
+                    )
+                """), {"token_hash": bytes(32)})
+            connection.rollback()
+
+            with pytest.raises(DBAPIError):
+                connection.execute(text("""
+                    SELECT agency_os_checkpoint.fail_audit_checkpoint(
+                        '00000000-0000-0000-0000-000000000000',
+                        :token_hash, 'ordinary-worker', 1,
+                        'test_failure', 1, 10
+                    )
+                """), {"token_hash": bytes(32)})
+            connection.rollback()
     finally:
         engine.dispose()
 
