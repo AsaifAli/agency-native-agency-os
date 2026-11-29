@@ -6,7 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db, set_rls_context
-from app.models import User, Membership, Role, Workspace, WorkspaceGrant
+from app.models import User, Membership, FounderAuthority, Role, Workspace, WorkspaceGrant
 from app.browser_sessions import authenticate_browser_session
 from app.jwt_keys import decode_jwt, encode_jwt
 from app.user_identity import get_user_by_email, get_user_by_id
@@ -162,6 +162,24 @@ def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
     user = get_user_by_id(db, user_id)
     if user is None or not user.active:
         return False
+    if db.get_bind().dialect.name != "postgresql":
+        # SQLite is used for local development and fast unit tests only. It
+        # cannot provide the PostgreSQL SECURITY DEFINER boundary.
+        return (
+            db.query(FounderAuthority.id)
+            .join(
+                Membership,
+                (Membership.user_id == FounderAuthority.user_id)
+                & (Membership.org_id == FounderAuthority.org_id),
+            )
+            .filter(
+                FounderAuthority.org_id == org_id,
+                FounderAuthority.user_id == user_id,
+                FounderAuthority.active.is_(True),
+            )
+            .first()
+            is not None
+        )
     return db.execute(
         text(
             "SELECT agency_os_private.user_has_founder_authority("
