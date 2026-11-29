@@ -91,8 +91,6 @@ class SignedAuditCheckpoint(BaseModel):
         return checkpoint_identity(self.payload)
 
 
-@runtime_checkable
-
 class TrustedCheckpointKey(BaseModel):
     """Public-key metadata from a separately trusted, versioned key registry."""
 
