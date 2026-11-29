@@ -55,7 +55,7 @@ def _summary(*alerts):
     }
 
 
-def test_outbox_alert_sync_is_deduplicated_and_increments_occurrences():
+def test_outbox_alert_sync_does_not_count_repeated_polls_as_new_occurrences():
     engine, db, org_id, workspace_id = _session()
     now = datetime(2026, 11, 29, tzinfo=timezone.utc)
     try:
@@ -78,8 +78,9 @@ def test_outbox_alert_sync_is_deduplicated_and_increments_occurrences():
         assert len(rows) == 2
         pending = next(row for row in rows if row.alert_key == "pending_age_exceeded")
         expired = next(row for row in rows if row.alert_key == "expired_leases_detected")
-        assert pending.occurrence_count == 2
+        assert pending.occurrence_count == 1
         assert pending.status == "active"
+        assert pending.last_observed_at.replace(tzinfo=timezone.utc) == now.replace(minute=5)
         assert expired.status == "resolved"
         assert second == {"created": 0, "updated": 1, "resolved": 1}
         assert db.query(AuditEvent).count() == 3
