@@ -1,5 +1,6 @@
 """Regression coverage for the founder-only qualification decision trigger migration."""
 
+import re
 from pathlib import Path
 
 from alembic.config import Config
@@ -11,7 +12,8 @@ MIGRATION = Path("migrations/versions/b3e5f7a9c1d2_qualification_founder_predica
 
 def test_qualification_trigger_uses_scoped_founder_predicate_without_table_read():
     source = MIGRATION.read_text(encoding="utf-8")
-    assert 'agency_os_private.user_has_founder_authority(NEW.org_id, actor_id) IS NOT TRUE' in source
+    normalized = re.sub(r"\\s+", " ", source)
+    assert "agency_os_private.user_has_founder_authority(NEW.org_id, actor_id) IS NOT TRUE" in normalized
     assert "SELECT 1 FROM public.founder_authorities" not in source
     assert "ALTER FUNCTION agency_os_private.enforce_lead_qualification_decision() OWNER TO agency_os_migrator" in source
 
