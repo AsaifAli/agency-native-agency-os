@@ -294,3 +294,13 @@ def test_final_migration_merge_joins_only_independent_heads():
         "b3e5f7a9c1d2",
     }
     assert script.get_heads() == ["c3d5e7a9b1f2"]
+
+
+def test_final_merge_uses_terminal_audit_chain_revision_not_its_parent():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    merge = script.get_revision("ab2d4f6a8c0e")
+    assert "d0a1b2c3d4e5" in _revision_parents(merge)
+    assert "c5e7a9b1d3f5" not in _revision_parents(merge)
+    assert _is_ancestor(script, "c5e7a9b1d3f5", "ab2d4f6a8c0e")
