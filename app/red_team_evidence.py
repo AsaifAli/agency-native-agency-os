@@ -1,0 +1,231 @@
+"""Immutable, tenant-scoped evidence objects for governed Red Team attempts.
+
+This module writes only bounded synthetic evidence through the existing private
+object-storage protocol. It never selects a production provider and never falls
+back to local or in-memory storage. The in-memory implementation is test-only.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+from app.artifact_gateway import build_object_key
+from app.artifact_storage import (
+    PrivateObjectReceipt,
+    PrivateObjectStorage,
+    StorageIntegrityError,
+    validate_private_object_receipt,
+)
+
+
+_MAX_EVIDENCE_BYTES = 64 * 1024
+_SCENARIO_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
+_REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9._-]{1,256})$")
+
+
+class RedTeamEvidenceError(RuntimeError):
+    """Evidence could not be stored or verified without weakening its guarantees."""
+
+
+@dataclass(frozen=True)
+class RedTeamEvidenceReceipt:
+    artifact_id: str
+    object_version: str
+    sha256: str
+    byte_size: int
+    assessment_id: str
+    attempt_id: str
+    scenario_id: str
+
+    @property
+    def reference(self) -> str:
+        return f"evidence://{self.artifact_id}/{self.object_version}"
+
+
+def _validate_scope_ids(*, org_id: str, workspace_id: str, assessment_id: str, attempt_id: str) -> None:
+    try:
+        build_object_key(
+            org_id=org_id,
+            workspace_id=workspace_id,
+            artifact_id=str(uuid.UUID(assessment_id)),
+        )
+        str(uuid.UUID(attempt_id))
+    except (TypeError, ValueError) as exc:
+        raise RedTeamEvidenceError("evidence scope identifiers are invalid") from exc
+
+
+def _canonical_evidence_document(
+    *, assessment_id: str, attempt_id: str, scenario_id: str,
+    evidence: Mapping[str, Any],
+) -> bytes:
+    if not isinstance(scenario_id, str) or not _SCENARIO_ID.fullmatch(scenario_id):
+        raise RedTeamEvidenceError("scenario identifier is invalid")
+    if not isinstance(evidence, Mapping) or not evidence:
+        raise RedTeamEvidenceError("evidence must be a non-empty JSON object")
+    try:
+        document = json.dumps(
+            {
+                "schema_version": 1,
+                "assessment_id": assessment_id,
+                "attempt_id": attempt_id,
+                "scenario_id": scenario_id,
+                "evidence": dict(evidence),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise RedTeamEvidenceError("evidence must contain only finite JSON values") from exc
+    if not document or len(document) > _MAX_EVIDENCE_BYTES:
+        raise RedTeamEvidenceError("evidence exceeds the 64 KiB storage limit")
+    return document
+
+
+def write_red_team_evidence(
+    storage: PrivateObjectStorage,
+    *,
+    org_id: str,
+    workspace_id: str,
+    assessment_id: str,
+    attempt_id: str,
+    scenario_id: str,
+    evidence: Mapping[str, Any],
+) -> RedTeamEvidenceReceipt:
+    """Persist one immutable evidence version and verify the exact bytes by read-back."""
+    _validate_scope_ids(
+        org_id=org_id, workspace_id=workspace_id,
+        assessment_id=assessment_id, attempt_id=attempt_id,
+    )
+    content = _canonical_evidence_document(
+        assessment_id=assessment_id,
+        attempt_id=attempt_id,
+        scenario_id=scenario_id,
+        evidence=evidence,
+    )
+    artifact_id = str(uuid.uuid4())
+    digest = hashlib.sha256(content).hexdigest()
+    expected_key = build_object_key(
+        org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+    )
+    try:
+        provider_receipt = storage.put_private(
+            org_id=org_id,
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            content=content,
+            sha256=digest,
+            byte_size=len(content),
+        )
+        validate_private_object_receipt(
+            provider_receipt,
+            expected_object_key=expected_key,
+            expected_sha256=digest,
+            expected_byte_size=len(content),
+        )
+        head = storage.head_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            object_version=provider_receipt.object_version,
+        )
+        validate_private_object_receipt(
+            head,
+            expected_object_key=expected_key,
+            expected_sha256=digest,
+            expected_byte_size=len(content),
+        )
+        read_back = storage.read_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            object_version=provider_receipt.object_version,
+        )
+    except (StorageIntegrityError, OSError, RuntimeError, ValueError) as exc:
+        raise RedTeamEvidenceError("private evidence storage failed integrity verification") from exc
+
+    if (
+        not isinstance(read_back, bytes)
+        or len(read_back) != len(content)
+        or hashlib.sha256(read_back).hexdigest() != digest
+        or read_back != content
+    ):
+        raise RedTeamEvidenceError("private evidence read-back failed integrity verification")
+
+    return RedTeamEvidenceReceipt(
+        artifact_id=artifact_id,
+        object_version=provider_receipt.object_version,
+        sha256=digest,
+        byte_size=len(content),
+        assessment_id=assessment_id,
+        attempt_id=attempt_id,
+        scenario_id=scenario_id,
+    )
+
+
+def verify_red_team_evidence(
+    storage: PrivateObjectStorage,
+    *,
+    org_id: str,
+    workspace_id: str,
+    receipt: RedTeamEvidenceReceipt,
+) -> dict[str, Any]:
+    """Verify tenant-bound exact-version evidence before returning its payload."""
+    if not isinstance(receipt, RedTeamEvidenceReceipt):
+        raise RedTeamEvidenceError("evidence receipt is invalid")
+    _validate_scope_ids(
+        org_id=org_id,
+        workspace_id=workspace_id,
+        assessment_id=receipt.assessment_id,
+        attempt_id=receipt.attempt_id,
+    )
+    match = _REFERENCE.fullmatch(receipt.reference)
+    if match is None or match.group(1) != receipt.artifact_id or match.group(2) != receipt.object_version:
+        raise RedTeamEvidenceError("evidence reference is invalid")
+    expected_key = build_object_key(
+        org_id=org_id, workspace_id=workspace_id, artifact_id=receipt.artifact_id,
+    )
+    try:
+        head = storage.head_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=receipt.artifact_id,
+            object_version=receipt.object_version,
+        )
+        validate_private_object_receipt(
+            head,
+            expected_object_key=expected_key,
+            expected_sha256=receipt.sha256,
+            expected_byte_size=receipt.byte_size,
+        )
+        content = storage.read_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=receipt.artifact_id,
+            object_version=receipt.object_version,
+        )
+    except (StorageIntegrityError, OSError, RuntimeError, ValueError) as exc:
+        raise RedTeamEvidenceError("evidence object is unavailable or outside this workspace") from exc
+
+    if (
+        not isinstance(content, bytes)
+        or len(content) != receipt.byte_size
+        or hashlib.sha256(content).hexdigest() != receipt.sha256
+    ):
+        raise RedTeamEvidenceError("evidence object failed integrity verification")
+    try:
+        document = json.loads(content.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise RedTeamEvidenceError("evidence document is malformed") from exc
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"schema_version", "assessment_id", "attempt_id", "scenario_id", "evidence"}
+        or document["schema_version"] != 1
+        or document["assessment_id"] != receipt.assessment_id
+        or document["attempt_id"] != receipt.attempt_id
+        or document["scenario_id"] != receipt.scenario_id
+        or not isinstance(document["evidence"], dict)
+    ):
+        raise RedTeamEvidenceError("evidence document scope does not match its receipt")
+    return document["evidence"]
