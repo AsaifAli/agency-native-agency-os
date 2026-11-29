@@ -44,6 +44,23 @@ def worker_workspace_predicate(table: str) -> str:
             "agency_os_private.worker_has_execution_context(org_id, workspace_id, id) "
             "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
         )
+    if table in ("tasks", "agents"):
+        # A runtime lease may read only the task and agent attached to its
+        # execution. Maintenance retains workspace-wide access through its
+        # separately verified capability. The executions RLS policy itself
+        # limits this correlated lookup to the active execution.
+        resource_column = "task_id" if table == "tasks" else "agent_id"
+        return (
+            "(session_user = 'agency_os_worker' AND ("
+            "EXISTS (SELECT 1 FROM public.executions AS e "
+            f"WHERE e.org_id = {table}.org_id "
+            f"AND e.workspace_id = {table}.workspace_id "
+            f"AND e.{resource_column} = {table}.id "
+            "AND agency_os_private.worker_has_execution_context("
+            "e.org_id, e.workspace_id, e.id)) "
+            "OR agency_os_private.worker_has_workspace_context("
+            f"{table}.org_id, {table}.workspace_id)))"
+        )
     return (
         f"(session_user = 'agency_os_worker' AND {non_null}("
         "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
