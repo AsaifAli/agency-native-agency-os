@@ -1,0 +1,124 @@
+"""Durable artifact lifecycle requests recorded through the canonical outbox.
+
+Callers own the surrounding SQLAlchemy transaction. Update artifact metadata and
+enqueue its operation in the same transaction, then commit once. Handlers run
+outside that transaction and must be idempotent because outbox delivery is
+at-least-once.
+"""
+from __future__ import annotations
+
+import hashlib
+
+from sqlalchemy.orm import Session
+
+from app.models import Artifact
+from app.telephony.models import OutboxEvent
+
+
+class ArtifactOperationError(ValueError):
+    """The requested artifact operation violates lifecycle or tenant policy."""
+
+
+_ALLOWED_OPERATIONS = {"store", "scan", "delete"}
+_DELETEABLE_STATES = {
+    "initiated", "quarantined", "scanning", "available", "rejected", "failed",
+}
+
+
+def _idempotency_key(
+    *, org_id: str, workspace_id: str, artifact_id: str,
+    operation: str, request_key: str,
+) -> str:
+    material = "\0".join(
+        (org_id, workspace_id, artifact_id, operation, request_key)
+    ).encode("utf-8")
+    return "artifact-op:" + hashlib.sha256(material).hexdigest()
+
+
+def enqueue_artifact_operation(
+    db: Session,
+    *,
+    org_id: str,
+    workspace_id: str,
+    artifact_id: str,
+    operation: str,
+    request_key: str,
+) -> OutboxEvent:
+    """Persist one versioned, tenant-scoped artifact operation in the caller's transaction.
+
+    Only workspace-scoped artifacts are accepted until canonical thread
+    ownership is implemented. The event payload contains identifiers and
+    metadata version only—never file bytes, credentials, or user-supplied data.
+    """
+    if operation not in _ALLOWED_OPERATIONS:
+        raise ArtifactOperationError("unsupported artifact operation")
+    if (
+        not isinstance(request_key, str)
+        or not request_key.strip()
+        or len(request_key) > 120
+    ):
+        raise ArtifactOperationError("request_key must contain 1-120 characters")
+
+    key = _idempotency_key(
+        org_id=org_id,
+        workspace_id=workspace_id,
+        artifact_id=artifact_id,
+        operation=operation,
+        request_key=request_key,
+    )
+    event_type = f"artifact.{operation}.requested"
+    payload = {
+        "artifact_id": artifact_id,
+        "artifact_version": None,
+        "operation": operation,
+    }
+
+    # Resolve an earlier accepted request before checking mutable artifact state.
+    # A retry after the artifact transitions must return the original event.
+    existing = db.query(OutboxEvent).filter_by(idempotency_key=key).one_or_none()
+    if existing is not None:
+        if (
+            existing.org_id != org_id
+            or existing.workspace_id != workspace_id
+            or existing.event_type != event_type
+            or existing.aggregate_type != "artifact"
+            or existing.aggregate_id != artifact_id
+        ):
+            raise ArtifactOperationError("idempotency key conflicts with another operation")
+        return existing
+
+    artifact = (
+        db.query(Artifact)
+        .filter_by(id=artifact_id, org_id=org_id, workspace_id=workspace_id)
+        .one_or_none()
+    )
+    if artifact is None:
+        raise ArtifactOperationError("artifact does not exist in the requested workspace")
+    if artifact.scope_type != "workspace" or artifact.scope_id != workspace_id:
+        raise ArtifactOperationError("thread-scoped artifacts are not enabled")
+    if operation == "store" and artifact.status != "initiated":
+        raise ArtifactOperationError("store requires an initiated artifact")
+    if operation == "scan" and artifact.status != "quarantined":
+        raise ArtifactOperationError("scan requires a quarantined artifact")
+    if operation == "delete":
+        if artifact.legal_hold:
+            raise ArtifactOperationError("artifact is protected by legal hold")
+        if artifact.status not in _DELETEABLE_STATES:
+            raise ArtifactOperationError("artifact is not eligible for deletion")
+
+    payload["artifact_version"] = artifact.version
+    event = OutboxEvent(
+        org_id=org_id,
+        workspace_id=workspace_id,
+        event_type=event_type,
+        schema_version=1,
+        aggregate_type="artifact",
+        aggregate_id=artifact_id,
+        idempotency_key=key,
+        payload=payload,
+    )
+    db.add(event)
+    # Make repeated calls in the same transaction observe the same unique key.
+    # The caller still controls commit/rollback.
+    db.flush()
+    return event
