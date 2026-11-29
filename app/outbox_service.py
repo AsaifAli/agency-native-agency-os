@@ -345,45 +345,61 @@ def dispatch_outbox_batch(
         )
         db.commit()
 
-    published = retried = dead = 0
-    for message in messages:
-        heartbeat = _OutboxLeaseHeartbeat(
+    # Every row in the claimed batch owns a lease immediately, including
+    # events waiting behind a slow earlier handler. Start all heartbeats before
+    # processing the first message so queued leases cannot expire in the meantime.
+    heartbeats = [
+        _OutboxLeaseHeartbeat(
             session_factory,
             message=message,
             worker_id=worker_id,
             lease_seconds=lease_seconds,
             interval_seconds=heartbeat_interval_seconds,
         )
-        heartbeat.start()
-        try:
+        for message in messages
+    ]
+
+    published = retried = dead = 0
+    try:
+        for heartbeat in heartbeats:
+            heartbeat.start()
+
+        for message, heartbeat in zip(messages, heartbeats):
             try:
-                handlers[message.event_type](message)
-            except OutboxOwnershipError:
-                # A handler that detects lost ownership must not mutate the event.
-                continue
-            except Exception as exc:
-                recorded = _record_failure(
-                    session_factory, message=message, worker_id=worker_id,
-                    error=exc, base_retry_seconds=base_retry_seconds,
-                    max_retry_seconds=max_retry_seconds,
-                )
-                if not recorded:
-                    continue
-                # Count based on the persisted state, not the exception type.
-                with session_factory() as db:
-                    row = db.query(OutboxEvent).filter_by(id=message.id).one_or_none()
-                    if row is not None and row.status == "dead_letter":
-                        dead += 1
-                    else:
-                        retried += 1
-            else:
                 try:
-                    _acknowledge(session_factory, message=message, worker_id=worker_id)
+                    handlers[message.event_type](message)
                 except OutboxOwnershipError:
+                    # A handler that detects lost ownership must not mutate the event.
                     continue
-                published += 1
-        finally:
+                except Exception as exc:
+                    recorded = _record_failure(
+                        session_factory, message=message, worker_id=worker_id,
+                        error=exc, base_retry_seconds=base_retry_seconds,
+                        max_retry_seconds=max_retry_seconds,
+                    )
+                    if not recorded:
+                        continue
+                    # Count based on the persisted state, not the exception type.
+                    with session_factory() as db:
+                        row = db.query(OutboxEvent).filter_by(id=message.id).one_or_none()
+                        if row is not None and row.status == "dead_letter":
+                            dead += 1
+                        else:
+                            retried += 1
+                else:
+                    try:
+                        _acknowledge(session_factory, message=message, worker_id=worker_id)
+                    except OutboxOwnershipError:
+                        continue
+                    published += 1
+            finally:
+                heartbeat.stop()
+    finally:
+        # Also stop heartbeats for messages not reached if an unexpected error
+        # aborts the batch. stop() is safe to call after an earlier stop.
+        for heartbeat in heartbeats:
             heartbeat.stop()
+
     return published, retried, dead
 
 
