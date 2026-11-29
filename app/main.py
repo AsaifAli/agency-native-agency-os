@@ -1265,3 +1265,8 @@ app.include_router(outbox_observability_router)
 # Workspace-scoped QA defect lifecycle and audit-backed retesting.
 from app.qa_routes import router as qa_router
 app.include_router(qa_router)
+
+
+# Founder-only durable operational alert lifecycle controls.
+from app.operational_alert_routes import router as operational_alert_router
+app.include_router(operational_alert_router)
