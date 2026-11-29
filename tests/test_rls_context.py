@@ -48,8 +48,8 @@ def test_required_rls_inventory_covers_every_tenant_table_and_execution_attempts
 
     # Keep this aligned with the current explicit inventory. QA issues and
     # outcome tables are included in the tenant RLS inventory.
-    assert len(REQUIRED_RLS_TABLES) == 62
-    assert {"project_outcomes", "outcome_measurements", "learning_candidates"}.issubset(REQUIRED_RLS_TABLES)
+    assert len(REQUIRED_RLS_TABLES) == 64
+    assert {"project_outcomes", "outcome_measurements", "learning_candidates", "support_cases", "support_case_messages"}.issubset(REQUIRED_RLS_TABLES)
     assert {
         "artifacts",
         "organizations",
