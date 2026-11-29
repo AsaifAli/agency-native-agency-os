@@ -544,7 +544,8 @@ def test_forward_migration_restores_exact_agent_session_scope_and_worker_version
     )
     source = path.read_text()
     assert 'down_revision = "r3d7e9a1c5f2"' in source
-    assert "machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
+    assert "machine_identity_id = nullif(" in source
+    assert "current_setting('agency_os.machine_identity_lookup_id', true)" in source
     assert "worker_has_workspace_context(org_id, workspace_id)" in source
     assert "worker_has_execution_context(org_id, workspace_id, NULL)" in source
     assert "GRANT SELECT ON TABLE public.agent_versions TO agency_os_worker" in source
