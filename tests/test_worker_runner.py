@@ -77,6 +77,24 @@ def test_run_maintenance_commits_separate_transactions(monkeypatch):
     queue.assert_called_once_with(sessions[1], limit=25)
 
 
+
+def test_red_team_recovery_maintenance_commits_within_workspace_session():
+    sessions = []
+
+    def session_factory():
+        session = FakeSession()
+        sessions.append(session)
+        return session
+
+    recover = Mock(return_value=2)
+    runner.recover_expired_red_team_attempts = recover
+
+    assert runner._run_red_team_recovery(session_factory, batch_size=25) == 2
+    assert len(sessions) == 1
+    assert sessions[0].committed and sessions[0].closed
+    recover.assert_called_once_with(sessions[0], batch_size=25)
+
+
 def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     monkeypatch,
 ):
