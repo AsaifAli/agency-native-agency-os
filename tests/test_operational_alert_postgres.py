@@ -152,6 +152,54 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
                 "org": org.id, "workspace": workspace.id,
                 "alert": alert_id, "observed": observed_at,
             }
+
+            # The privileged writer independently validates the workspace
+            # capability, even if a caller supplies a real sibling alert ID.
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(writer, {
+                        **args, "workspace": f"alert-foreign-{suffix}",
+                        "alert": foreign_alert_id,
+                    })
+
+            # Alert state and lifecycle event share the caller transaction.
+            rolled_back_alert_id = str(uuid.uuid4())
+            try:
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.operational_alerts (
+                            id, org_id, workspace_id, source, alert_key, severity,
+                            status, facts, occurrence_count, first_observed_at,
+                            last_observed_at, created_at, updated_at
+                        ) VALUES (
+                            :id, :org, :workspace, 'outbox', 'expired_leases_detected',
+                            'warning', 'active', '{}'::json, 1, :observed, :observed,
+                            :observed, :observed
+                        )
+                    """), {
+                        "id": rolled_back_alert_id, "org": org.id,
+                        "workspace": workspace.id, "observed": observed_at,
+                    })
+                    db.execute(text("""
+                        SELECT agency_os_private.enqueue_operational_alert_event(
+                            :org, :workspace, :alert, 'expired_leases_detected',
+                            'active', 'created', :observed
+                        )
+                    """), {
+                        "org": org.id, "workspace": workspace.id,
+                        "alert": rolled_back_alert_id, "observed": observed_at,
+                    })
+                    raise RuntimeError("synthetic rollback boundary")
+            except RuntimeError as exc:
+                assert str(exc) == "synthetic rollback boundary"
+
+            assert db.execute(text("""
+                SELECT count(*) FROM public.operational_alerts WHERE id = :id
+            """), {"id": rolled_back_alert_id}).scalar_one() == 0
+            assert db.execute(text("""
+                SELECT count(*) FROM public.outbox_events WHERE aggregate_id = :id
+            """), {"id": rolled_back_alert_id}).scalar_one() == 0
+
             db.execute(writer, args)
             db.execute(writer, args)
             db.flush()
@@ -207,7 +255,7 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
             assert alert.acknowledged_at is None
             assert alert.resolved_at is not None
             events = db.execute(text("""
-                SELECT idempotency_key, payload
+                SELECT idempotency_key, payload->>'transition' AS transition
                 FROM public.outbox_events
                 WHERE aggregate_type = 'operational_alert'
                   AND aggregate_id = :id
@@ -215,7 +263,7 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
             """), {"id": alert_id}).all()
             assert len(events) == 2
             assert len({row.idempotency_key for row in events}) == 2
-            assert {row.payload["transition"] for row in events} == {"created", "resolved"}
+            assert {row.transition for row in events} == {"created", "resolved"}
     finally:
         if capability is not None and scoped_factory is not None:
             try:
