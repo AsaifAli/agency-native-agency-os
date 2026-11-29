@@ -124,6 +124,10 @@ class CheckpointConflictError(RuntimeError):
     """A deterministic checkpoint identity already contains different content."""
 
 
+class CheckpointVerificationUnavailable(RuntimeError):
+    """Trusted key resolution or signature verification could not be completed."""
+
+
 def canonical_checkpoint_bytes(payload: CheckpointPayload) -> bytes:
     """Serialize signed fields deterministically using fixed UTC microseconds."""
     timestamp = payload.checkpoint_created_at.astimezone(timezone.utc).strftime(
@@ -190,15 +194,19 @@ def verify_checkpoint_signature(
     if signature is None:
         return False
     try:
-        return verifier.verify(
+        result = verifier.verify(
             signature,
             canonical_checkpoint_bytes(record.payload),
             key_id=record.payload.signing_key_id,
             algorithm=record.payload.signature_algorithm,
-        ) is True
-    except Exception:
-        # Provider outages and key-resolution errors are not a valid signature.
-        return False
+        )
+    except Exception as exc:
+        # An unavailable key service is not evidence of an invalid signature.
+        # Preserve this as an operationally distinct, fail-closed outcome.
+        raise CheckpointVerificationUnavailable(
+            "trusted checkpoint signature verification is unavailable"
+        ) from exc
+    return result is True
 
 
 def persist_checkpoint_idempotently(
