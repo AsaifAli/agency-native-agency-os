@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-def test_checkpoint_migration_uses_driver_sql_for_literal_colon_idempotency_keys():
+def test_checkpoint_migration_avoids_sqlalchemy_bind_parsing_in_idempotency_keys():
     migration_path = Path("migrations/versions/a2c4e6f8b0d2_audit_checkpoint_outbox_producer.py")
     spec = importlib.util.spec_from_file_location("checkpoint_producer_migration", migration_path)
     module = importlib.util.module_from_spec(spec)
@@ -34,6 +34,6 @@ def test_checkpoint_migration_uses_driver_sql_for_literal_colon_idempotency_keys
     module.upgrade()
 
     assert len(operations.connection.driver_sql) == 2
-    assert any("head.last_sequence::text || ':1'" in sql for sql in operations.connection.driver_sql)
-    assert any("NEW.chain_sequence::text || ':1'" in sql for sql in operations.connection.driver_sql)
-    assert all(":1" not in sql for sql in operations.executed)
+    assert any("head.last_sequence::text || chr(58) || '1'" in sql for sql in operations.connection.driver_sql)
+    assert any("NEW.chain_sequence::text || chr(58) || '1'" in sql for sql in operations.connection.driver_sql)
+    assert all(":1" not in sql for sql in operations.connection.driver_sql + operations.executed)
