@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
@@ -414,3 +416,12 @@ def test_checkpoint_claim_conflict_target_fix_follows_requirement_schema_head():
     assert revision.down_revision == "p3a1b2c3d4e5"
     assert _is_ancestor(script, "b2d4f6a8c0e2", "q4b2c3d4e5f6")
     assert script.get_heads() == ["q4b2c3d4e5f6"]
+
+def test_checkpoint_claim_migration_uses_unambiguous_primary_key_constraint():
+    migration = Path(
+        "migrations/versions/q4b2c3d4e5f6_audit_checkpoint_claim_conflict_target.py"
+    ).read_text()
+    assert (
+        "ON CONFLICT ON CONSTRAINT audit_checkpoint_capabilities_pkey"
+        in migration
+    )
