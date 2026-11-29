@@ -222,9 +222,6 @@ export default function OperationsPage() {
       <section className="panel">
         <div className="panel-head">
           <div>
-            <section className="panel">
-        <div className="panel-head">
-          <div>
             <div className="panel-title">Operational alerts</div>
             <div className="activity-meta">Durable, workspace-scoped incidents · Acknowledgement is audited</div>
           </div>
