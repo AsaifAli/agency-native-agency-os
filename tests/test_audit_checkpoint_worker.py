@@ -8,9 +8,9 @@ import pytest
 
 import app.audit_checkpoint_worker as checkpoint_worker_module
 
+from app.audit_checkpoint_errors import CheckpointLeaseLost
 from app.audit_checkpoint_worker import (
     CheckpointLeaseHeartbeat,
-    CheckpointLeaseLost,
     process_one_audit_checkpoint,
     run_audit_checkpoint_worker,
 )
