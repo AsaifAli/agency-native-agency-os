@@ -1364,31 +1364,6 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
 
     db = client.factory()
     try:
-        authority = db.query(FounderAuthority).filter_by(
-            org_id=identity["org"].id,
-            user_id=identity["principal"].id,
-        ).one_or_none()
-        if authority is None:
-            authority = FounderAuthority(
-                org_id=identity["org"].id,
-                user_id=identity["principal"].id,
-                active=True,
-                grant_source="test_fixture",
-            )
-            db.add(authority)
-        else:
-            authority.active = True
-        membership = db.query(Membership).filter_by(
-            org_id=identity["org"].id,
-            user_id=identity["principal"].id,
-        ).one_or_none()
-        if membership is None:
-            db.add(Membership(
-                org_id=identity["org"].id,
-                user_id=identity["principal"].id,
-                role=Role.owner,
-            ))
-        db.flush()
         agent = Agent(
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,
@@ -1435,7 +1410,7 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
         base_url, params={"workspace_id": identity["workspace"].id},
     )
     assert hidden_versions.status_code == 403
-    client.set_principal(identity["principal"])
+    client.set_principal(identity["user"])
 
     def create_approval(resource_id, payload):
         approval_db = client.factory()
