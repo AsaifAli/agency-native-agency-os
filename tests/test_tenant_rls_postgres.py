@@ -9,6 +9,8 @@ from sqlalchemy.exc import DBAPIError
 from app.db import set_rls_context, verify_postgres_role
 from app.models import Artifact, AuditEvent, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
 from app.security_models import BrowserSession, MachineIdentity
+from app.domain_models import Client, LeadResearchDraft
+from app.private_ops_models import KnowledgeItem
 from app.private_ops_models import LearningCandidate
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
@@ -260,6 +262,178 @@ def test_app_runtime_role_cannot_create_objects_in_public_schema():
     finally:
         engine.dispose()
 
+
+
+
+def test_machine_principal_knowledge_and_research_drafts_are_identity_scoped():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_size=1, max_overflow=0, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    now = datetime.now(timezone.utc)
+    user = User(email=f"machine-policy-{suffix}@example.test")
+    org = Organization(name=f"Machine policy {suffix}")
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace = Workspace(org_id=org.id, name="Machine policy workspace", created_by=user.id)
+            other_workspace = Workspace(org_id=org.id, name="Other machine workspace", created_by=user.id)
+            db.add_all([workspace, other_workspace])
+            db.flush()
+            client = Client(
+                org_id=org.id, workspace_id=workspace.id,
+                name="Restricted client", created_by=user.id,
+            )
+            identity = MachineIdentity(
+                org_id=org.id, workspace_id=workspace.id, name="Research identity",
+                subject_type="service", subject_id=f"research-{suffix[:24]}",
+                token_hash=(suffix + "a" * 64)[:64], token_prefix="aos_mi_test",
+                scopes=[
+                    "tools:invoke", "tool:workspace.knowledge.search",
+                    "tool:revenue.lead.research.capture",
+                ],
+                allowed_data_classes=["public"],
+                expires_at=now + timedelta(hours=1), created_by_user_id=user.id,
+            )
+            other_identity = MachineIdentity(
+                org_id=org.id, workspace_id=workspace.id, name="Other identity",
+                subject_type="service", subject_id=f"other-{suffix[:25]}",
+                token_hash=(suffix + "b" * 64)[:64], token_prefix="aos_mi_test",
+                scopes=[
+                    "tools:invoke", "tool:workspace.knowledge.search",
+                    "tool:revenue.lead.research.capture",
+                ],
+                allowed_data_classes=["public"],
+                expires_at=now + timedelta(hours=1), created_by_user_id=user.id,
+            )
+            db.add_all([client, identity, other_identity])
+            db.flush()
+            public_knowledge = KnowledgeItem(
+                org_id=org.id, workspace_id=workspace.id, key=f"public-{suffix}",
+                version=1, title="Approved public knowledge", content="Public content",
+                source_type="test", source_reference=f"public-source-{suffix}",
+                classification="public", status="approved", client_id=None,
+                owner_user_id=user.id, created_by=user.id,
+                approved_by=user.id, approved_at=now,
+            )
+            restricted_knowledge = KnowledgeItem(
+                org_id=org.id, workspace_id=workspace.id, key=f"internal-{suffix}",
+                version=1, title="Internal knowledge", content="Internal content",
+                source_type="test", source_reference=f"internal-source-{suffix}",
+                classification="internal", status="approved", client_id=None,
+                owner_user_id=user.id, created_by=user.id,
+                approved_by=user.id, approved_at=now,
+            )
+            draft_knowledge = KnowledgeItem(
+                org_id=org.id, workspace_id=workspace.id, key=f"draft-{suffix}",
+                version=1, title="Unapproved knowledge", content="Draft content",
+                source_type="test", source_reference=f"draft-source-{suffix}",
+                classification="public", status="draft", client_id=None,
+                owner_user_id=user.id, created_by=user.id,
+            )
+            client_knowledge = KnowledgeItem(
+                org_id=org.id, workspace_id=workspace.id, client_id=client.id,
+                key=f"client-{suffix}", version=1, title="Client knowledge",
+                content="Client content", source_type="test",
+                source_reference=f"client-source-{suffix}", classification="public",
+                status="approved", owner_user_id=user.id, created_by=user.id,
+                approved_by=user.id, approved_at=now,
+            )
+            other_workspace_knowledge = KnowledgeItem(
+                org_id=org.id, workspace_id=other_workspace.id, key=f"other-{suffix}",
+                version=1, title="Other workspace knowledge", content="Other content",
+                source_type="test", source_reference=f"other-source-{suffix}",
+                classification="public", status="approved", client_id=None,
+                owner_user_id=user.id, created_by=user.id,
+                approved_by=user.id, approved_at=now,
+            )
+            own_draft = LeadResearchDraft(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=identity.id, idempotency_key=f"own-{suffix}",
+                company_name="Own research", summary="Synthetic public-source summary",
+                source_references=[], fit_score=80, confidence_score=90,
+                status="pending_review",
+            )
+            other_identity_draft = LeadResearchDraft(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=other_identity.id, idempotency_key=f"peer-{suffix}",
+                company_name="Peer research", summary="Must remain hidden",
+                source_references=[], fit_score=70, confidence_score=80,
+                status="pending_review",
+            )
+            db.add_all([
+                public_knowledge, restricted_knowledge, draft_knowledge,
+                client_knowledge, other_workspace_knowledge,
+                own_draft, other_identity_draft,
+            ])
+            db.commit()
+            own_draft_id = own_draft.id
+            identity_id = identity.id
+
+        with App() as db:
+            set_rls_context(
+                db, machine_org_id=org.id, machine_workspace_id=workspace.id,
+                machine_identity_lookup_id=identity_id,
+            )
+            assert {row.id for row in db.query(KnowledgeItem).all()} == {public_knowledge.id}
+            assert {row.id for row in db.query(LeadResearchDraft).all()} == {own_draft_id}
+            db.commit()
+
+        with App() as db:
+            set_rls_context(
+                db, machine_org_id=org.id, machine_workspace_id=workspace.id,
+                machine_identity_lookup_id=identity_id,
+            )
+            db.add(LeadResearchDraft(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=identity_id, idempotency_key=f"new-own-{suffix}",
+                company_name="New own research", summary="Allowed pending review draft",
+                source_references=[], fit_score=75, confidence_score=85,
+                status="pending_review",
+            ))
+            db.commit()
+
+        with App() as db:
+            set_rls_context(
+                db, machine_org_id=org.id, machine_workspace_id=workspace.id,
+                machine_identity_lookup_id=identity_id,
+            )
+            db.add(LeadResearchDraft(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=other_identity.id, idempotency_key=f"new-peer-{suffix}",
+                company_name="Cross-identity research", summary="Must be rejected",
+                source_references=[], fit_score=75, confidence_score=85,
+                status="pending_review",
+            ))
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        with App() as db:
+            set_rls_context(
+                db, machine_org_id=org.id, machine_workspace_id=workspace.id,
+                machine_identity_lookup_id=identity_id,
+            )
+            with pytest.raises(DBAPIError):
+                db.query(LeadResearchDraft).filter_by(id=own_draft_id).update(
+                    {"status": "approved"}, synchronize_session=False,
+                )
+            db.rollback()
+    finally:
+        with Admin() as db:
+            if org.id:
+                db.query(LeadResearchDraft).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(KnowledgeItem).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Client).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(MachineIdentity).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Workspace).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Organization).filter_by(id=org.id).delete(synchronize_session=False)
+                db.query(User).filter_by(id=user.id).delete(synchronize_session=False)
+                db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()
 
 
 def test_machine_identity_lookup_is_id_scoped_before_org_context_is_established():
