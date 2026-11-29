@@ -424,7 +424,8 @@ def test_database_checkpoint_verification_fails_closed_on_invalid_local_chain(mo
         },
     )
     result = verify_checkpoint_against_database(
-        object(), signed_record(), FakeVerifier(b"unit-test-only-secret")
+        object(), signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
     )
     assert result.status == "local_chain_invalid"
     assert result.signature_valid is True
