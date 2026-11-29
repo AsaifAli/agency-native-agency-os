@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_recording_consent_migration_preserves_historical_status_without_trusting_it():
     migration = (
-        ROOT / "migrations/versions/a0b1c2d3e4f5_telephony_recording_consent_evidence.py"
+        ROOT / "migrations/versions/aa2b3c4d5e6f_telephony_recording_consent_evidence.py"
     ).read_text(encoding="utf-8")
 
     # Existing consent statuses are not rewritten during migration. Legacy
