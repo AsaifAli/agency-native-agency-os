@@ -7,6 +7,7 @@ GRANT CONNECT, CREATE ON DATABASE agency_os_worker_test TO agency_os_migrator;
 ALTER DATABASE agency_os_worker_test OWNER TO agency_os_migrator;
 ALTER SCHEMA public OWNER TO agency_os_migrator;
 GRANT USAGE, CREATE ON SCHEMA public TO agency_os_migrator;
+REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 
 CREATE ROLE agency_os_app LOGIN PASSWORD 'local-only-test-app-password'
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
