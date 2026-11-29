@@ -7,7 +7,7 @@ set -eu
 psql --set=ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
   --set=migrator_password="$POSTGRES_MIGRATOR_PASSWORD" \
   --set=app_password="$POSTGRES_APP_PASSWORD" \
-  --set=worker_password="$POSTGRES_WORKER_PASSWORD" \\
+  --set=worker_password="$POSTGRES_WORKER_PASSWORD" \
   --set=checkpoint_password="$POSTGRES_CHECKPOINT_PASSWORD" <<'SQL'
 SELECT format('CREATE ROLE agency_os_migrator LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT BYPASSRLS', :'migrator_password')
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_migrator') \gexec
@@ -33,7 +33,7 @@ ALTER ROLE agency_os_worker LOGIN PASSWORD :'worker_password' NOSUPERUSER NOCREA
 -- schema usage or table/function grants. A later reviewed migration will grant
 -- EXECUTE only on the event-bound private capability functions.
 SELECT format('CREATE ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS', :'checkpoint_password')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker') \\gexec
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker') \gexec
 ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD :'checkpoint_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, agency_os_app, agency_os_worker, agency_os_checkpoint_worker;
