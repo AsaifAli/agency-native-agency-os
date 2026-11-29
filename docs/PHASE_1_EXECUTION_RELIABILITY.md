@@ -92,7 +92,7 @@ rollback procedure.
 ## Remaining acceptance work
 
 1. Define handler-specific authorization, idempotency, timeout, and failure behavior before registering any external handler.
-2. Configure and validate an approved external alert-notification channel for pending age, retries, expired leases and dead letters; durable internal alert lifecycle is implemented, while metrics export still needs deployment/scrape validation.
+2. Validate the founder-authorized Prometheus endpoint against the actual deployed scrape configuration and confirm that scrape credentials retain exact-workspace founder authorization. External notification delivery is optional and remains unconfigured; if enabled later, it needs an approved channel, authenticated OS action, bounded retries, idempotency and a stop/reconciliation policy.
 3. Validate lease duration and recovery behavior under representative staging load.
 4. Complete the final code review and production-readiness review; do not infer production readiness from CI alone.
 
@@ -112,4 +112,4 @@ Rows use `max_attempts=8` by default. Change this only through a reviewed schema
 2. Run the PostgreSQL concurrency, batch-heartbeat, process-crash and idempotent-redelivery tests against the dedicated test database (verified in CI run 46247147830).
 3. Register only the event handlers that have a defined consumer and idempotency strategy.
 4. Exercise worker crash/restart and expired outbox lease recovery against PostgreSQL (synthetic subprocess recovery is covered; staging worker recovery remains outstanding).
-5. Add operational visibility/alerting for pending age, retries, and dead-letter counts.
+5. Validate deployed Prometheus scraping and operational alert thresholds. Founder-only summary/dead-letter APIs, Prometheus exposition, and durable internal alert reconciliation are implemented; external paging/email/chat delivery is not.
