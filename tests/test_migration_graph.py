@@ -273,6 +273,7 @@ def test_audit_event_chain_follows_canonical_recording_consent_revision():
     audit_chain = script.get_revision("c5e7a9b1d3f5")
     assert audit_chain.down_revision == "aa2b3c4d5e6f"
     assert _is_ancestor(script, "aa2b3c4d5e6f", "c5e7a9b1d3f5")
+    assert _is_ancestor(script, "c5e7a9b1d3f5", "b3e5f7a9c1d2")
     assert script.get_heads() == ["c3d5e7a9b1f2"]
 
 def test_worker_maintenance_migration_has_a_unique_revision_id():
@@ -283,13 +284,12 @@ def test_worker_maintenance_migration_has_a_unique_revision_id():
     assert worker_maintenance.down_revision == "z9d4f6a8b0c2"
 
 
-def test_final_migration_merge_joins_all_three_independent_heads():
+def test_final_migration_merge_joins_only_independent_heads():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
     merge = script.get_revision("ab2d4f6a8c0e")
     assert set(_revision_parents(merge)) == {
-        "c5e7a9b1d3f5",
         "aa1c3e5f7b9d",
         "b3e5f7a9c1d2",
     }
