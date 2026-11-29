@@ -627,9 +627,37 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             db.flush()
             execution_row.machine_session_id = current_session.id
             db.flush()
+
+            # A second active session cannot be inserted for the same execution.
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.add(AgentSession(
+                        org_id=capability.org_id, workspace_id=capability.workspace_id,
+                        machine_identity_id=identity_a_id,
+                        purpose="duplicate active execution session",
+                        data_class="synthetic", status="active",
+                        expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+                    ))
+                    db.flush()
+
+            # An expired linked session may be replaced by a new session for
+            # the same execution and identity.
+            current_session.status = "expired"
+            db.flush()
+            replacement_session = AgentSession(
+                org_id=capability.org_id, workspace_id=capability.workspace_id,
+                machine_identity_id=identity_a_id,
+                purpose="rotated execution tool session",
+                data_class="synthetic", status="active",
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            )
+            db.add(replacement_session)
+            db.flush()
+            execution_row.machine_session_id = replacement_session.id
+            db.flush()
             visible_sessions = db.query(AgentSession.id).all()
-            assert [row[0] for row in visible_sessions] == [current_session.id]
-            assert current_session.id != unrelated_session_id
+            assert [row[0] for row in visible_sessions] == [replacement_session.id]
+            assert replacement_session.id != unrelated_session_id
 
             # The registered knowledge tool may read only approved public,
             # non-client workspace knowledge; RLS enforces this independently
