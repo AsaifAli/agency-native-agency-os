@@ -17,11 +17,11 @@ def upgrade() -> None:
     bind = op.get_bind()
 
     # The spend ledger references usage evidence using a tenant-scoped FK.
-    op.create_unique_constraint(
-        "uq_provider_usage_observation_scope_id",
-        "provider_usage_observations",
-        ["org_id", "workspace_id", "id"],
-    )
+    with op.batch_alter_table("provider_usage_observations") as batch:
+        batch.create_unique_constraint(
+            "uq_provider_usage_observation_scope_id",
+            ["org_id", "workspace_id", "id"],
+        )
 
     op.create_table(
         "provider_spend_policies",
