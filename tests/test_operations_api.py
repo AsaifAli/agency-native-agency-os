@@ -1702,6 +1702,17 @@ def test_support_case_requires_executed_contract_and_records_first_response_only
     assert sent_record.status_code == 201, sent_record.text
     assert sent_record.json()["delivery_status"] == "recorded"
 
+    db = client.session_factory()
+    try:
+        message_event = db.query(OutboxEvent).filter_by(
+            org_id=org, workspace_id=ws, aggregate_type="support_case",
+            aggregate_id=case_id, event_type="support.case_message_recorded",
+        ).one()
+        assert message_event.status == "pending"
+        assert message_event.payload["message_id"] == sent_record.json()["id"]
+    finally:
+        db.close()
+
     updated = client.get(
         f"/v1/orgs/{org}/operations/support-cases?workspace_id={ws}",
         headers=headers(),
@@ -1757,6 +1768,22 @@ def test_support_case_lifecycle_requires_resolution_evidence_and_audits_transiti
     events = [x["event_type"] for x in history.json()]
     assert "support.case_created" in events
     assert "support.case_status_changed" in events
+
+    db = client.session_factory()
+    try:
+        delivered_intents = db.query(OutboxEvent).filter(
+            OutboxEvent.org_id == org,
+            OutboxEvent.workspace_id == ws,
+            OutboxEvent.aggregate_type == "support_case",
+            OutboxEvent.aggregate_id == case_id,
+        ).order_by(OutboxEvent.created_at.asc()).all()
+        event_types = [row.event_type for row in delivered_intents]
+        assert event_types.count("support.case_created") == 1
+        assert event_types.count("support.case_status_changed") == 2
+        assert len({row.idempotency_key for row in delivered_intents}) == len(delivered_intents)
+        assert all(row.status == "pending" for row in delivered_intents)
+    finally:
+        db.close()
 
 
 def test_support_case_assignment_requires_active_org_membership_and_workspace_grant(client):
