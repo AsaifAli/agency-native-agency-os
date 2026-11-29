@@ -534,6 +534,12 @@ def test_workspace_worker_cannot_claim_organization_checkpoint_event():
 
 
 def _cleanup(admin, org_id, audit_id, event_id):
+    """Remove disposable checkpoint delivery state, never immutable audit history.
+
+    Audit events and their chain entries are append-only evidence. Test cleanup
+    deliberately retains the synthetic organization, event, chain row, and
+    chain head rather than bypassing those protections.
+    """
     if not org_id:
         return
     with admin.begin() as connection:
@@ -545,25 +551,6 @@ def _cleanup(admin, org_id, audit_id, event_id):
             connection.execute(text(
                 "DELETE FROM public.outbox_events WHERE id = :event_id"
             ), {"event_id": event_id})
-        if audit_id:
-            connection.execute(text("""
-                DELETE FROM agency_os_private.audit_event_chain
-                 WHERE event_id = :event_id
-            """), {"event_id": audit_id})
-            connection.execute(text("""
-                DELETE FROM public.audit_events WHERE id = :event_id
-            """), {"event_id": audit_id})
-        connection.execute(text("""
-            DELETE FROM agency_os_private.audit_event_chain_heads
-             WHERE org_id = :org_id
-               AND NOT EXISTS (
-                   SELECT 1 FROM agency_os_private.audit_event_chain
-                    WHERE org_id = :org_id
-               )
-        """), {"org_id": org_id})
-        connection.execute(text(
-            "DELETE FROM public.organizations WHERE id = :org_id"
-        ), {"org_id": org_id})
 
 
 def test_checkpoint_completion_retry_is_idempotent_after_lost_ack_response():
