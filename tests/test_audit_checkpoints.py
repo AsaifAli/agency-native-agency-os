@@ -637,3 +637,31 @@ def test_checkpoint_persistence_requires_explicit_trusted_key_registry():
 
     parameter = inspect.signature(persist_checkpoint_idempotently).parameters["key_registry"]
     assert parameter.default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize(
+    "status,retired_at,revoked_at,compromised_at",
+    [
+        ("active", datetime(2026, 11, 28, tzinfo=timezone.utc), None, None),
+        ("retired", datetime(2026, 11, 28, tzinfo=timezone.utc), datetime(2026, 11, 29, tzinfo=timezone.utc), None),
+        ("revoked", datetime(2026, 11, 28, tzinfo=timezone.utc), datetime(2026, 11, 29, tzinfo=timezone.utc), None),
+        ("active", None, datetime(2026, 11, 29, tzinfo=timezone.utc), None),
+    ],
+)
+def test_checkpoint_key_rejects_inconsistent_lifecycle_metadata(
+    status, retired_at, revoked_at, compromised_at
+):
+    from pydantic import ValidationError
+    from app.audit_checkpoints import TrustedCheckpointKey
+
+    with pytest.raises(ValidationError):
+        TrustedCheckpointKey(
+            key_id="test-key-v1",
+            signature_algorithm="test-hmac-sha256",
+            public_key_fingerprint="b" * 64,
+            status=status,
+            valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            retired_at=retired_at,
+            revoked_at=revoked_at,
+            compromised_at=compromised_at,
+        )
