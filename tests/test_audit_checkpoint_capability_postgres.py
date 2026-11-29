@@ -688,11 +688,12 @@ def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payload
                 "resource_id": later_audit_id,
                 "payload": '{"synthetic":true}',
             })
-        latest_sequence = admin.connect().execute(text("""
-            SELECT chain_sequence
-              FROM agency_os_private.audit_event_chain
-             WHERE event_id = :event_id
-        """), {"event_id": later_audit_id}).scalar_one()
+        with admin.connect() as connection:
+            latest_sequence = connection.execute(text("""
+                SELECT chain_sequence
+                  FROM agency_os_private.audit_event_chain
+                 WHERE event_id = :event_id
+            """), {"event_id": later_audit_id}).scalar_one()
 
         args = {
             "event_id": event_id,
