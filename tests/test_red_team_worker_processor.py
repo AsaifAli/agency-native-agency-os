@@ -7,7 +7,7 @@ import pytest
 
 from app.worker import red_team_processor
 from app.worker_service import RedTeamAttemptCapability
-from app.red_team_engine import list_scenarios
+from app.red_team_engine import ScenarioResult, list_scenarios
 from app.red_team_synthetic import SyntheticSecurityTarget, build_synthetic_scenario_runners
 from app.red_team_evidence import verify_red_team_evidence_reference
 from app.artifact_storage import InMemoryPrivateObjectStorage
