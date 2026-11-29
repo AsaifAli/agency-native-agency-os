@@ -14,7 +14,7 @@ def test_qualification_trigger_uses_scoped_founder_predicate_without_table_read(
     source = MIGRATION.read_text(encoding="utf-8")
     normalized = re.sub(r"\s+", " ", source)
     assert re.search(
-        r"agency_os_private\\.user_has_founder_authority\\(\\s*NEW\\.org_id,\\s*actor_id\\s*\\)\\s+IS NOT TRUE",
+        r"agency_os_private\.user_has_founder_authority\(\s*NEW\.org_id,\s*actor_id\s*\)\s+IS NOT TRUE",
         source,
     )
     assert "SELECT 1 FROM public.founder_authorities" not in source
