@@ -165,7 +165,7 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
         assert all(attempt.status == "queued" and attempt.attempt_number == 1 for attempt in attempts)
         assert event.workspace_id == red_team_client.workspace_id
         assert queued_event.workspace_id == red_team_client.workspace_id
-        assert queued_event.event_metadata["scenario_count"] == len(attempts)
+        assert queued_event.payload["scenario_count"] == len(attempts)
     finally:
         db.close()
 
