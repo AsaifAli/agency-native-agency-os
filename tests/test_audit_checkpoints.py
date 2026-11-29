@@ -214,3 +214,90 @@ def test_signature_verification_distinguishes_provider_unavailability_from_bad_s
 
     with pytest.raises(CheckpointVerificationUnavailable):
         verify_checkpoint_signature(signed_record(), UnavailableVerifier())
+
+
+def test_checkpoint_chain_verification_rejects_wrong_organization():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-999",
+        chain_sequence=42,
+        chain_head_hash="a" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "organization_mismatch"
+    assert result.checkpoint_matches is False
+
+
+def test_checkpoint_chain_verification_detects_database_rollback():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-001",
+        chain_sequence=41,
+        chain_head_hash="a" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "database_rollback"
+    assert result.checkpoint_matches is False
+
+
+def test_checkpoint_chain_verification_detects_exact_sequence_hash_mismatch():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-001",
+        chain_sequence=42,
+        chain_head_hash="b" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "chain_hash_mismatch"
+    assert result.checkpoint_matches is False
+
+
+def test_checkpoint_chain_verification_marks_newer_database_head_as_historical():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-001",
+        chain_sequence=57,
+        chain_head_hash="c" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "verified_historical"
+    assert result.checkpoint_matches is True
+    assert result.latest_head_checkpointed is False
+    assert result.uncheckpointed_events == 15
+
+
+def test_checkpoint_chain_verification_requires_signature_before_chain_match():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"wrong-secret"),
+        organization_id="org-synthetic-001",
+        chain_sequence=42,
+        chain_head_hash="a" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "invalid_signature"
+    assert result.checkpoint_matches is False
+
+
+def test_checkpoint_chain_verification_reports_current_head_only_when_exactly_anchored():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-001",
+        chain_sequence=42,
+        chain_head_hash="a" * 64,
+        chain_serialization_version=1,
+    )
+    assert result.status == "verified_current"
+    assert result.latest_head_checkpointed is True
+    assert result.uncheckpointed_events == 0
