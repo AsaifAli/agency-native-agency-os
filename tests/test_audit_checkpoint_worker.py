@@ -354,3 +354,31 @@ def test_checkpoint_worker_loop_processes_a_bounded_batch_before_checking_shutdo
     )
 
     assert calls == ["checkpoint-worker-1", "checkpoint-worker-1"]
+
+
+def test_checkpoint_worker_derives_safe_heartbeat_interval_for_short_leases():
+    class StopAfterWait:
+        def __init__(self):
+            self.stopped = False
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, timeout):
+            self.stopped = True
+            return True
+
+    database = FakeDatabase(claim=False)
+    deps = dependencies(database)
+    deps.pop("heartbeat_interval_seconds")
+    stop_event = StopAfterWait()
+
+    run_audit_checkpoint_worker(
+        stop_event=stop_event,
+        worker_id="checkpoint-worker-1",
+        lease_seconds=15,
+        **deps,
+    )
+
+    assert len(database.claim_calls) == 1
+    assert stop_event.stopped is True
