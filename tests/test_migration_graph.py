@@ -412,14 +412,14 @@ def test_checkpoint_claim_conflict_target_fix_follows_requirement_schema_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("q5c3d7e9a1b4")
+    revision = script.get_revision("q4b2c3d4e5f6")
     assert revision.down_revision == "p3a1b2c3d4e5"
-    assert _is_ancestor(script, "b2d4f6a8c0e2", "q5c3d7e9a1b4")
+    assert _is_ancestor(script, "b2d4f6a8c0e2", "q4b2c3d4e5f6")
     assert script.get_heads() == ["q5c3d7e9a1b4"]
 
 def test_checkpoint_claim_migration_uses_unambiguous_primary_key_constraint():
     migration = Path(
-        "migrations/versions/q5c3d7e9a1b4_audit_checkpoint_claim_conflict_target.py"
+        "migrations/versions/q4b2c3d4e5f6_audit_checkpoint_claim_conflict_target.py"
     ).read_text()
     assert (
         "ON CONFLICT ON CONSTRAINT audit_checkpoint_capabilities_pkey"
