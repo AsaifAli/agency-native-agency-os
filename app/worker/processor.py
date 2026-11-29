@@ -482,14 +482,6 @@ def process_one_execution(
                             workspace_id=execution_workspace_id,
                         )
 
-                request.prepare_mcp_session = build_machine_mcp_session_preparer(
-                    session_factory=session_factory,
-                    request=request,
-                    execution_id=execution_id,
-                    attempt_id=attempt_id,
-                    worker_id=worker_id,
-                    session_ttl_seconds=min(settings.claude_managed_timeout_seconds, 3600),
-                )
                 request.get_mcp_provider_credential = get_mcp_provider_credential
                 request.persist_mcp_provider_credential = persist_mcp_provider_credential
                 request.revoke_mcp_session_credential = revoke_mcp_session_credential
