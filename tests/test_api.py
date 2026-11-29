@@ -912,9 +912,18 @@ def test_org_member_with_one_workspace_grant_cannot_read_or_write_another_worksp
             created_by=user.id,
         )
         db.add(foreign_task)
+        db.flush()
+        foreign_project = Project(
+            org_id=org.id,
+            workspace_id=foreign_workspace.id,
+            name="Private project in ungranted workspace",
+            owner_user_id=user.id,
+        )
+        db.add(foreign_project)
         db.commit()
         foreign_workspace_id = foreign_workspace.id
         foreign_task_id = foreign_task.id
+        foreign_project_id = foreign_project.id
     finally:
         db.close()
 
@@ -941,8 +950,16 @@ def test_org_member_with_one_workspace_grant_cannot_read_or_write_another_worksp
     )
     assert denied_create.status_code == 404
 
-    # Supplying the foreign resource ID while selecting the authorized
-    # workspace must not reveal or mutate the foreign record.
+    # Nested parent lookups must bind the object to the requested workspace,
+    # not merely to the organization or the caller's organization role.
+    denied_nested = client.get(
+        f"/v1/orgs/{_org_id()}/projects/{foreign_project_id}/outcomes",
+        params={"workspace_id": "ws-test"},
+        headers=headers,
+    )
+    assert denied_nested.status_code == 404
+
+    # The authorized workspace response must not include foreign workspace data.
     authorized_list = client.get(
         f"/v1/orgs/{_org_id()}/tasks",
         params={"workspace_id": "ws-test"},
