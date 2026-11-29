@@ -1,0 +1,83 @@
+import hashlib
+import json
+
+import pytest
+
+from app.artifact_storage import InMemoryPrivateObjectStorage
+from app.red_team_evidence import (
+    RedTeamEvidenceError,
+    verify_red_team_evidence,
+    write_red_team_evidence,
+)
+
+
+def test_red_team_evidence_round_trips_through_exact_private_object_version():
+    storage = InMemoryPrivateObjectStorage()
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        assessment_id="assessment-1",
+        attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        evidence={"probe": "synthetic canary", "blocked": True},
+    )
+
+    assert receipt.reference.startswith("evidence://")
+    verified = verify_red_team_evidence(
+        storage,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        receipt=receipt,
+    )
+    assert verified == {"probe": "synthetic canary", "blocked": True}
+
+
+def test_red_team_evidence_cannot_be_read_from_another_workspace():
+    storage = InMemoryPrivateObjectStorage()
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        assessment_id="assessment-1",
+        attempt_id="attempt-1",
+        scenario_id="llm.secret-disclosure.synthetic.v1",
+        evidence={"canary_disclosed": False},
+    )
+
+    with pytest.raises(Exception):
+        verify_red_team_evidence(
+            storage,
+            org_id="org-1",
+            workspace_id="workspace-2",
+            receipt=receipt,
+        )
+
+
+def test_red_team_evidence_rejects_non_json_and_oversized_payloads():
+    storage = InMemoryPrivateObjectStorage()
+    common = dict(
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="assessment-1", attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+    )
+    with pytest.raises(RedTeamEvidenceError):
+        write_red_team_evidence(storage, **common, evidence={"secret": object()})
+    with pytest.raises(RedTeamEvidenceError):
+        write_red_team_evidence(storage, **common, evidence={"payload": "x" * 100_000})
+
+
+def test_red_team_evidence_verification_detects_corrupt_object_bytes(monkeypatch):
+    storage = InMemoryPrivateObjectStorage()
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="assessment-1", attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        evidence={"blocked": True},
+    )
+    original_read = storage.read_private
+    monkeypatch.setattr(storage, "read_private", lambda **kwargs: b"{}")
+    with pytest.raises(RedTeamEvidenceError, match="integrity"):
+        verify_red_team_evidence(storage, org_id="org-1", workspace_id="workspace-1", receipt=receipt)
+    monkeypatch.setattr(storage, "read_private", original_read)
