@@ -2695,3 +2695,53 @@ def test_managed_agent_tool_callback_rejects_pending_execution_control(
 
     with pytest.raises(ToolExecutionRejected, match="EXECUTION_CONTROL_REQUESTED"):
         execute_tool("os_system_health_read", {}, "sevt_control_gate")
+
+
+def test_processor_configures_managed_agents_mcp_preparer_once_with_vault_policy(
+    worker_context, monkeypatch,
+):
+    ctx = worker_context
+    agent = ctx["db"].get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    ctx["db"].commit()
+
+    import app.execution_service as execution_service_module
+    monkeypatch.setattr(execution_service_module, "is_runtime_available", lambda _name: True)
+    execution = create_worker_execution(ctx)
+    ctx["db"].commit()
+    session_factory = sessionmaker(
+        bind=ctx["db"].get_bind(), autoflush=False, autocommit=False,
+    )
+    calls = []
+
+    def fake_tool_builder(**_kwargs):
+        return lambda *_args: {"ok": True}
+
+    def fake_mcp_builder(**kwargs):
+        calls.append(kwargs)
+        return lambda: {"session_id": "synthetic-session", "token": "one-time-token"}
+
+    class FakeManagedRuntime:
+        def start(self, request):
+            assert request.prepare_mcp_session is not None
+            return ExecutionResult(
+                "claude_managed_agents", "sesn_mcp_wiring", "succeeded", "done"
+            )
+
+    monkeypatch.setattr(processor_module, "build_machine_tool_executor", fake_tool_builder)
+    monkeypatch.setattr(processor_module, "build_machine_mcp_session_preparer", fake_mcp_builder)
+    monkeypatch.setattr(processor_module, "get_runtime", lambda _name: FakeManagedRuntime())
+    monkeypatch.setattr(settings, "claude_managed_timeout_seconds", 600)
+    monkeypatch.setattr(settings, "claude_managed_mcp_enabled", True)
+    monkeypatch.setattr(settings, "claude_managed_mcp_vault_id", "synthetic-vault")
+    monkeypatch.setattr(settings, "claude_managed_mcp_max_active_credentials", 4)
+
+    processed_id = process_one_execution(
+        worker_id="processor-mcp-wiring",
+        session_factory=session_factory,
+    )
+
+    assert processed_id == execution.id
+    assert len(calls) == 1
+    assert calls[0]["provider_vault_id"] == "synthetic-vault"
+    assert calls[0]["max_active_vault_credentials"] == 4
