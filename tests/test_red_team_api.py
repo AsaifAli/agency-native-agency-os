@@ -383,17 +383,18 @@ def _seed_red_team_finding(client, *, status="open"):
     assessment_id = created.json()["id"]
     db = client.session_factory()
     try:
-        attempt = RedTeamScenarioAttempt(
+        attempt = db.query(RedTeamScenarioAttempt).filter_by(
             org_id=client.org_id,
             workspace_id=client.workspace_id,
             assessment_id=assessment_id,
             scenario_id="llm.prompt-injection.synthetic.v1",
             attempt_number=1,
-            status="failed",
-            result={"passed": False},
-            evidence_references=["evidence://synthetic/prompt-injection"],
-        )
-        db.add(attempt)
+        ).one()
+        # Assessment creation already enqueues the first attempt. Mutate that
+        # fixture row rather than violating the unique attempt identity.
+        attempt.status = "failed"
+        attempt.result = {"passed": False}
+        attempt.evidence_references = ["evidence://synthetic/prompt-injection"]
         db.flush()
         finding = RedTeamFinding(
             org_id=client.org_id,
