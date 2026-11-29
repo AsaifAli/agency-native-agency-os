@@ -362,9 +362,12 @@ def resume_execution(
         raise InvalidExecutionState("Execution retry budget is exhausted; manual review is required")
     now = datetime.now(timezone.utc)
     metadata = dict(execution.request_metadata or {})
+    # The actor and request time are already captured by the audit event.
+    # Keep provider-facing control metadata to the Data Protection Gateway's
+    # explicit allowlist; do not duplicate internal actor details in the runtime payload.
     metadata["control_request"] = {
-        "action": "resume", "requested_at": now.isoformat(),
-        "requested_by": actor_user_id, "resume_token": uuid.uuid4().hex,
+        "action": "resume",
+        "resume_token": uuid.uuid4().hex,
         "resume_event_id": None,
     }
     execution.request_metadata = metadata
