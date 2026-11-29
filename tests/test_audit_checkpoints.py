@@ -301,3 +301,17 @@ def test_checkpoint_chain_verification_reports_current_head_only_when_exactly_an
     assert result.status == "verified_current"
     assert result.latest_head_checkpointed is True
     assert result.uncheckpointed_events == 0
+
+
+def test_checkpoint_chain_verification_rejects_serialization_version_mismatch():
+    from app.audit_checkpoints import verify_checkpoint_against_chain
+
+    result = verify_checkpoint_against_chain(
+        signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        organization_id="org-synthetic-001",
+        database_head_sequence=42,
+        database_hash_at_checkpoint="a" * 64,
+        database_serialization_version=2,
+    )
+    assert result.status == "serialization_version_mismatch"
+    assert result.checkpoint_matches is False
