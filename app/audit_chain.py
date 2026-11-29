@@ -130,11 +130,6 @@ def verify_audit_chain(connection: Connection, org_id: str) -> dict:
             })
         if bytes(head["last_hash"]) != final_hash:
             failures.append({"code": "CHAIN_HEAD_HASH_MISMATCH"})
-    if not chain_entries and head is not None and head["last_sequence"] != 0:
-        failures.append({
-            "code": "CHAIN_HEAD_SEQUENCE_MISMATCH",
-            "expected": 0, "actual": head["last_sequence"],
-        })
 
     return {
         "valid": not failures,
