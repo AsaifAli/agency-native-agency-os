@@ -21,6 +21,7 @@ from app.models import (
     User,
     Workspace,
 )
+from app.workforce_models import WorkforceMember, WorkforceCapability
 from app.worker_service import (
     InvalidExecutionState,
     LeaseExpired,
