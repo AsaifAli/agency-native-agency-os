@@ -22,6 +22,25 @@
 
 A single administrator controlling PostgreSQL, signing keys, key registry, and immutable retention defeats the intended separation of trust. Document and test the actual provider IAM principals before enabling this control.
 
+## Additional worker-capability migration inconsistency to resolve first
+
+A further static review found that the workspace-maintenance capability path and the effective post-cutover RLS policy appear inconsistent:
+
+- `app/db.py` establishes `agency_os_private.establish_worker_workspace_context(...)` when a `WorkerWorkspaceCapability` is attached to a worker session.
+- The workspace capability migration `e1f4a6b8c0d2` defines `worker_has_workspace_context(org_id, workspace_id)` and originally includes it in worker RLS predicates.
+- The later cutover `a7c2e9f4b1d6` replaces the worker policy predicate with `worker_has_execution_context(org_id, workspace_id, NULL)` only.
+- The follow-up `b1c3d5e7f9a2` recreates the worker predicate using that same execution-only helper; it does not restore the workspace-context branch.
+- The runtime still claims workspace maintenance capabilities and opens workspace-scoped sessions in `app/worker/runner.py`. The PostgreSQL boundary test `test_worker_claim_rpc_issues_a_live_workspace_bound_capability` expects those sessions to read workspace rows.
+
+This is a **static migration/runtime contract inconsistency**, not a confirmed runtime failure: I have not executed the PostgreSQL integration test against the current migration head. It must be treated as a blocker until CI or a disposable PostgreSQL test run proves the actual policy behavior. In particular, do not assume the existing workspace maintenance capability is usable merely because its claim/establish/renew/release functions remain installed.
+
+Before adding organization-level checkpoint authorization:
+
+1. Run the repository's PostgreSQL worker capability integration tests against the complete current Alembic head.
+2. If the workspace capability is intended to remain supported, add a forward-only migration and regression tests restoring the narrowly scoped `worker_has_workspace_context` branch to the required workspace RLS predicates. Do not restore caller-controlled GUC authorization or relax outbox workspace constraints.
+3. If the workspace capability is intentionally retired, remove or disable the runner's maintenance claim path and rework its scheduled maintenance duties explicitly; do not leave a runtime that repeatedly claims capabilities it cannot use.
+4. Only after that boundary is verified, design the separate organization-scoped checkpoint capability. It must not be implemented by broadening the workspace capability.
+
 ## Existing OS outbox boundary and checkpoint-specific gap
 
 The OS already has a generic durable outbox implementation: `public.outbox_events`, the lease/retry/dead-letter dispatcher in `app/outbox_service.py`, the worker maintenance loop in `app/worker/runner.py`, and the explicit handler registry in `app/outbox_handlers.py`. Reuse this platform capability; do not introduce a second queue or scheduler for audit checkpoints.
