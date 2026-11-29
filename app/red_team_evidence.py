@@ -24,7 +24,7 @@ from app.artifact_storage import (
 
 _MAX_EVIDENCE_BYTES = 64 * 1024
 _SCENARIO_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
-_REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9._-]{1,256})$")
+_REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9._-]{1,256})/([a-f0-9]{64})/([1-9][0-9]{0,9})$")
 
 
 class RedTeamEvidenceError(RuntimeError):
@@ -43,7 +43,7 @@ class RedTeamEvidenceReceipt:
 
     @property
     def reference(self) -> str:
-        return f"evidence://{self.artifact_id}/{self.object_version}"
+        return f"evidence://{self.artifact_id}/{self.object_version}/{self.sha256}/{self.byte_size}"
 
 
 def _validate_scope_ids(*, org_id: str, workspace_id: str, assessment_id: str, attempt_id: str) -> None:
@@ -183,7 +183,13 @@ def verify_red_team_evidence(
         attempt_id=receipt.attempt_id,
     )
     match = _REFERENCE.fullmatch(receipt.reference)
-    if match is None or match.group(1) != receipt.artifact_id or match.group(2) != receipt.object_version:
+    if (
+        match is None
+        or match.group(1) != receipt.artifact_id
+        or match.group(2) != receipt.object_version
+        or match.group(3) != receipt.sha256
+        or match.group(4) != str(receipt.byte_size)
+    ):
         raise RedTeamEvidenceError("evidence reference is invalid")
     expected_key = build_object_key(
         org_id=org_id, workspace_id=workspace_id, artifact_id=receipt.artifact_id,
@@ -229,3 +235,52 @@ def verify_red_team_evidence(
     ):
         raise RedTeamEvidenceError("evidence document scope does not match its receipt")
     return document["evidence"]
+
+
+def verify_red_team_evidence_reference(
+    storage: PrivateObjectStorage,
+    *,
+    org_id: str,
+    workspace_id: str,
+    assessment_id: str,
+    attempt_id: str,
+    scenario_id: str,
+    reference: str,
+) -> dict[str, Any]:
+    """Resolve a persisted opaque handle and verify its exact version and digest."""
+    match = _REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
+    if match is None:
+        raise RedTeamEvidenceError("persisted evidence reference is malformed")
+    artifact_id, object_version, digest, size_text = match.groups()
+    _validate_scope_ids(
+        org_id=org_id, workspace_id=workspace_id,
+        assessment_id=assessment_id, attempt_id=attempt_id,
+    )
+    try:
+        head = storage.head_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id, object_version=object_version,
+        )
+        expected_key = build_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
+        validate_private_object_receipt(
+            head,
+            expected_object_key=expected_key,
+            expected_sha256=digest,
+            expected_byte_size=int(size_text),
+        )
+    except Exception as exc:
+        raise RedTeamEvidenceError("persisted evidence reference is unavailable or unverified") from exc
+    receipt = RedTeamEvidenceReceipt(
+        artifact_id=artifact_id,
+        object_version=object_version,
+        sha256=digest,
+        byte_size=int(size_text),
+        assessment_id=assessment_id,
+        attempt_id=attempt_id,
+        scenario_id=scenario_id,
+    )
+    return verify_red_team_evidence(
+        storage, org_id=org_id, workspace_id=workspace_id, receipt=receipt,
+    )
