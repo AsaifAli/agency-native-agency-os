@@ -79,6 +79,7 @@ def _require_active_agent_workforce_member(db: Session, identity: MachineIdentit
         )
         .order_by(WorkforceMember.id.asc())
         .with_for_update()
+        .populate_existing()
         .all()
     )
     if (
@@ -119,7 +120,7 @@ def _lock_active_identity(db: Session, principal: MachinePrincipal) -> MachineId
         id=principal.identity.id,
         org_id=principal.identity.org_id,
         workspace_id=principal.identity.workspace_id,
-    ).with_for_update().first()
+    ).with_for_update().populate_existing().first()
     if identity is None or identity.revoked_at is not None or _as_utc(identity.expires_at) <= _utcnow():
         raise HTTPException(401, "Machine credential is no longer active")
     _require_enabled_agent_subject(db, identity, lock=True)
@@ -172,7 +173,7 @@ def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_
     session = db.query(AgentSession).filter_by(
         id=session_id, org_id=identity.org_id,
         workspace_id=identity.workspace_id, machine_identity_id=identity.id,
-    ).with_for_update().first()
+    ).with_for_update().populate_existing().first()
     if session is None:
         raise HTTPException(404, "Session not found")
     if session.status != "active" or _as_utc(session.expires_at) <= now:
@@ -204,6 +205,7 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
         .filter(AgentSession.status == "active", AgentSession.expires_at <= now)
         .order_by(AgentSession.expires_at.asc(), AgentSession.id.asc())
         .with_for_update(skip_locked=True)
+        .populate_existing()
         .limit(limit)
         .all()
     )

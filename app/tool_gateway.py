@@ -225,6 +225,7 @@ def invoke_registered_tool(
                     agent_id=identity.subject_id,
                 )
                 .with_for_update()
+                .populate_existing()
                 .one_or_none()
             )
             if member is None or member.status != "active" or member.is_founder_reserved:
@@ -240,6 +241,7 @@ def invoke_registered_tool(
                 )
                 .order_by(WorkforceCapability.id.asc())
                 .with_for_update()
+                .populate_existing()
                 .all()
             )
             eligible = any(

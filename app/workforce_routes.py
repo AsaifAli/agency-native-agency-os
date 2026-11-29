@@ -60,12 +60,14 @@ def _lock_agent_lifecycle_rows(
             )
             .order_by(MachineIdentity.id.asc())
             .with_for_update()
+            .populate_existing()
             .all()
         )
         agent = (
             db.query(Agent)
             .filter_by(id=linked_agent_id, org_id=org_id, workspace_id=workspace_id)
             .with_for_update()
+            .populate_existing()
             .first()
         )
         if agent is None:
@@ -82,6 +84,7 @@ def _lock_agent_lifecycle_rows(
                 )
                 .order_by(AgentSession.id.asc())
                 .with_for_update()
+                .populate_existing()
                 .all()
             )
 
@@ -89,6 +92,7 @@ def _lock_agent_lifecycle_rows(
         db.query(WorkforceMember)
         .filter_by(id=member_id, org_id=org_id, workspace_id=workspace_id)
         .with_for_update()
+        .populate_existing()
         .first()
     )
     if member is None:
@@ -103,6 +107,7 @@ def _lock_agent_lifecycle_rows(
         .filter_by(org_id=org_id, workspace_id=workspace_id, member_id=member.id)
         .order_by(WorkforceCapability.id.asc())
         .with_for_update()
+        .populate_existing()
         .all()
     )
     return member, agent, identities, sessions, capabilities
