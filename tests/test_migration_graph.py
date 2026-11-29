@@ -87,6 +87,15 @@ def test_merge_revisions_do_not_repeat_an_ancestor_as_a_parent():
                 )
 
 
+def test_tool_invocation_identity_session_constraint_exists_before_binding():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    # r4b8d2f6a103 creates the composite unique key on agent_sessions that
+    # c9e2a4b6d810 references from tool_invocations.
+    assert _is_ancestor(script, "r4b8d2f6a103", "c9e2a4b6d810")
+
+
 def test_workspace_rls_release_runs_after_merged_application_schema():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
