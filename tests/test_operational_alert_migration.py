@@ -62,3 +62,30 @@ def test_operational_alert_migration_creates_scoped_deduplicated_table_on_sqlite
         assert connection.execute(
             sa.text("SELECT count(*) FROM operational_alerts")
         ).scalar_one() == 2
+
+    followup_path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/a2b3c4d5e6f7_operational_alert_worker_privileges.py"
+    )
+    followup_spec = importlib.util.spec_from_file_location("operational_alert_privileges_migration", followup_path)
+    followup = importlib.util.module_from_spec(followup_spec)
+    followup_spec.loader.exec_module(followup)
+    operations = Operations(MigrationContext.configure(connection))
+    original_op = followup.op
+    try:
+        followup.op = operations
+        followup.upgrade()
+    finally:
+        followup.op = original_op
+
+    invalid_ack = sa.text(
+        "INSERT INTO operational_alerts "
+        "(id, org_id, workspace_id, source, alert_key, status, first_observed_at, last_observed_at) "
+        "VALUES ('a4', 'o1', 'w1', 'outbox', 'pending_age_exceeded', 'acknowledged', "
+        "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+    )
+    try:
+        connection.execute(invalid_ack)
+        raise AssertionError("acknowledged alert without actor evidence was accepted")
+    except sa.exc.IntegrityError:
+        pass
