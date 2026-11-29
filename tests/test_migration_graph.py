@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["c3d5e7a9b1f2"]
+    assert script.get_heads() == ["z1a3c5e7f9b2"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
