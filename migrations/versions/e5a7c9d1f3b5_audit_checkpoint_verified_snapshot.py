@@ -152,7 +152,9 @@ def upgrade() -> None:
                                 chain_row.payload::jsonb,
                                 pg_catalog.to_char(
                                     chain_row.created_at AT TIME ZONE 'UTC',
-                                    'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'
+                                    'YYYY-MM-DD"T"HH24'
+                                    || chr(58) || 'MI'
+                                    || chr(58) || 'SS.US"Z"'
                                 )
                             )::text,
                             'UTF8'
