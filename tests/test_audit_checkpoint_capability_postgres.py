@@ -82,7 +82,7 @@ def _claim(checkpoint, *, worker_id: str):
     with checkpoint.begin() as connection:
         row = connection.execute(text("""
             SELECT *
-              FROM agency_os_private.claim_audit_checkpoint(
+              FROM agency_os_checkpoint.claim_audit_checkpoint(
                   :worker_id, :token_hash, 120
               )
         """), {
@@ -112,7 +112,7 @@ def test_checkpoint_claim_and_material_are_bound_to_one_null_workspace_event():
         with checkpoint.connect() as connection:
             material = connection.execute(text("""
                 SELECT *
-                  FROM agency_os_private.read_audit_checkpoint_material(
+                  FROM agency_os_checkpoint.read_audit_checkpoint_material(
                       :event_id, :token_hash, :worker_id, :generation
                   )
             """), {
@@ -155,7 +155,7 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
         with checkpoint.connect() as connection:
             substituted = connection.execute(text("""
                 SELECT count(*)
-                  FROM agency_os_private.read_audit_checkpoint_material(
+                  FROM agency_os_checkpoint.read_audit_checkpoint_material(
                       :event_id, :token_hash, :worker_id, :generation
                   )
             """), {
@@ -188,7 +188,7 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
         with checkpoint.connect() as connection:
             old_material = connection.execute(text("""
                 SELECT count(*)
-                  FROM agency_os_private.read_audit_checkpoint_material(
+                  FROM agency_os_checkpoint.read_audit_checkpoint_material(
                       :event_id, :token_hash, :worker_id, :generation
                   )
             """), {
@@ -198,7 +198,7 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
                 "generation": claim_a["lease_generation"],
             }).scalar_one()
             old_renewal = connection.execute(text("""
-                SELECT agency_os_private.renew_audit_checkpoint(
+                SELECT agency_os_checkpoint.renew_audit_checkpoint(
                     :event_id, :token_hash, :worker_id, :generation, 120
                 )
             """), {
@@ -228,7 +228,7 @@ def test_workspace_worker_cannot_claim_organization_checkpoint_event():
             with pytest.raises(DBAPIError):
                 connection.execute(text("""
                     SELECT *
-                      FROM agency_os_private.claim_audit_checkpoint(
+                      FROM agency_os_checkpoint.claim_audit_checkpoint(
                           'ordinary-worker', :token_hash, 120
                       )
                 """), {"token_hash": bytes(32)})

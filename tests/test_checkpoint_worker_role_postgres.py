@@ -52,6 +52,9 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
             )).scalar_one() is False
             assert connection.execute(text(
                 "SELECT has_schema_privilege(session_user, 'agency_os_private', 'USAGE')"
+            )).scalar_one() is False
+            assert connection.execute(text(
+                "SELECT has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE')"
             )).scalar_one() is True
 
             allowed_functions = connection.execute(text("""
@@ -59,7 +62,7 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                   FROM pg_catalog.pg_proc AS procedure
                   JOIN pg_catalog.pg_namespace AS schema
                     ON schema.oid = procedure.pronamespace
-                 WHERE schema.nspname = 'agency_os_private'
+                 WHERE schema.nspname = 'agency_os_checkpoint'
                    AND pg_catalog.has_function_privilege(
                        session_user, procedure.oid, 'EXECUTE'
                    )
@@ -69,6 +72,22 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                 "renew_audit_checkpoint",
                 "read_audit_checkpoint_material",
             }
+            function_security = connection.execute(text("""
+                SELECT procedure.proname, procedure.prosecdef,
+                       pg_catalog.pg_get_userbyid(procedure.proowner) AS owner,
+                       procedure.proconfig
+                  FROM pg_catalog.pg_proc AS procedure
+                  JOIN pg_catalog.pg_namespace AS schema
+                    ON schema.oid = procedure.pronamespace
+                 WHERE schema.nspname = 'agency_os_checkpoint'
+            """)).mappings().all()
+            assert len(function_security) == 3
+            assert all(row["prosecdef"] for row in function_security)
+            assert all(row["owner"] == "agency_os_migrator" for row in function_security)
+            assert all(
+                "search_path=pg_catalog, public, agency_os_private" in (row["proconfig"] or [])
+                for row in function_security
+            )
     finally:
         engine.dispose()
 
@@ -104,7 +123,8 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
                             AND relation.relname IN ('outbox_events', 'audit_events'))
                         OR (schema.nspname = 'agency_os_private'
                             AND relation.relname IN (
-                                'audit_event_chain', 'audit_event_chain_heads'
+                                'audit_event_chain', 'audit_event_chain_heads',
+                                'audit_checkpoint_capabilities'
                             ))
                 ),
                 requested_privileges(privilege_name) AS (
@@ -122,7 +142,7 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
                   CROSS JOIN requested_privileges
             """)).mappings().all()
 
-            assert len(table_privileges) == 4 * 7
+            assert len(table_privileges) == 5 * 7
             assert all(row["granted"] is False for row in table_privileges)
 
             sequence_privileges = connection.execute(text("""
@@ -165,6 +185,7 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
         "SELECT id FROM public.outbox_events LIMIT 1",
         "SELECT id FROM public.audit_events LIMIT 1",
         "SELECT event_id FROM agency_os_private.audit_event_chain LIMIT 1",
+        "SELECT event_id FROM agency_os_private.audit_checkpoint_capabilities LIMIT 1",
         "SELECT org_id FROM agency_os_private.audit_event_chain_heads LIMIT 1",
     ],
 )
