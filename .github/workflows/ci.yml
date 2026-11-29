@@ -77,6 +77,14 @@ jobs:
         run: psql -h localhost -U agency_os -d agency_os_worker_test -v ON_ERROR_STOP=1 -f docker/postgres/test-init.sql
       - name: Validate migration graph
         run: alembic heads
+      - name: Traverse Alembic revision graph
+        env:
+          DATABASE_URL: ${{ env.AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL }}
+          MIGRATION_DATABASE_URL: ${{ env.AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL }}
+        run: |
+          timeout 45s alembic history --verbose > /tmp/alembic-history.log
+          tail -n 80 /tmp/alembic-history.log
+
       - name: Apply migrations to disposable PostgreSQL test database
         timeout-minutes: 12
         env:
