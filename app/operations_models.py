@@ -159,6 +159,27 @@ class ClientOnboarding(Base):
     __tablename__ = "client_onboardings"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "contract_id", name="uq_onboarding_contract"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_client_onboardings_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_onboardings_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "contract_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id"],
+            ondelete="RESTRICT", name="fk_onboardings_contract_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id"],
+            ondelete="RESTRICT", name="fk_onboardings_project_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "approval_id"],
+            ["approvals.org_id", "approvals.workspace_id", "approvals.id"],
+            ondelete="RESTRICT", name="fk_onboardings_approval_scope",
+        ),
         Index("ix_client_onboardings_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('preparing','pending_approval','active','paused','completed','cancelled')", name="ck_client_onboarding_status"),
         CheckConstraint("budget_minor >= 0 AND estimated_hours >= 0", name="ck_onboarding_project_plan_nonnegative"),
@@ -188,6 +209,12 @@ class OnboardingChecklistItem(Base):
     __tablename__ = "onboarding_checklist_items"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "onboarding_id", "code", name="uq_onboarding_item_code"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_onboarding_checklist_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "onboarding_id"],
+            ["client_onboardings.org_id", "client_onboardings.workspace_id", "client_onboardings.id"],
+            ondelete="CASCADE", name="fk_onboarding_checklist_parent_scope",
+        ),
         Index("ix_onboarding_items_scope_status", "org_id", "workspace_id", "onboarding_id", "status"),
         CheckConstraint("status IN ('open','completed','waived')", name="ck_onboarding_item_status"),
     )
