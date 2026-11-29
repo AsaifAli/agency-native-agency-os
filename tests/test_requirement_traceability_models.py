@@ -5,7 +5,7 @@ relationship constraints that the ORM models must provide before API work starts
 """
 from sqlalchemy import UniqueConstraint
 
-from app.db import Base
+from app.db import Base, REQUIRED_RLS_TABLES
 import app.models  # noqa: F401 - register shared models
 import app.domain_models  # noqa: F401 - register Revenue/Delivery models
 
@@ -76,7 +76,7 @@ def test_requirement_revision_history_has_monotonic_unique_revision_identity():
 
 def test_requirement_task_links_are_workspace_scoped_and_unique():
     table = Base.metadata.tables["requirement_task_links"]
-    assert {"org_id", "workspace_id", "project_id", "requirement_id", "task_id"} <= set(table.columns.keys())
+    assert {"org_id", "workspace_id", "project_id", "requirement_id", "milestone_id", "task_id"} <= set(table.columns.keys())
     assert ("org_id", "workspace_id", "requirement_id", "task_id") in _unique_keys(table)
     pairs = _foreign_key_pairs(table)
     assert (
@@ -89,8 +89,12 @@ def test_requirement_task_links_are_workspace_scoped_and_unique():
         ),
     ) in pairs
     assert (
-        ("org_id", "workspace_id", "task_id"),
-        ("tasks.org_id", "tasks.workspace_id", "tasks.id"),
+        ("org_id", "workspace_id", "project_id", "milestone_id"),
+        ("milestones.org_id", "milestones.workspace_id", "milestones.project_id", "milestones.id"),
+    ) in pairs
+    assert (
+        ("org_id", "workspace_id", "milestone_id", "task_id"),
+        ("tasks.org_id", "tasks.workspace_id", "tasks.milestone_id", "tasks.id"),
     ) in pairs
 
 
@@ -154,3 +158,5 @@ def test_requirement_evaluation_links_cannot_cross_workspace_or_unlinked_task():
             "requirement_task_links.task_id",
         ),
     ) in pairs
+def test_all_requirement_traceability_tables_are_in_closed_rls_inventory():
+    assert REQUIREMENT_TABLES <= REQUIRED_RLS_TABLES
