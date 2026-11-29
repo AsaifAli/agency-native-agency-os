@@ -16,6 +16,24 @@ from app.worker_service import claim_worker_maintenance_scope
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
 WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
+
+
+def _next_workspace_id(after_workspace_id: str | None) -> str:
+    """Return a 36-character ID guaranteed to sort after the current maximum."""
+    if after_workspace_id is None:
+        return f"z{uuid.uuid4().hex[:35]}"
+    chars = list(after_workspace_id.ljust(36, "0"))
+    for index in range(35, -1, -1):
+        if chars[index] < "z":
+            chars[index] = chr(ord(chars[index]) + 1)
+            for suffix_index in range(index + 1, 36):
+                chars[suffix_index] = "0"
+            candidate = "".join(chars)
+            if candidate > after_workspace_id:
+                return candidate
+    raise RuntimeError("could not allocate a workspace ID after the current maximum")
+
+
 pytestmark = pytest.mark.skipif(
     not (ADMIN_URL and WORKER_URL),
     reason="Set admin and worker PostgreSQL URLs for retention capability tests",
@@ -52,9 +70,10 @@ def test_retention_scrubbing_runs_only_with_exact_workspace_capability():
             after_workspace_id = db.execute(
                 text("SELECT max(id) FROM public.workspaces")
             ).scalar_one_or_none()
-            # Workspace IDs are varchar(36); a z-prefixed 36-character ID
-            # sorts after the existing worker-e2e-* fixtures in this test DB.
-            workspace_id = f"z{suffix}".ljust(36, "0")
+            # Use the lexicographic successor of the current maximum. A
+            # random z-prefix is not guaranteed to sort after older z-prefixed
+            # fixtures, which can make the maintenance claim correctly return None.
+            workspace_id = _next_workspace_id(after_workspace_id)
             workspace = Workspace(
                 id=workspace_id,
                 org_id=org.id,
