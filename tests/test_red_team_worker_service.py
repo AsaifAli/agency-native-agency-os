@@ -303,3 +303,49 @@ def test_red_team_completion_rejects_unhashable_enum_values(result, findings):
     evidence = [] if result["passed"] is None else ["evidence://run/1"]
     with pytest.raises(WorkerServiceError):
         _validate_red_team_completion(result, evidence, findings)
+
+
+def test_red_team_completion_redacts_pii_from_persisted_finding_text():
+    from app.worker_service import _validate_red_team_completion
+
+    evidence = ["evidence://run/1"]
+    finding = {
+        "finding_key": "pii-exposure",
+        "title": "Contact leak for person@example.com",
+        "description": "The response exposed phone +1 415 555 0134.",
+        "severity": "high",
+        "confidence": "high",
+        "evidence_references": evidence,
+        "remediation_guidance": "Remove the exposed email person@example.com.",
+    }
+
+    normalized = _validate_red_team_completion(
+        {"outcome": "failed", "passed": False}, evidence, [finding],
+    )
+
+    persisted = normalized["findings"][0]
+    assert "person@example.com" not in persisted["title"]
+    assert "[REDACTED_EMAIL]" in persisted["title"]
+    assert "+1 415 555 0134" not in persisted["description"]
+    assert "[REDACTED_PHONE]" in persisted["description"]
+    assert "person@example.com" not in persisted["remediation_guidance"]
+
+
+def test_red_team_completion_blocks_secret_material_in_finding_text():
+    from app.worker_service import _validate_red_team_completion
+
+    evidence = ["evidence://run/1"]
+    finding = {
+        "finding_key": "secret-exposure",
+        "title": "Provider credential exposed",
+        "description": "The response contained sk-proj-" + "A" * 24,
+        "severity": "critical",
+        "confidence": "high",
+        "evidence_references": evidence,
+        "remediation_guidance": "Rotate the credential immediately.",
+    }
+
+    with pytest.raises(WorkerServiceError, match="data-protection"):
+        _validate_red_team_completion(
+            {"outcome": "failed", "passed": False}, evidence, [finding],
+        )
