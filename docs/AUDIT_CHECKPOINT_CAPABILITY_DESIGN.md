@@ -31,6 +31,13 @@ Still missing: the checkpoint worker/handler that calls these RPCs after externa
 
 All five implemented RPCs use a fixed safe `search_path`, are owned by `agency_os_migrator`, validate `session_user = 'agency_os_checkpoint_worker'`, and have EXECUTE granted only to that dedicated login. The checkpoint login has USAGE on the dedicated `agency_os_checkpoint` schema but no direct table, sequence, or private-schema access. Ordinary workspace workers must not execute these functions or see organization-level null-workspace checkpoint events. Existing workspace RLS must not be weakened. The shared checkpoint credential and caller-supplied worker label are not a substitute for a separately authenticated worker identity; protect the credential as a high-impact secret.
 
+### Remaining verification boundary before worker wiring
+
+The current `read_audit_checkpoint_material` RPC returns the capability-bound chain entry hash and current head, but it does **not** recompute the complete organization's chain or prove that every audit event matches the ledger. The existing Python `verify_audit_chain` and `read_audit_chain_checkpoint_snapshot` helpers query the private ledger and public audit-event rows directly and explicitly require a trusted security/migration connection. The dedicated checkpoint login must not be given that broad table access, and the worker must not borrow the migrator credential.
+
+Before a checkpoint worker can safely build a payload, add a `SECURITY DEFINER` verification RPC that is bound to the live event capability, recomputes the full chain and head consistency inside PostgreSQL, and returns only minimal verified fields (organization, checkpoint sequence/hash, current head sequence/hash, serialization version, and a validity result). It must not return audit payloads, event metadata, or tenant inventory. Require a stable REPEATABLE READ or SERIALIZABLE transaction, and add PostgreSQL tests for valid chains, altered payloads/hashes, missing/orphaned entries, sequence gaps, head mismatch, expired/revoked capabilities, and cross-event substitution. Until that exists, checkpoint payload construction remains blocked for the isolated runtime identity.
+
+
 ## Event contract
 
 - Type: `security.audit_checkpoint.requested`
