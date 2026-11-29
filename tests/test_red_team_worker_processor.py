@@ -102,7 +102,7 @@ def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
 def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
     monkeypatch.setattr(
         red_team_processor, "SCENARIO_RUNNERS",
-        {"llm.prompt-injection.synthetic.v1": Mock()},
+        _runner_registry(),
     )
     assessment = _assessment()
     assessment.workspace_id = "other-workspace"
