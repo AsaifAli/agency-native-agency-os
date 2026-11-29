@@ -128,13 +128,30 @@ class TrustedCheckpointKey(BaseModel):
     def validate_lifecycle_fields(self) -> "TrustedCheckpointKey":
         if self.valid_until is not None and self.valid_until < self.valid_from:
             raise ValueError("valid_until cannot precede valid_from")
-        if self.status == "retired" and self.retired_at is None:
-            raise ValueError("retired keys require retired_at")
-        if self.status == "revoked" and self.revoked_at is None:
-            raise ValueError("revoked keys require revoked_at")
+
+        if self.status == "active":
+            if any((self.retired_at, self.revoked_at, self.compromised_at)):
+                raise ValueError("active keys cannot contain retirement or revocation timestamps")
+        elif self.status == "retired":
+            if self.retired_at is None:
+                raise ValueError("retired keys require retired_at")
+            if self.revoked_at is not None or self.compromised_at is not None:
+                raise ValueError("retired keys cannot contain revocation metadata")
+            if self.retired_at < self.valid_from:
+                raise ValueError("retired_at cannot precede valid_from")
+        elif self.status == "revoked":
+            if self.revoked_at is None:
+                raise ValueError("revoked keys require revoked_at")
+            if self.retired_at is not None:
+                raise ValueError("revoked keys cannot contain retired_at")
+            if self.revoked_at < self.valid_from:
+                raise ValueError("revoked_at cannot precede valid_from")
+
         if self.compromised_at is not None:
-            if self.revoked_at is None or self.compromised_at > self.revoked_at:
-                raise ValueError("compromised_at requires a later or equal revoked_at")
+            if self.status != "revoked" or self.revoked_at is None:
+                raise ValueError("compromised_at is only valid for revoked keys")
+            if self.compromised_at < self.valid_from or self.compromised_at > self.revoked_at:
+                raise ValueError("compromised_at must be within key validity and no later than revoked_at")
         return self
 
 
