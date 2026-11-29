@@ -1,0 +1,270 @@
+"""PostgreSQL proof for event-bound organization audit checkpoint capabilities."""
+
+import hashlib
+import os
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+
+
+ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
+CHECKPOINT_URL = os.getenv("AGENCY_OS_TEST_CHECKPOINT_DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not (ADMIN_URL and CHECKPOINT_URL),
+    reason="Requires isolated migration and checkpoint PostgreSQL roles",
+)
+
+
+def _engines():
+    for url in (ADMIN_URL, CHECKPOINT_URL):
+        parsed = make_url(url)
+        assert parsed.get_backend_name() == "postgresql"
+        assert parsed.database == "agency_os_worker_test"
+    return create_engine(ADMIN_URL, pool_pre_ping=True), create_engine(
+        CHECKPOINT_URL, pool_pre_ping=True,
+    )
+
+
+def _create_checkpoint_event(admin, *, suffix: str):
+    org_id = str(uuid.uuid4())
+    audit_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    with admin.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO public.organizations (id, name, created_at)
+            VALUES (:id, :name, clock_timestamp())
+        """), {"id": org_id, "name": f"Checkpoint capability {suffix}"})
+        connection.execute(text("""
+            INSERT INTO public.audit_events (
+                id, org_id, workspace_id, actor_user_id, event_type,
+                resource_type, resource_id, payload, created_at
+            ) VALUES (
+                :id, :org_id, NULL, NULL, 'test.audit_checkpoint',
+                'test', :resource_id, '{"synthetic":true}'::json,
+                clock_timestamp()
+            )
+        """), {"id": audit_id, "org_id": org_id, "resource_id": audit_id})
+        chain = connection.execute(text("""
+            SELECT chain_sequence
+              FROM agency_os_private.audit_event_chain
+             WHERE event_id = :event_id
+        """), {"event_id": audit_id}).scalar_one()
+        connection.execute(text("""
+            INSERT INTO public.outbox_events (
+                id, org_id, workspace_id, event_type, schema_version,
+                aggregate_type, aggregate_id, idempotency_key, payload,
+                status, attempts, max_attempts, available_at, created_at
+            ) VALUES (
+                :id, :org_id, NULL, 'security.audit_checkpoint.requested', 1,
+                'audit_chain', :org_id, :idempotency_key,
+                json_build_object(
+                    'organization_id', :org_id,
+                    'chain_sequence', :chain_sequence
+                ),
+                'pending', 0, 8, clock_timestamp(), clock_timestamp()
+            )
+        """), {
+            "id": event_id,
+            "org_id": org_id,
+            "idempotency_key": f"audit-checkpoint:v1:{org_id}:{chain}:1",
+            "chain_sequence": chain,
+        })
+    return org_id, audit_id, event_id, chain
+
+
+def _claim(checkpoint, *, worker_id: str):
+    token = secrets.token_bytes(32)
+    with checkpoint.begin() as connection:
+        row = connection.execute(text("""
+            SELECT *
+              FROM agency_os_private.claim_audit_checkpoint(
+                  :worker_id, :token_hash, 120
+              )
+        """), {
+            "worker_id": worker_id,
+            "token_hash": hashlib.sha256(token).digest(),
+        }).mappings().one_or_none()
+    return token, row
+
+
+def test_checkpoint_claim_and_material_are_bound_to_one_null_workspace_event():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    token = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, chain = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        assert claim["event_id"] == event_id
+        assert claim["org_id"] == org_id
+        assert claim["chain_sequence"] == chain
+        assert claim["lease_generation"] == 1
+
+        with checkpoint.connect() as connection:
+            material = connection.execute(text("""
+                SELECT *
+                  FROM agency_os_private.read_audit_checkpoint_material(
+                      :event_id, :token_hash, :worker_id, :generation
+                  )
+            """), {
+                "event_id": event_id,
+                "token_hash": hashlib.sha256(token).digest(),
+                "worker_id": worker_id,
+                "generation": claim["lease_generation"],
+            }).mappings().one()
+
+        assert material["org_id"] == org_id
+        assert material["chain_sequence"] == chain
+        assert material["head_sequence"] == chain
+        assert len(bytes(material["event_hash"])) == 32
+        assert len(bytes(material["head_hash"])) == 32
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+def test_checkpoint_capability_rejects_event_substitution_and_stale_generation():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_a = audit_a = event_a = None
+    org_b = audit_b = event_b = None
+    token_a = token_b = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_a, audit_a, event_a, _ = _create_checkpoint_event(
+            admin, suffix=f"{suffix}-a",
+        )
+        org_b, audit_b, event_b, _ = _create_checkpoint_event(
+            admin, suffix=f"{suffix}-b",
+        )
+        token_a, claim_a = _claim(checkpoint, worker_id=worker_id)
+        token_b, claim_b = _claim(checkpoint, worker_id=worker_id)
+        assert claim_a is not None and claim_b is not None
+        assert {claim_a["event_id"], claim_b["event_id"]} == {event_a, event_b}
+
+        with checkpoint.connect() as connection:
+            substituted = connection.execute(text("""
+                SELECT count(*)
+                  FROM agency_os_private.read_audit_checkpoint_material(
+                      :event_id, :token_hash, :worker_id, :generation
+                  )
+            """), {
+                "event_id": event_b,
+                "token_hash": hashlib.sha256(token_a).digest(),
+                "worker_id": worker_id,
+                "generation": claim_a["lease_generation"],
+            }).scalar_one()
+            assert substituted == 0
+
+        # Expire the first lease, reclaim the exact event, and prove the
+        # previous generation cannot read or renew after the replacement.
+        with admin.begin() as connection:
+            connection.execute(text("""
+                UPDATE agency_os_private.audit_checkpoint_capabilities
+                   SET expires_at = clock_timestamp() - interval '1 second'
+                 WHERE event_id = :event_id
+            """), {"event_id": event_a})
+            connection.execute(text("""
+                UPDATE public.outbox_events
+                   SET lease_expires_at = clock_timestamp() - interval '1 second'
+                 WHERE id = :event_id
+            """), {"event_id": event_a})
+
+        token_new, claim_new = _claim(checkpoint, worker_id=worker_id)
+        assert claim_new is not None
+        assert claim_new["event_id"] == event_a
+        assert claim_new["lease_generation"] == claim_a["lease_generation"] + 1
+
+        with checkpoint.connect() as connection:
+            old_material = connection.execute(text("""
+                SELECT count(*)
+                  FROM agency_os_private.read_audit_checkpoint_material(
+                      :event_id, :token_hash, :worker_id, :generation
+                  )
+            """), {
+                "event_id": event_a,
+                "token_hash": hashlib.sha256(token_a).digest(),
+                "worker_id": worker_id,
+                "generation": claim_a["lease_generation"],
+            }).scalar_one()
+            old_renewal = connection.execute(text("""
+                SELECT agency_os_private.renew_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation, 120
+                )
+            """), {
+                "event_id": event_a,
+                "token_hash": hashlib.sha256(token_a).digest(),
+                "worker_id": worker_id,
+                "generation": claim_a["lease_generation"],
+            }).scalar_one()
+        assert old_material == 0
+        assert old_renewal is False
+        assert len(token_new) == 32
+    finally:
+        _cleanup(admin, org_a, audit_a, event_a)
+        _cleanup(admin, org_b, audit_b, event_b)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+def test_workspace_worker_cannot_claim_organization_checkpoint_event():
+    # The regular worker role must never gain these organization-wide RPCs.
+    worker_url = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
+    if not worker_url:
+        pytest.skip("Requires the isolated agency_os_worker role")
+    engine = create_engine(worker_url, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            with pytest.raises(DBAPIError):
+                connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_private.claim_audit_checkpoint(
+                          'ordinary-worker', :token_hash, 120
+                      )
+                """), {"token_hash": bytes(32)})
+            connection.rollback()
+    finally:
+        engine.dispose()
+
+
+def _cleanup(admin, org_id, audit_id, event_id):
+    if not org_id:
+        return
+    with admin.begin() as connection:
+        if event_id:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_checkpoint_capabilities
+                 WHERE event_id = :event_id
+            """), {"event_id": event_id})
+            connection.execute(text(
+                "DELETE FROM public.outbox_events WHERE id = :event_id"
+            ), {"event_id": event_id})
+        if audit_id:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE event_id = :event_id
+            """), {"event_id": audit_id})
+            connection.execute(text("""
+                DELETE FROM public.audit_events WHERE id = :event_id
+            """), {"event_id": audit_id})
+        connection.execute(text("""
+            DELETE FROM agency_os_private.audit_event_chain_heads
+             WHERE org_id = :org_id
+               AND NOT EXISTS (
+                   SELECT 1 FROM agency_os_private.audit_event_chain
+                    WHERE org_id = :org_id
+               )
+        """), {"org_id": org_id})
+        connection.execute(text(
+            "DELETE FROM public.organizations WHERE id = :org_id"
+        ), {"org_id": org_id})

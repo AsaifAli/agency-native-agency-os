@@ -52,7 +52,23 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
             )).scalar_one() is False
             assert connection.execute(text(
                 "SELECT has_schema_privilege(session_user, 'agency_os_private', 'USAGE')"
-            )).scalar_one() is False
+            )).scalar_one() is True
+
+            allowed_functions = connection.execute(text("""
+                SELECT procedure.proname
+                  FROM pg_catalog.pg_proc AS procedure
+                  JOIN pg_catalog.pg_namespace AS schema
+                    ON schema.oid = procedure.pronamespace
+                 WHERE schema.nspname = 'agency_os_private'
+                   AND pg_catalog.has_function_privilege(
+                       session_user, procedure.oid, 'EXECUTE'
+                   )
+            """)).scalars().all()
+            assert set(allowed_functions) == {
+                "claim_audit_checkpoint",
+                "renew_audit_checkpoint",
+                "read_audit_checkpoint_material",
+            }
     finally:
         engine.dispose()
 
