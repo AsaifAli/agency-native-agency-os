@@ -74,6 +74,7 @@ def test_red_team_evidence_verification_detects_corrupt_object_bytes(monkeypatch
         org_id="org-1", workspace_id="workspace-1",
         assessment_id="00000000-0000-4000-8000-000000000001", attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
         evidence={"blocked": True},
     )
     original_read = storage.read_private
@@ -91,6 +92,7 @@ def test_persisted_reference_is_sufficient_to_resolve_and_verify_exact_evidence(
         assessment_id="00000000-0000-4000-8000-000000000001",
         attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
         evidence={"blocked": True},
     )
 
@@ -100,6 +102,7 @@ def test_persisted_reference_is_sufficient_to_resolve_and_verify_exact_evidence(
         assessment_id="00000000-0000-4000-8000-000000000001",
         attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
         reference=receipt.reference,
     )
     assert verified == {"blocked": True}
@@ -113,6 +116,7 @@ def test_persisted_reference_rejects_tampered_digest_or_byte_count():
         assessment_id="00000000-0000-4000-8000-000000000001",
         attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
         evidence={"blocked": True},
     )
     tampered = receipt.reference.rsplit("/", 2)
@@ -124,6 +128,7 @@ def test_persisted_reference_rejects_tampered_digest_or_byte_count():
             assessment_id="00000000-0000-4000-8000-000000000001",
             attempt_id="00000000-0000-4000-8000-000000000002",
             scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
             reference=bad_reference,
         )
 
