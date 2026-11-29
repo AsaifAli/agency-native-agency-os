@@ -1,8 +1,7 @@
 """Founder-approved, workspace-scoped Red Team assessment authorization API.
 
-This API persists an exact, time-bounded campaign manifest. It does not enqueue
-or execute scenarios. Worker execution remains disabled until a dedicated,
-tenant-scoped, recoverable assessment worker is implemented and verified.
+Authorization, scenario queue creation, and audit records commit atomically.
+Execution is performed separately by the capability-scoped worker.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -310,11 +309,21 @@ def authorize_red_team_assessment(
             data_class=body.data_class,
             pack_version=body.pack_version,
             scenario_ids=list(scope.scenario_ids),
-            status="authorized",
+            status="queued",
             expires_at=expires_at,
             created_by_user_id=principal.user.id,
         )
         db.add(assessment)
+        db.flush()
+        for scenario_id in scope.scenario_ids:
+            db.add(RedTeamScenarioAttempt(
+                org_id=org_id,
+                workspace_id=body.workspace_id,
+                assessment_id=assessment.id,
+                scenario_id=scenario_id,
+                attempt_number=1,
+                status="queued",
+            ))
         db.flush()
         record_event(
             db,
@@ -334,6 +343,19 @@ def authorize_red_team_assessment(
                 "pack_version": body.pack_version,
                 "scenario_count": len(scope.scenario_ids),
                 "expires_at": expires_at.isoformat(),
+            },
+        )
+        record_event(
+            db,
+            org_id,
+            principal.user.id,
+            "red_team.assessment.queued",
+            "red_team_assessment",
+            assessment.id,
+            body.workspace_id,
+            {
+                "scenario_count": len(scope.scenario_ids),
+                "scenario_ids": list(scope.scenario_ids),
             },
         )
         db.commit()
