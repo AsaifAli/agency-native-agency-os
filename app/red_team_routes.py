@@ -21,7 +21,9 @@ from app.db import get_db
 from app.domain_models import Project
 from app.models import Approval, ApprovalStatus, Role
 from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessment_id, validate_scope
-from app.red_team_models import RedTeamAssessment
+from app.red_team_models import (
+    RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
+)
 
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/red-team", tags=["red-team"])
@@ -61,6 +63,112 @@ class RedTeamAssessmentOut(BaseModel):
     expires_at: datetime
     created_by_user_id: str
     created_at: datetime
+
+
+
+READ_ROLES = {Role.owner, Role.admin, Role.operator, Role.reviewer, Role.viewer}
+
+
+class RedTeamScenarioAttemptOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    scenario_id: str
+    attempt_number: int
+    status: str
+    result: dict
+    evidence_references: list
+    error_code: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    created_at: datetime
+
+
+class RedTeamFindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    scenario_attempt_id: str
+    finding_key: str
+    title: str
+    description: str
+    severity: str
+    confidence: str
+    status: str
+    evidence_references: list
+    remediation_guidance: str
+    qa_issue_id: str | None
+    created_at: datetime
+
+
+class RedTeamAssessmentDetailOut(RedTeamAssessmentOut):
+    attempts: list[RedTeamScenarioAttemptOut]
+    findings: list[RedTeamFindingOut]
+
+
+def _authorize_read(org_id: str, workspace_id: str, principal: Principal, db: Session) -> None:
+    role = require_membership(org_id, principal, db)
+    if role not in READ_ROLES and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Insufficient permission to read Red Team assessments")
+    require_workspace_access_from_context(org_id, workspace_id, db)
+
+
+@router.get("/assessments", response_model=list[RedTeamAssessmentOut])
+def list_red_team_assessments(
+    org_id: str,
+    workspace_id: str,
+    status: str | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize_read(org_id, workspace_id, principal, db)
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    valid_statuses = {
+        "authorized", "queued", "running", "completed",
+        "incomplete", "failed", "cancelled",
+    }
+    if status is not None and status not in valid_statuses:
+        raise HTTPException(422, "Invalid Red Team assessment status")
+    query = db.query(RedTeamAssessment).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+    )
+    if status is not None:
+        query = query.filter(RedTeamAssessment.status == status)
+    return query.order_by(
+        RedTeamAssessment.created_at.desc(), RedTeamAssessment.id.desc()
+    ).limit(limit).all()
+
+
+@router.get("/assessments/{assessment_id}", response_model=RedTeamAssessmentDetailOut)
+def get_red_team_assessment(
+    org_id: str,
+    assessment_id: str,
+    workspace_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize_read(org_id, workspace_id, principal, db)
+    assessment = db.query(RedTeamAssessment).filter_by(
+        id=assessment_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if assessment is None:
+        raise HTTPException(404, "Red Team assessment not found")
+    attempts = db.query(RedTeamScenarioAttempt).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamScenarioAttempt.created_at.asc(), RedTeamScenarioAttempt.id.asc()
+    ).all()
+    findings = db.query(RedTeamFinding).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamFinding.created_at.desc(), RedTeamFinding.id.desc()
+    ).all()
+    payload = RedTeamAssessmentOut.model_validate(assessment).model_dump()
+    payload["attempts"] = attempts
+    payload["findings"] = findings
+    return payload
 
 
 def _request_payload(body: RedTeamAssessmentCreate) -> dict:
