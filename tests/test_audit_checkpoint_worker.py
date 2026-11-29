@@ -226,3 +226,21 @@ def test_checkpoint_worker_rejects_untrusted_snapshot_serialization_version():
 
     assert deps["signer"].calls == 0
     assert deps["store"].records == {}
+
+
+def test_checkpoint_heartbeat_marks_a_rejected_renewal_as_lease_loss():
+    database = FakeDatabase(renew=False)
+    claim = {
+        "event_id": "event-1",
+        "org_id": "org-synthetic-1",
+        "worker_id": "checkpoint-worker-1",
+        "chain_sequence": 100,
+        "lease_generation": 1,
+    }
+    heartbeat = CheckpointLeaseHeartbeat(
+        database, claim, lease_seconds=120, interval_seconds=30,
+    )
+
+    assert heartbeat.renew_once() is False
+    with pytest.raises(CheckpointLeaseLost):
+        heartbeat.assert_healthy()
