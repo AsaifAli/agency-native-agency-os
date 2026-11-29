@@ -50,7 +50,7 @@ app/audit_checkpoint_worker.py contains a provider-injected coordinator, lease h
 - Payload: organization ID and committed chain sequence only
 - Idempotency key: `audit-checkpoint:v1:<org_id>:<sequence>:<format_version>`
 
-Implemented producer behavior: an `AFTER INSERT` trigger on `agency_os_private.audit_event_chain` emits `security.audit_checkpoint.requested` schema-v1 events at each 100-event boundary in the same transaction as the chain append. Migration cutover also enqueues one baseline request for each existing non-empty chain. Payload is limited to organization ID and committed sequence; the deterministic idempotency key includes organization, sequence and format version. The event is null-workspace and intentionally cannot be consumed by the ordinary workspace dispatcher. The future handler must re-read the authoritative chain head and safely coalesce stale requests.
+Implemented producer behavior: an `AFTER INSERT` trigger on `agency_os_private.audit_event_chain` emits `security.audit_checkpoint.requested` schema-v1 events at each 100-event boundary in the same transaction as the chain append. Migration cutover also enqueues one baseline request for each existing non-empty chain. Payload is limited to organization ID and committed sequence; the deterministic idempotency key includes organization, sequence and format version. The event is null-workspace and intentionally cannot be consumed by the ordinary workspace dispatcher. The capability-bound verification RPC checks that the requested prefix still exists, then coalesces stale requests to the latest verified chain head within one stable MVCC snapshot.
 
 ## Reliability and verification gates
 
