@@ -26,14 +26,21 @@ type AgentMetric = {
   executions: number; succeeded: number; failed: number; active: number; attempts: number;
 };
 type OutboxHealth = {
-  observed_at: string;
-  pending_count: number;
+  health: "healthy" | "warning";
+  alerts: string[];
+  thresholds: Record<string, number>;
+  counts: {
+    pending: number;
+    processing: number;
+    published: number;
+    dead_letter: number;
+  };
+  total: number;
+  oldest_pending_at: string | null;
   oldest_pending_age_seconds: number | null;
-  processing_count: number;
-  retrying_count: number;
-  expired_lease_count: number;
-  dead_letter_count: number;
-  published_count: number;
+  expired_leases: number;
+  exhausted_pending: number;
+  as_of: string;
 };
 
 export default function OperationsPage() {
@@ -96,7 +103,7 @@ export default function OperationsPage() {
       try {
         const [summary, deadLetterRows] = await Promise.all([
           api<OutboxHealth>(
-            `/v1/orgs/${orgId()}/operations/outbox-health?workspace_id=${encodeURIComponent(workspace)}`,
+            `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/outbox/summary`,
           ),
           api<DeadLetterItem[]>(
             `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/outbox/dead-letters?limit=50`,
@@ -126,7 +133,7 @@ export default function OperationsPage() {
   const oldestPendingLabel = oldestPendingAge == null ? "—" : oldestPendingAge >= 3600
     ? `${Math.floor(oldestPendingAge / 3600)}h ${Math.floor((oldestPendingAge % 3600) / 60)}m`
     : oldestPendingAge >= 60 ? `${Math.floor(oldestPendingAge / 60)}m` : `${oldestPendingAge}s`;
-  const outboxNeedsAttention = !!outbox && (outbox.expired_lease_count > 0 || outbox.dead_letter_count > 0);
+  const outboxNeedsAttention = !!outbox && outbox.health !== "healthy";
 
   return (
     <Page eyebrow="FOUNDER CONTROL" title="Operations" description="Exceptions, delivery reliability and workforce execution signals.">
@@ -180,12 +187,12 @@ export default function OperationsPage() {
           <div className="error">{outboxError}</div> : outbox ? <>
             <div className="stats" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(125px,1fr))",gap:10}}>
               {[
-                ["Pending", outbox.pending_count],
-                ["Processing", outbox.processing_count],
-                ["Retrying", outbox.retrying_count],
-                ["Expired leases", outbox.expired_lease_count],
-                ["Dead letters", outbox.dead_letter_count],
-                ["Published", outbox.published_count],
+                ["Pending", outbox.counts.pending],
+                ["Processing", outbox.counts.processing],
+                ["Expired leases", outbox.expired_leases],
+                ["Dead letters", outbox.counts.dead_letter],
+                ["Exhausted pending", outbox.exhausted_pending],
+                ["Published", outbox.counts.published],
               ].map(([label, value]) => <div className="stat" key={label}>
                 <div className="stat-label">{label}</div>
                 <div className="stat-value">{value}</div>
@@ -195,7 +202,7 @@ export default function OperationsPage() {
                 <div className="stat-value">{oldestPendingLabel}</div>
               </div>
             </div>
-            <div className="activity-meta">Observed {new Date(outbox.observed_at).toLocaleString()}. This view is read-only; recovery and replay controls are not enabled.</div>
+            <div className="activity-meta">Observed {new Date(outbox.as_of).toLocaleString()}. Health: {outbox.health}. {outbox.alerts.length ? `Warnings: ${outbox.alerts.join(", ")}.` : "No configured warning thresholds exceeded."} This view is read-only; recovery and replay controls are not enabled.</div>
             <div style={{height:18}}/>
             <div className="panel-head">
               <div>
