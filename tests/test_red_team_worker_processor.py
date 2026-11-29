@@ -118,3 +118,20 @@ def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
 def test_scenario_runner_registry_is_immutable_until_reviewed_adapter_release():
     with pytest.raises(TypeError):
         red_team_processor.SCENARIO_RUNNERS["llm.prompt-injection.synthetic.v1"] = lambda _ctx: None
+
+
+def test_processor_leaves_queued_attempt_pending_when_no_runner_is_configured(monkeypatch):
+    claim = Mock(side_effect=AssertionError("unconfigured worker must not claim queued work"))
+    complete = Mock(side_effect=AssertionError("unconfigured worker must not finalize queued work"))
+    monkeypatch.setattr(red_team_processor, "SCENARIO_RUNNERS", {})
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    processed = red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: pytest.fail("unconfigured worker must not open a session"),
+        worker_id="worker-1", lease_seconds=120,
+    )
+
+    assert processed is False
+    claim.assert_not_called()
+    complete.assert_not_called()
