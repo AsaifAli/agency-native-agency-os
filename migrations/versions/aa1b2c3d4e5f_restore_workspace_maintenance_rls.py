@@ -192,11 +192,7 @@ def worker_workspace_predicate(table: str) -> str:
                     SELECT 1 FROM public.executions AS e
                     WHERE e.org_id = delegations.org_id
                       AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id IN (
-                          delegations.parent_task_id,
-                          delegations.child_task_id,
-                          delegations.dependency_task_id
-                      )
+                      AND e.task_id = delegations.child_task_id
                       AND agency_os_private.worker_has_execution_context(
                           e.org_id, e.workspace_id, e.id
                       )
