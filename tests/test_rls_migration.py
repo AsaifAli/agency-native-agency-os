@@ -52,7 +52,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # Orchestration plan links receive tenant scope in a later additive
     # migration; keep the original tenant-RLS revision immutable.
     expected.pop("orchestration_plan_delegations", None)
-    assert MIGRATION.ORG_TABLES == expected
+    # Requirement traceability was added by the later p3 migration, which has\n    # its own FORCE-RLS policies; it is not part of the historical baseline.\n    expected.difference_update({\n        "project_requirements", "project_requirement_revisions",\n        "requirement_task_links", "requirement_qa_issue_links",\n        "requirement_evaluation_links",\n    })\n    assert MIGRATION.ORG_TABLES == expected
 
 
 def test_rls_migration_has_security_definer_membership_and_dedicated_roles():
@@ -117,6 +117,9 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
+        "project_requirements", "project_requirement_revisions",
+        "requirement_task_links", "requirement_qa_issue_links",
+        "requirement_evaluation_links",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -154,6 +157,9 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
+        "project_requirements", "project_requirement_revisions",
+        "requirement_task_links", "requirement_qa_issue_links",
+        "requirement_evaluation_links",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
