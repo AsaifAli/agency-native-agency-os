@@ -73,6 +73,7 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                 "read_audit_checkpoint_material",
                 "complete_audit_checkpoint",
                 "fail_audit_checkpoint",
+                "verify_audit_checkpoint_snapshot",
             }
             function_security = connection.execute(text("""
                 SELECT procedure.proname, procedure.prosecdef,
@@ -83,7 +84,7 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                     ON schema.oid = procedure.pronamespace
                  WHERE schema.nspname = 'agency_os_checkpoint'
             """)).mappings().all()
-            assert len(function_security) == 5
+            assert len(function_security) == 6
             assert all(row["prosecdef"] for row in function_security)
             assert all(row["owner"] == "agency_os_migrator" for row in function_security)
             assert all(
