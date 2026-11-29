@@ -164,6 +164,43 @@ class Lead(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
 
+class LeadAttributionTouchpoint(Base):
+    """Immutable, workspace-scoped acquisition and campaign attribution history."""
+    __tablename__ = "lead_attribution_touchpoints"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id"],
+            ["leads.org_id", "leads.workspace_id", "leads.id"],
+            ondelete="CASCADE",
+            name="fk_lead_attribution_lead_scope",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "lead_id", "idempotency_key",
+            name="uq_lead_attribution_idempotency",
+        ),
+        Index(
+            "ix_lead_attribution_scope_lead_time",
+            "org_id", "workspace_id", "lead_id", "occurred_at",
+        ),
+        CheckConstraint("length(trim(source)) > 0", name="ck_lead_attribution_source_nonempty"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    source: Mapped[str] = mapped_column(String(120), nullable=False)
+    medium: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    campaign: Mapped[str] = mapped_column(String(160), nullable=False, default="", server_default="")
+    campaign_id: Mapped[str] = mapped_column(String(160), nullable=False, default="", server_default="")
+    referrer_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    landing_page_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class LeadResearchRecord(Base):
     """Append-only, source-backed research findings prepared by a human or agent."""
     __tablename__ = "lead_research_records"
