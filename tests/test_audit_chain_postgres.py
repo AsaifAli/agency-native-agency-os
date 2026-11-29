@@ -537,3 +537,76 @@ def test_audit_chain_verifier_detects_privileged_ledger_metadata_tampering(
         for engine in engines.values():
             engine.dispose()
 
+def test_audit_chain_verifier_detects_migrator_rewrite_after_disabling_append_only_trigger():
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Audit chain migrator trigger-bypass test"},
+            )
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.audit_chain.migrator_bypass',
+                     'test', :resource_id, '{"synthetic": true}'::json, now())
+            """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
+
+        with engines["migrator"].connect() as connection:
+            before = verify_audit_chain(connection, org_id)
+        assert before["valid"] is True
+
+        # The migration role owns the database objects and can disable its
+        # append-only trigger. This is a privileged-administrator boundary,
+        # not a protection that a database-local trigger can enforce.
+        with engines["migrator"].begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE public.audit_events DISABLE TRIGGER audit_events_append_only"
+            ))
+            connection.execute(text("""
+                UPDATE public.audit_events
+                   SET payload = '{"tampered_by_migrator": true}'::json
+                 WHERE id = :event_id
+            """), {"event_id": event_id})
+            connection.execute(text(
+                "ALTER TABLE public.audit_events ENABLE TRIGGER audit_events_append_only"
+            ))
+
+        with engines["migrator"].connect() as connection:
+            after = verify_audit_chain(connection, org_id)
+        assert after["valid"] is False
+        assert any(
+            failure["code"] == "EVENT_HASH_MISMATCH"
+            and failure["event_id"] == event_id
+            for failure in after["failures"]
+        )
+    finally:
+        # Ensure a failed assertion cannot leave the test database trigger
+        # disabled for later tests.
+        with engines["migrator"].begin() as connection:
+            connection.execute(text(
+                "ALTER TABLE public.audit_events ENABLE TRIGGER audit_events_append_only"
+            ))
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                {"org_id": org_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
