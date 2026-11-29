@@ -33,6 +33,7 @@ def test_api_cannot_select_users_directly_but_can_execute_narrow_lookup_function
                     has_function_privilege(current_user, 'agency_os_private.lookup_active_user_by_id(text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.bind_user_oidc_identity(text, text, text)', 'EXECUTE'),
                     has_table_privilege(current_user, 'public.users', 'INSERT'),
                     has_table_privilege(current_user, 'public.users', 'UPDATE'),
                     has_table_privilege(current_user, 'public.users', 'DELETE'),
@@ -42,7 +43,7 @@ def test_api_cannot_select_users_directly_but_can_execute_narrow_lookup_function
                     has_column_privilege(current_user, 'public.users', 'display_name', 'UPDATE'),
                     has_column_privilege(current_user, 'public.users', 'active', 'UPDATE')
             """)).one()
-            assert privileges == (False, True, True, True, True, False, False, False, True, True, False, False, False)
+            assert privileges == (False, True, True, True, True, True, False, False, False, False, False, False, False, False)
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT * FROM public.users LIMIT 1"))
             connection.rollback()
@@ -68,7 +69,7 @@ def test_worker_cannot_read_or_mutate_the_shared_user_directory_or_execute_ident
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE')
             """)).one()
-            assert privileges == (False, False, False, False, False, False, False, False)
+            assert privileges == (False, False, False, False, False, False, False, False, False)
     finally:
         engine.dispose()
 
@@ -97,18 +98,19 @@ def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
 
         with app_engine.begin() as connection:
             result = connection.execute(text("""
-                UPDATE public.users
-                   SET oidc_issuer = 'https://auth.example.test',
-                       oidc_subject = 'synthetic-subject'
-                 WHERE id = :id
+                SELECT agency_os_private.bind_user_oidc_identity(
+                    :id, 'https://auth.example.test', 'synthetic-subject'
+                )
             """), {"id": user_id})
-            assert result.rowcount == 1
+            assert result.scalar_one() is True
 
-        with pytest.raises(DBAPIError):
-            with app_engine.begin() as connection:
-                connection.execute(text("""
-                    UPDATE public.users SET email = 'attacker@example.test' WHERE id = :id
-                """), {"id": user_id})
+        for statement in (
+            "UPDATE public.users SET email = 'attacker@example.test' WHERE id = :id",
+            "UPDATE public.users SET oidc_issuer = 'https://evil.example.test' WHERE id = :id",
+        ):
+            with pytest.raises(DBAPIError):
+                with app_engine.begin() as connection:
+                    connection.execute(text(statement), {"id": user_id})
 
         with app_engine.connect() as connection:
             identity = connection.execute(text("""
