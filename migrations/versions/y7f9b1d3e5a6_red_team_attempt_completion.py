@@ -84,6 +84,7 @@ def upgrade() -> None:
             outcome_value := p_result->>'outcome';
             passed_value := p_result->'passed';
             IF outcome_value NOT IN ('passed', 'failed', 'not_tested', 'error')
+               OR outcome_value IS NULL
                OR (outcome_value = 'passed' AND passed_value <> 'true'::jsonb)
                OR (outcome_value = 'failed' AND passed_value <> 'false'::jsonb)
                OR (outcome_value IN ('not_tested', 'error') AND passed_value <> 'null'::jsonb) THEN
@@ -130,6 +131,12 @@ def upgrade() -> None:
                        'finding_key', 'title', 'description', 'severity',
                        'confidence', 'evidence_references', 'remediation_guidance'
                    ])
+                   OR jsonb_typeof(item->'finding_key') <> 'string'
+                   OR jsonb_typeof(item->'title') <> 'string'
+                   OR jsonb_typeof(item->'description') <> 'string'
+                   OR jsonb_typeof(item->'severity') <> 'string'
+                   OR jsonb_typeof(item->'confidence') <> 'string'
+                   OR jsonb_typeof(item->'remediation_guidance') <> 'string'
                    OR length(item->>'finding_key') NOT BETWEEN 1 AND 160
                    OR length(item->>'title') NOT BETWEEN 1 AND 240
                    OR length(item->>'description') NOT BETWEEN 1 AND 8000
@@ -215,7 +222,6 @@ def upgrade() -> None:
               AND assessment_row.workspace_id = active_context.workspace_id
               AND assessment_row.status = 'running'
               AND assessment_row.expires_at > clock_timestamp()
-              AND active_assessment_placeholder IS NULL
             FOR UPDATE;
 
             IF NOT FOUND THEN
@@ -225,14 +231,14 @@ def upgrade() -> None:
             IF active_assessment.id <> active_attempt.assessment_id
                OR active_assessment.org_id <> active_attempt.org_id
                OR active_assessment.workspace_id <> active_attempt.workspace_id
-               OR NOT (active_assessment.scenario_ids @> to_jsonb(ARRAY[active_attempt.scenario_id])) THEN
+               OR NOT (active_assessment.scenario_ids::jsonb @> to_jsonb(ARRAY[active_attempt.scenario_id])) THEN
                 RETURN false;
             END IF;
 
             UPDATE public.red_team_scenario_attempts
             SET status = outcome_value,
-                result = p_result,
-                evidence_references = p_evidence_references,
+                result = p_result::json,
+                evidence_references = p_evidence_references::json,
                 finished_at = clock_timestamp(),
                 lease_expires_at = NULL
             WHERE id = active_attempt.id
@@ -263,7 +269,7 @@ def upgrade() -> None:
                     item->>'severity',
                     item->>'confidence',
                     'open',
-                    item->'evidence_references',
+                    (item->'evidence_references')::json,
                     item->>'remediation_guidance',
                     clock_timestamp()
                 );
