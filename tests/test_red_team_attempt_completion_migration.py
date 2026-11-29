@@ -78,3 +78,13 @@ def test_initial_completion_sql_has_no_placeholder_and_uses_json_column_casts():
     assert "result = p_result::json" in source
     assert "evidence_references = p_evidence_references::json" in source
     assert "(item->'evidence_references')::json" in source
+
+
+
+def test_finding_evidence_references_are_validated_as_json_strings_before_membership():
+    source = MIGRATION_PATH.read_text()
+    assert "finding_evidence_item jsonb" in source
+    assert "jsonb_typeof(finding_evidence_item) <> 'string'" in source
+    assert "finding_evidence_item #>> '{}'" in source
+    assert "finding_evidence_item #>> '{}' !~" in source
+    assert "jsonb_array_elements_text(finding_refs)" not in source
