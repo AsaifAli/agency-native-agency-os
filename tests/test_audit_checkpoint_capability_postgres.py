@@ -1,5 +1,6 @@
 """PostgreSQL proof for event-bound organization audit checkpoint capabilities."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 import secrets
@@ -215,6 +216,37 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
         _cleanup(admin, org_b, audit_b, event_b)
         checkpoint.dispose()
         admin.dispose()
+
+
+
+def test_concurrent_checkpoint_claims_never_issue_the_same_event_twice():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        worker_ids = (
+            f"checkpoint-worker-a-{suffix}",
+            f"checkpoint-worker-b-{suffix}",
+        )
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [
+                executor.submit(_claim, checkpoint, worker_id=worker_id)
+                for worker_id in worker_ids
+            ]
+            results = [future.result(timeout=15) for future in futures]
+
+        claimed_event_ids = [
+            claim["event_id"] for _, claim in results if claim is not None
+        ]
+        assert claimed_event_ids.count(event_id) == 1
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
 
 
 def test_workspace_worker_cannot_claim_organization_checkpoint_event():
