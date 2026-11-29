@@ -517,3 +517,38 @@ def test_lead_qualification_assessments_enforce_workspace_rls_and_founder_only_d
     assert "founder decision is immutable once recorded" in source
     assert "SELECT EXISTS (SELECT 1 FROM lead_qualification_assessments)" in source
     assert "Unsafe downgrade refused" in source
+
+
+def test_lead_qualification_evidence_is_relational_and_same_lead_scoped():
+    from app.db import REQUIRED_RLS_TABLES
+
+    research = Base.metadata.tables["lead_research_records"]
+    assessment = Base.metadata.tables["lead_qualification_assessments"]
+    evidence = Base.metadata.tables["lead_qualification_evidence"]
+
+    research_constraints = {c.name for c in research.constraints}
+    assessment_constraints = {c.name for c in assessment.constraints}
+    evidence_constraints = {c.name for c in evidence.constraints}
+
+    assert "uq_lead_research_scope_lead_id" in research_constraints
+    assert "fk_lead_research_lead_scope" in research_constraints
+    assert "uq_lead_qualification_scope_lead_id" in assessment_constraints
+    assert "fk_lead_qualification_evidence_assessment_scope" in evidence_constraints
+    assert "fk_lead_qualification_evidence_research_scope" in evidence_constraints
+    assert "uq_lead_qualification_evidence_position" in evidence_constraints
+    assert "lead_qualification_evidence" in REQUIRED_RLS_TABLES
+
+    migration_path = PATH.with_name(
+        "f6a9c2d4e8b1_lead_qualification_relational_evidence.py"
+    )
+    source = migration_path.read_text()
+    assert 'down_revision = "e2f4a6c8d0b2"' in source
+    assert "research_record_ids" in source
+    assert "backfill" in source.lower()
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "REVOKE ALL ON TABLE public.lead_qualification_evidence" in source
+    assert "agency_os_worker" in source
+    assert "lead_research_records_append_only" in source
+    assert "Unsafe downgrade refused" in source
