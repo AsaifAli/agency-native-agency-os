@@ -35,7 +35,7 @@ def upgrade() -> None:
         $function$
     """)
     op.execute("""
-        CREATE OR REPLACE FUNCTION agency_os_private.lookup_user_by_id(
+        CREATE OR REPLACE FUNCTION agency_os_private.lookup_active_user_by_id(
             p_user_id text
         ) RETURNS TABLE (
             id varchar(36), email varchar(320), display_name varchar(200),
@@ -50,6 +50,7 @@ def upgrade() -> None:
                    u.oidc_issuer, u.oidc_subject
               FROM public.users AS u
              WHERE u.id = p_user_id
+               AND u.active IS TRUE
              LIMIT 1
         $function$
     """)
@@ -98,7 +99,7 @@ def upgrade() -> None:
 
     for signature in (
         "agency_os_private.lookup_user_by_email(text)",
-        "agency_os_private.lookup_user_by_id(text)",
+        "agency_os_private.lookup_active_user_by_id(text)",
         "agency_os_private.lookup_user_by_oidc_subject(text, text)",
         "agency_os_private.lock_user_by_email(text)",
     ):
