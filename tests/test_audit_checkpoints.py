@@ -222,8 +222,8 @@ def test_checkpoint_chain_verification_rejects_wrong_organization():
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"unit-test-only-secret"),
         organization_id="org-synthetic-999",
-        chain_sequence=42,
-        chain_head_hash="a" * 64,
+        database_head_sequence=42,
+        database_hash_at_checkpoint="a" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "organization_mismatch"
@@ -236,8 +236,8 @@ def test_checkpoint_chain_verification_detects_database_rollback():
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"unit-test-only-secret"),
         organization_id="org-synthetic-001",
-        chain_sequence=41,
-        chain_head_hash="a" * 64,
+        database_head_sequence=41,
+        database_hash_at_checkpoint="a" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "database_rollback"
@@ -250,8 +250,8 @@ def test_checkpoint_chain_verification_detects_exact_sequence_hash_mismatch():
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"unit-test-only-secret"),
         organization_id="org-synthetic-001",
-        chain_sequence=42,
-        chain_head_hash="b" * 64,
+        database_head_sequence=42,
+        database_hash_at_checkpoint="b" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "chain_hash_mismatch"
@@ -264,8 +264,8 @@ def test_checkpoint_chain_verification_marks_newer_database_head_as_historical()
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"unit-test-only-secret"),
         organization_id="org-synthetic-001",
-        chain_sequence=57,
-        chain_head_hash="c" * 64,
+        database_head_sequence=57,
+        database_hash_at_checkpoint="a" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "verified_historical"
@@ -280,8 +280,8 @@ def test_checkpoint_chain_verification_requires_signature_before_chain_match():
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"wrong-secret"),
         organization_id="org-synthetic-001",
-        chain_sequence=42,
-        chain_head_hash="a" * 64,
+        database_head_sequence=42,
+        database_hash_at_checkpoint="a" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "invalid_signature"
@@ -294,8 +294,8 @@ def test_checkpoint_chain_verification_reports_current_head_only_when_exactly_an
     result = verify_checkpoint_against_chain(
         signed_record(), FakeVerifier(b"unit-test-only-secret"),
         organization_id="org-synthetic-001",
-        chain_sequence=42,
-        chain_head_hash="a" * 64,
+        database_head_sequence=42,
+        database_hash_at_checkpoint="a" * 64,
         chain_serialization_version=1,
     )
     assert result.status == "verified_current"
