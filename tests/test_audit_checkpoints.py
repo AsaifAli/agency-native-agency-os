@@ -528,3 +528,44 @@ def test_checkpoint_key_lifecycle_rejects_unknown_key_id_and_algorithm_mismatch(
     })
     with pytest.raises(CheckpointKeyNotTrustedError):
         validate_checkpoint_key_for_record(record, wrong_algorithm)
+
+
+def test_signature_verification_applies_independent_key_registry_policy():
+    from app.audit_checkpoints import (
+        CheckpointKeyNotTrustedError,
+        TrustedCheckpointKey,
+        verify_checkpoint_signature,
+    )
+
+    record = signed_record()
+
+    class Registry:
+        def resolve(self, key_id):
+            assert key_id == "test-key-v1"
+            return TrustedCheckpointKey(
+                key_id=key_id,
+                signature_algorithm="test-hmac-sha256",
+                public_key_fingerprint="b" * 64,
+                status="retired",
+                valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                retired_at=datetime(2026, 11, 28, tzinfo=timezone.utc),
+            )
+
+    with pytest.raises(CheckpointKeyNotTrustedError):
+        verify_checkpoint_signature(
+            record, FakeVerifier(b"unit-test-only-secret"), key_registry=Registry()
+        )
+
+
+def test_signature_verification_distinguishes_key_registry_outage():
+    from app.audit_checkpoints import CheckpointVerificationUnavailable, verify_checkpoint_signature
+
+    class UnavailableRegistry:
+        def resolve(self, key_id):
+            raise TimeoutError("synthetic registry timeout")
+
+    with pytest.raises(CheckpointVerificationUnavailable):
+        verify_checkpoint_signature(
+            signed_record(), FakeVerifier(b"unit-test-only-secret"),
+            key_registry=UnavailableRegistry(),
+        )
