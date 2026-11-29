@@ -60,6 +60,7 @@ def test_agent_session_insert_has_a_separate_execution_identity_check():
     assert "mi.id = agent_sessions.machine_identity_id" in check
     assert "mi.subject_id = e.agent_id" in check
     assert "worker_has_execution_context" in check
+    assert "previous.status IN ('expired', 'cancelled', 'closed')" in check
 
     source = MIGRATION_PATH.read_text()
     assert "check_predicate = predicate.replace(" in source
@@ -69,6 +70,7 @@ def test_agent_session_insert_has_a_separate_execution_identity_check():
     assert "mi.id = agent_sessions.machine_identity_id" in insert_check
     assert "mi.subject_id = e.agent_id" in insert_check
     assert "worker_has_workspace_context" not in insert_check
+    assert "previous.status IN ('expired', 'cancelled', 'closed')" in insert_check
 
 
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
