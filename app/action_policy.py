@@ -1,5 +1,5 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 
 from fastapi import HTTPException
@@ -9,6 +9,12 @@ from sqlalchemy.orm import Session
 from app.audit import record_event
 from app.models import Approval, ApprovalStatus, Membership, User
 from app.auth import has_founder_authority
+
+
+# Short-lived authorization for actions that initiate live external contact.
+APPROVAL_MAX_AGE = {
+    "telephony.outbound_call": timedelta(minutes=15),
+}
 
 
 MANDATORY_APPROVAL_ACTIONS = {
@@ -199,6 +205,16 @@ def require_approved_action(
             status_code=409,
             detail="Approval has not been approved",
         )
+
+    max_age = APPROVAL_MAX_AGE.get(action_type)
+    if max_age is not None:
+        decided_at = approval.decided_at
+        if decided_at is None:
+            raise HTTPException(409, detail="Approval has no valid decision timestamp")
+        if decided_at.tzinfo is None:
+            decided_at = decided_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - decided_at > max_age:
+            raise HTTPException(409, detail="Approval has expired; request a new approval")
 
     if approval.decided_by is None or not has_founder_authority(
         db, org_id, approval.decided_by
