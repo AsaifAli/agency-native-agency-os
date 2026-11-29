@@ -1,6 +1,6 @@
 """Unit tests for the isolated PostgreSQL checkpoint RPC adapter."""
 
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -19,7 +19,7 @@ def mock_role_verification_for_unit_engines(monkeypatch):
 
 
 def _connection_with_result(result):
-    connection = Mock()
+    connection = MagicMock()
     execution = Mock()
     execution.mappings.return_value.one_or_none.return_value = result
     execution.scalar_one.return_value = result
