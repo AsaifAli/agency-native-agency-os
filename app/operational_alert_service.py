@@ -119,10 +119,10 @@ def sync_outbox_alerts(
 
         row.facts = dict(facts)
         row.last_observed_at = current
-        row.occurrence_count += 1
         if row.status == "resolved":
             row.status = "active"
             row.resolved_at = None
+            row.occurrence_count += 1
             transitions.append((row, "reopened"))
         result["updated"] += 1
 
