@@ -1212,3 +1212,70 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run(client):
         },
     )
     assert wrong_scope.status_code == 404
+
+
+def test_opportunity_stage_history_records_only_real_workspace_scoped_transitions(client):
+    org, ws = client.org_id, client.ws_id
+    local_client = client.post(
+        f"/v1/orgs/{org}/clients", headers=auth(),
+        json={"workspace_id": ws, "name": "Stage history client"},
+    )
+    assert local_client.status_code == 201, local_client.text
+
+    created = client.post(
+        f"/v1/orgs/{org}/opportunities", headers=auth(), json={
+            "workspace_id": ws, "title": "Stage history engagement",
+            "amount_minor": 125000, "currency": "INR", "probability": 30,
+        },
+    )
+    assert created.status_code == 201, created.text
+    opportunity_id = created.json()["id"]
+
+    def get_history(workspace_id=ws):
+        return client.get(
+            f"/v1/orgs/{org}/opportunities/{opportunity_id}/stage-history",
+            headers=auth(), params={"workspace_id": workspace_id},
+        )
+
+    initial = get_history()
+    assert initial.status_code == 200, initial.text
+    assert len(initial.json()) == 1
+    assert initial.json()[0]["transition_type"] == "created"
+    assert initial.json()[0]["from_stage"] is None
+    assert initial.json()[0]["to_stage"] == "qualification"
+
+    moved = client.patch(
+        f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+        headers=auth(), json={"stage": "proposal"},
+    )
+    assert moved.status_code == 200, moved.text
+
+    linked = client.patch(
+        f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+        headers=auth(), json={
+            "stage": "proposal", "client_id": local_client.json()["id"],
+        },
+    )
+    assert linked.status_code == 200, linked.text
+
+    repeated = client.patch(
+        f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+        headers=auth(), json={"stage": "proposal"},
+    )
+    assert repeated.status_code == 200, repeated.text
+
+    reopened = client.patch(
+        f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+        headers=auth(), json={"stage": "discovery"},
+    )
+    assert reopened.status_code == 200, reopened.text
+
+    final_history = get_history()
+    assert final_history.status_code == 200, final_history.text
+    rows = final_history.json()
+    assert [row["transition_type"] for row in rows] == ["created", "changed", "changed"]
+    assert [(row["from_stage"], row["to_stage"]) for row in rows[1:]] == [
+        ("qualification", "proposal"), ("proposal", "discovery"),
+    ]
+    assert all(row["actor_user_id"] == client.user_id for row in rows)
+    assert get_history(client.other_ws_id).status_code == 404
