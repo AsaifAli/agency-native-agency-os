@@ -376,8 +376,13 @@ def process_one_audit_checkpoint(
             )
         except CheckpointLeaseLost:
             logger.warning("Checkpoint lease lost before failure could be recorded")
-        except Exception:
-            logger.exception("Could not persist checkpoint failure transition")
+        except Exception as failure_exc:
+            # SQLAlchemy exception text can include bound parameters. Keep logs
+            # to the exception class; the capability hash must never be logged.
+            logger.error(
+                "Could not persist checkpoint failure transition; error_type=%s",
+                type(failure_exc).__name__,
+            )
         raise
     finally:
         heartbeat.stop()
