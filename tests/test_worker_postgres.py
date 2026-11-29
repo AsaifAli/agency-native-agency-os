@@ -864,6 +864,7 @@ import os
 import time
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
+import app.models  # noqa: F401 — register workspace FK metadata in this child process
 from app.outbox_service import dispatch_outbox_batch
 
 engine = create_engine(os.environ["AGENCY_OS_TEST_DATABASE_URL"], pool_pre_ping=True)
