@@ -249,6 +249,11 @@ class LeadQualificationAssessment(Base):
             "decision IS NULL OR decision IN ('accepted','rejected')",
             name="ck_lead_qualification_decision",
         ),
+        CheckConstraint(
+            "(decision IS NULL AND decided_by_user_id IS NULL AND decided_at IS NULL) OR "
+            "(decision IS NOT NULL AND decided_by_user_id IS NOT NULL AND decided_at IS NOT NULL)",
+            name="ck_lead_qualification_decision_metadata",
+        ),
         Index("ix_lead_qualification_scope_lead_created", "org_id", "workspace_id", "lead_id", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
