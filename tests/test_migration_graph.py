@@ -120,7 +120,7 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
     assert integrity_revision.down_revision == "ab2c3d4e5f67"
-    assert script.get_heads() == ["r3d7e9a1c5f2"]
+    assert script.get_heads() == ["s5e7a9c1d3f6"]
 
 
 
