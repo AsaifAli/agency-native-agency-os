@@ -20,6 +20,7 @@ def upgrade() -> None:
         )
         RETURNS TABLE (
             org_id text,
+            event_created_at timestamptz,
             checkpoint_sequence bigint,
             checkpoint_hash bytea,
             head_sequence bigint,
@@ -41,6 +42,7 @@ def upgrade() -> None:
             verified_head_hash bytea := pg_catalog.decode(pg_catalog.repeat('00', 32), 'hex');
             checkpoint_prefix_hash bytea;
             checkpoint_serialization_version integer;
+            requested_prefix_found boolean := false;
             recomputed_hash bytea;
             is_chain_valid boolean := true;
         BEGIN
@@ -62,7 +64,7 @@ def upgrade() -> None:
                     USING ERRCODE = '25001';
             END IF;
 
-            SELECT capability.org_id, capability.chain_sequence
+            SELECT capability.org_id, capability.chain_sequence, event.created_at
               INTO capability_row
               FROM public.outbox_events AS event
               JOIN agency_os_private.audit_checkpoint_capabilities AS capability
@@ -171,9 +173,11 @@ def upgrade() -> None:
                 expected_sequence := chain_row.chain_sequence + 1;
 
                 IF chain_row.chain_sequence = capability_row.chain_sequence THEN
-                    checkpoint_prefix_hash := chain_row.event_hash;
-                    checkpoint_serialization_version := chain_row.serialization_version;
+                    requested_prefix_found := true;
                 END IF;
+                -- Coalesce stale requests to the authoritative latest chain head.
+                checkpoint_prefix_hash := chain_row.event_hash;
+                checkpoint_serialization_version := chain_row.serialization_version;
             END LOOP;
 
             SELECT head.last_sequence, head.last_hash
@@ -190,7 +194,8 @@ def upgrade() -> None:
                 END IF;
             END IF;
 
-            IF verified_head_sequence < capability_row.chain_sequence
+            IF NOT requested_prefix_found
+               OR verified_head_sequence < capability_row.chain_sequence
                OR checkpoint_prefix_hash IS NULL
                OR checkpoint_serialization_version IS DISTINCT FROM 1 THEN
                 is_chain_valid := false;
@@ -198,7 +203,8 @@ def upgrade() -> None:
 
             RETURN QUERY
             SELECT capability_row.org_id::text,
-                   capability_row.chain_sequence,
+                   capability_row.created_at,
+                   verified_head_sequence,
                    checkpoint_prefix_hash,
                    verified_head_sequence,
                    verified_head_hash,
