@@ -162,12 +162,9 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                     db.query(OutboxEvent).filter(
                         OutboxEvent.id.in_(event_ids)
                     ).delete(synchronize_session=False)
-                db.query(MachineIdentity).filter_by(id=identity_id).delete(
-                    synchronize_session=False
-                )
                 db.commit()
             # The successful scrape emits append-only audit evidence. Retain
-            # its synthetic organization/workspaces/user rather than bypassing
-            # the audit-chain retention contract during test cleanup.
+            # the synthetic organization/workspaces/user/identity rather than
+            # bypassing the audit-chain retention contract during cleanup.
         app_engine.dispose()
         admin_engine.dispose()
