@@ -515,6 +515,138 @@ def test_outbox_summary_founder_response_is_scoped_and_payload_free():
     assert "other_workspace" not in str(body)
 
 
+def test_outbox_dead_letters_requires_authentication():
+    response = TestClient(app).get(
+        f"/v1/orgs/{_org_id()}/workspaces/ws-test/outbox/dead-letters"
+    )
+    assert response.status_code == 401
+
+
+def test_outbox_dead_letters_rejects_org_owner_without_founder_authority():
+    db = SessionLocal()
+    try:
+        user = User(
+            email=f"outbox-nonfounder-{uuid.uuid4().hex}@test.local",
+            display_name="Non-founder owner",
+        )
+        db.add(user)
+        db.flush()
+        db.add(Membership(org_id=_org_id(), user_id=user.id, role=Role.owner))
+        db.add(WorkspaceGrant(
+            org_id=_org_id(), workspace_id="ws-test", user_id=user.id,
+            granted_by=user.id,
+        ))
+        db.commit()
+        email = user.email
+    finally:
+        db.close()
+
+    response = TestClient(app).get(
+        f"/v1/orgs/{_org_id()}/workspaces/ws-test/outbox/dead-letters",
+        headers={"Authorization": f"Bearer dev:{email}"},
+    )
+    assert response.status_code == 403
+
+
+def test_outbox_dead_letters_are_founder_only_workspace_scoped_and_redacted():
+    org_id = _org_id()
+    db = SessionLocal()
+    try:
+        owner = db.query(User).filter_by(email="owner@test.local").one()
+        authority = db.query(FounderAuthority).filter_by(
+            org_id=org_id, user_id=owner.id,
+        ).one_or_none()
+        if authority is None:
+            db.add(FounderAuthority(org_id=org_id, user_id=owner.id, active=True))
+
+        event_id = str(uuid.uuid4())
+        db.add(OutboxEvent(
+            id=event_id,
+            org_id=org_id,
+            workspace_id="ws-test",
+            event_type="test.dead_letter",
+            schema_version=2,
+            aggregate_type="test_aggregate",
+            aggregate_id=str(uuid.uuid4()),
+            idempotency_key=f"private-idempotency-{uuid.uuid4().hex}",
+            payload={"secret_payload": "never-return-this"},
+            status="dead_letter",
+            attempts=8,
+            max_attempts=8,
+            last_error="RuntimeError: credential=never-return-this",
+        ))
+        db.add(OutboxEvent(
+            org_id=org_id,
+            workspace_id="ws-test",
+            event_type="test.pending",
+            schema_version=1,
+            aggregate_type="test_aggregate",
+            aggregate_id=str(uuid.uuid4()),
+            idempotency_key=f"pending-{uuid.uuid4().hex}",
+            payload={"pending": True},
+            status="pending",
+        ))
+        other_workspace = Workspace(
+            id=f"outbox-dead-letter-other-{uuid.uuid4().hex[:10]}",
+            org_id=org_id,
+            name="Other dead-letter workspace",
+        )
+        db.add(other_workspace)
+        db.flush()
+        db.add(OutboxEvent(
+            org_id=org_id,
+            workspace_id=other_workspace.id,
+            event_type="test.other_workspace_dead_letter",
+            schema_version=1,
+            aggregate_type="test_aggregate",
+            aggregate_id=str(uuid.uuid4()),
+            idempotency_key=f"other-{uuid.uuid4().hex}",
+            payload={"other": True},
+            status="dead_letter",
+            attempts=8,
+            max_attempts=8,
+            last_error="ValueError: hidden",
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    response = TestClient(app).get(
+        f"/v1/orgs/{org_id}/workspaces/ws-test/outbox/dead-letters",
+        params={"limit": 10},
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body) == 1
+    assert body[0]["id"] == event_id
+    assert body[0]["event_type"] == "test.dead_letter"
+    assert body[0]["schema_version"] == 2
+    assert body[0]["aggregate_type"] == "test_aggregate"
+    assert body[0]["attempts"] == 8
+    assert body[0]["max_attempts"] == 8
+    assert body[0]["error_type"] == "RuntimeError"
+    assert set(body[0]) == {
+        "id", "event_type", "schema_version", "aggregate_type",
+        "attempts", "max_attempts", "created_at", "error_type",
+    }
+    rendered = str(body)
+    assert "never-return-this" not in rendered
+    assert "credential=" not in rendered
+    assert "private-idempotency" not in rendered
+    assert "aggregate_id" not in rendered
+    assert "other_workspace" not in rendered
+
+
+def test_outbox_dead_letters_rejects_invalid_limit():
+    response = TestClient(app).get(
+        f"/v1/orgs/{_org_id()}/workspaces/ws-test/outbox/dead-letters",
+        params={"limit": 101},
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+    )
+    assert response.status_code == 422
+
+
 def test_execution_history_exposes_normalized_usage_without_transcript():
     org_id, workspace_id, task_id, agent_id = _seed_execution_records("mock")
     client = TestClient(app)
