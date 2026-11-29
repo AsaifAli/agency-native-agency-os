@@ -846,6 +846,15 @@ def test_database_checkpoint_verification_fails_closed_on_registry_outage_before
         )
 
 
+
+class StableSnapshotConnection:
+    def in_transaction(self):
+        return True
+
+    def execute(self, _statement):
+        return type("Result", (), {"scalar_one": lambda _self: "repeatable read"})()
+
+
 def test_database_checkpoint_producer_signs_and_persists_only_verified_stable_head(monkeypatch):
     from app import audit_chain
     from app.audit_checkpoints import create_checkpoint_from_database
@@ -873,7 +882,7 @@ def test_database_checkpoint_producer_signs_and_persists_only_verified_stable_he
 
     store = MemoryCheckpointStore()
     record, persistence = create_checkpoint_from_database(
-        object(),
+        StableSnapshotConnection(),
         "org-synthetic-001",
         signer=FakeSigner(b"unit-test-only-secret"),
         signing_key_id="test-key-v1",
@@ -903,7 +912,7 @@ def test_database_checkpoint_producer_refuses_invalid_or_unstable_chain(monkeypa
     signer = Mock(side_effect=AssertionError("invalid chain must not be signed"))
     with pytest.raises(ValueError, match="local audit chain"):
         create_checkpoint_from_database(
-            object(),
+            StableSnapshotConnection(),
             "org-synthetic-001",
             signer=signer,
             signing_key_id="test-key-v1",
@@ -944,7 +953,7 @@ def test_database_checkpoint_producer_reuses_existing_checkpoint_for_same_head(m
 
     signer = Mock(side_effect=AssertionError("existing checkpoint must be reused"))
     record, persistence = create_checkpoint_from_database(
-        object(),
+        StableSnapshotConnection(),
         "org-synthetic-001",
         signer=signer,
         signing_key_id="test-key-v1",
