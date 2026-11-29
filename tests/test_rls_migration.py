@@ -415,3 +415,4 @@ def test_support_case_migration_enforces_workspace_rls_and_restricted_writes():
     assert 'support_case_transition_guard' in source
     assert 'response_due_at' in source
     assert 'fk_support_case_messages_case_scope' in source
+    assert 'status, assigned_to_user_id, first_response_at' in source
