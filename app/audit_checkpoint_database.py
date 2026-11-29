@@ -46,6 +46,11 @@ class PostgresCheckpointDatabase:
             pool_recycle=1800,
             echo=False,
         )
+        try:
+            verify_checkpoint_worker_database_role(engine)
+        except Exception:
+            engine.dispose()
+            raise
         return cls(engine)
 
     def close(self) -> None:
