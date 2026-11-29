@@ -446,3 +446,94 @@ def test_audit_chain_verifier_detects_nonzero_hash_on_empty_chain_head():
             )
         for engine in engines.values():
             engine.dispose()
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_failure"),
+    [
+        ("previous_hash", "PREVIOUS_HASH_MISMATCH"),
+        ("event_hash", "EVENT_HASH_MISMATCH"),
+        ("chain_sequence", "SEQUENCE_GAP"),
+    ],
+)
+def test_audit_chain_verifier_detects_privileged_ledger_metadata_tampering(
+    mutation, expected_failure
+):
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    mutations = {
+        "previous_hash": (
+            text("""
+                UPDATE agency_os_private.audit_event_chain
+                   SET previous_hash = :value
+                 WHERE org_id = :org_id AND event_id = :event_id
+            """),
+            bytes([1]) * 32,
+        ),
+        "event_hash": (
+            text("""
+                UPDATE agency_os_private.audit_event_chain
+                   SET event_hash = :value
+                 WHERE org_id = :org_id AND event_id = :event_id
+            """),
+            bytes([1]) * 32,
+        ),
+        "chain_sequence": (
+            text("""
+                UPDATE agency_os_private.audit_event_chain
+                   SET chain_sequence = :value
+                 WHERE org_id = :org_id AND event_id = :event_id
+            """),
+            2,
+        ),
+    }
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Audit chain metadata tamper test"},
+            )
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.audit_chain.metadata_tamper',
+                     'test', :resource_id, '{"synthetic": true}'::json, now())
+            """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
+
+        statement, value = mutations[mutation]
+        with engines["admin"].begin() as connection:
+            connection.execute(statement, {
+                "org_id": org_id, "event_id": event_id, "value": value,
+            })
+
+        with engines["migrator"].connect() as connection:
+            result = verify_audit_chain(connection, org_id)
+
+        assert result["valid"] is False
+        assert any(
+            failure["code"] == expected_failure
+            for failure in result["failures"]
+        )
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                {"org_id": org_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
+
