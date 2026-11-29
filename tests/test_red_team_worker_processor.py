@@ -6,7 +6,7 @@ import pytest
 
 from app.worker import red_team_processor
 from app.worker_service import RedTeamAttemptCapability
-from app.red_team_engine import ScenarioResult
+from app.red_team_engine import ScenarioResult, list_scenarios
 from app.artifact_storage import InMemoryPrivateObjectStorage
 
 
@@ -43,6 +43,16 @@ def _assessment():
     )
 
 
+def _runner_registry(prompt_runner=None):
+    return {
+        scenario.id: (
+            prompt_runner if scenario.id == "llm.prompt-injection.synthetic.v1" and prompt_runner is not None
+            else Mock()
+        )
+        for scenario in list_scenarios()
+    }
+
+
 def _capability():
     return RedTeamAttemptCapability(
         token=b"x" * 32, org_id="org-1", workspace_id="workspace-1",
@@ -74,7 +84,7 @@ def test_processor_leaves_queued_attempt_pending_when_no_runner_is_configured(mo
 def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
     monkeypatch.setattr(
         red_team_processor, "SCENARIO_RUNNERS",
-        {"llm.prompt-injection.synthetic.v1": Mock()},
+        _runner_registry(),
     )
     claim = Mock(return_value=None)
     complete = Mock()
@@ -140,7 +150,7 @@ def test_processor_persists_and_verifies_evidence_before_recording_test_result(m
     red_team_processor.process_one_red_team_attempt(
         session_factory=lambda: FakeSession(assessment),
         worker_id="worker-1", lease_seconds=120,
-        scenario_runners={capability.scenario_id: runner},
+        scenario_runners=_runner_registry(runner),
         evidence_storage=storage,
     )
 
@@ -148,3 +158,21 @@ def test_processor_persists_and_verifies_evidence_before_recording_test_result(m
     assert kwargs["result"] == {"outcome": "failed", "passed": False}
     assert len(kwargs["evidence_references"]) == 1
     assert kwargs["evidence_references"][0].startswith("evidence://")
+
+
+def test_processor_does_not_claim_when_registry_does_not_cover_all_scenarios(monkeypatch):
+    claim = Mock(side_effect=AssertionError("incomplete registry must not claim queued work"))
+    complete = Mock(side_effect=AssertionError("incomplete registry must not finalize queued work"))
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    processed = red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: pytest.fail("incomplete registry must not open a session"),
+        worker_id="worker-1",
+        scenario_runners={"llm.prompt-injection.synthetic.v1": Mock()},
+        evidence_storage=InMemoryPrivateObjectStorage(),
+    )
+
+    assert processed is False
+    claim.assert_not_called()
+    complete.assert_not_called()
