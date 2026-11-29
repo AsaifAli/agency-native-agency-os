@@ -1,6 +1,6 @@
 # AI Red Team and Client Voice Agent — Implementation Contract
 
-**Status:** Agent/skill operating assets defined; execution integrations and live telephony are not yet implemented or enabled.
+**Status:** Red-team skill, bounded scenario engine and evidence-based Evaluation Harness pack are implemented in source. Persistent assessment/finding workflow, trusted runner attestation and live telephony remain unimplemented and disabled.
 
 This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
 
@@ -57,6 +57,23 @@ These are role definitions, not provisioned runtime agents. Agent Registry must 
 A finding must include stable ID, assessment ID, title, category, severity, confidence, affected client/workspace/asset/commit, preconditions, minimal reproduction, expected and observed behavior, redacted evidence references, impact, remediation, owner, due date, fix commit and independent retest result.
 
 Use CVSS where applicable alongside an agency severity. Critical findings include confirmed cross-tenant exposure, credential compromise or unauthorized privileged action and block client handover. High findings block handover unless the founder explicitly accepts the documented risk. No agent may self-approve a finding or release.
+
+### Implemented first increment (source; runtime verification pending)
+
+- `app/red_team_engine.py` defines an immutable catalog of six synthetic, non-destructive, network-disabled scenarios and a scope validator.
+- Assessment manifests must identify organization, workspace, asset, immutable commit SHA, authorizing reference, authorizing principal, bounded validity window, eligible data class and exact scenario IDs.
+- Production environments, confidential/regulated data, expired or future authorization, invalid commit IDs, unknown scenarios and oversized campaigns are rejected.
+- Scenario runners are injected by trusted application code. The module has no built-in network, shell, filesystem or provider access. Missing runners and runner errors are reported as `not_tested`/`incomplete`, never as a pass; exception details are not exposed.
+- `app/evaluation/packs/red_team.py` adds the `ai_red_team` evidence evaluation pack to the existing Evaluation Harness. It fails closed on missing scenario coverage/evidence, failed scenarios and unresolved critical/high findings. It evaluates supplied evidence; it does not run attacks.
+- `tests/test_red_team_engine.py` and `tests/test_evaluation_red_team.py` specify authorization, execution, evidence and release-gate behavior. These tests have not yet been executed in this environment.
+
+### Remaining backend work before production use
+
+- Persist assessment manifests, scenario attempts, findings and retests in PostgreSQL with workspace-scoped constraints, migrations, audit and retention.
+- Add a founder-authorized API to create/approve a scope; do not accept a caller-provided authorization boolean. Consume any required approval and assessment creation atomically.
+- Add a worker runner with isolated sandbox, immutable image/tool versions, egress denial by default, bounded leases/timeouts/cost/concurrency and durable attempt recovery.
+- Bind evidence to commit, runner identity, scenario/tool versions and immutable artifact hashes; verify runner attestation before any release gate.
+- Implement remediation tickets and independent retest ownership; persist all transitions and founder risk acceptance.
 
 ### Integration points
 
@@ -170,7 +187,8 @@ Before live calls, implement:
 ### Not implemented or enabled
 
 - Runtime provisioning/activation of these agents.
-- Red-team scenario runner, scanner adapters, persistent findings/remediation workflow, signed runner attestation or non-bypassable release gate.
+- External scanner adapters (Promptfoo/Garak/PyRIT/Semgrep/Trivy) and persistent findings/remediation workflow.
+- Trusted runner attestation, isolated worker execution, and non-bypassable release gate.
 - Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification, signed webhook adapter or human transfer.
 - Client-facing production calls, recording or transcription provider execution.
 
