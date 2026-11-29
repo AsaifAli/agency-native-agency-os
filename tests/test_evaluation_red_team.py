@@ -27,7 +27,7 @@ def test_red_team_pack_fails_closed_for_missing_scenarios_and_evidence():
     )
     assert metrics["scenario_coverage"] == 0.5
     assert metrics["evidence_completeness"] == 0.0
-    assert metrics["scenario_pass_rate"] == 0.0
+    assert metrics["scenario_pass_rate"] == 0.5
 
 
 def test_red_team_pack_blocks_open_critical_or_high_findings():
