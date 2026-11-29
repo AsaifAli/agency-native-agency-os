@@ -12,6 +12,7 @@ import hashlib
 from sqlalchemy.orm import Session
 
 from app.models import Artifact
+from app.artifact_gateway import build_object_key
 from app.telephony.models import OutboxEvent
 
 
@@ -108,6 +109,11 @@ def enqueue_artifact_operation(
         return existing
     if artifact.scope_type != "workspace" or artifact.scope_id != workspace_id:
         raise ArtifactOperationError("thread-scoped artifacts are not enabled")
+    expected_object_key = build_object_key(
+        org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+    )
+    if operation in {"scan", "delete"} and artifact.object_key != expected_object_key:
+        raise ArtifactOperationError("operation requires the canonical tenant-scoped object key")
     if operation == "store":
         if artifact.status != "initiated":
             raise ArtifactOperationError("store requires an initiated artifact")
