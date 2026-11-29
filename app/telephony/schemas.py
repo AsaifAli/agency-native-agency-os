@@ -3,13 +3,19 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class CallCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     workspace_id: str
     direction: str = Field(pattern="^(inbound|outbound)$")
     phone_number: str = Field(min_length=5, max_length=50)
     lead_id: str | None = None
     contact_id: str | None = None
     purpose: str = Field(default="", max_length=240)
-    recording_consent: str = Field(default="not_requested", pattern="^(not_requested|pending|granted|declined)$")
+
+
+class RecordingConsentUpdate(BaseModel):
+    status: str = Field(pattern="^(granted|declined|withdrawn)$")
+    source: str = Field(pattern="^(verbal|written|provider_dtmf)$")
+    evidence_reference: str = Field(min_length=1, max_length=512)
 
 
 class CallStatusUpdate(BaseModel):
