@@ -22,6 +22,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 PROTECTED_TABLES = (
+    "public.organizations",
+    "public.workspaces",
+    "public.leads",
+    "public.executions",
+    "public.artifacts",
     "public.outbox_events",
     "public.audit_events",
     "agency_os_private.audit_event_chain",
