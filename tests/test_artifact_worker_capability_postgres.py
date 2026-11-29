@@ -39,6 +39,7 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
     worker_id = f"artifact-worker-{suffix}"
     artifact_id = None
     event_id = None
+    org_id = None
     capability = None
     scoped_factory = None
 
@@ -46,6 +47,7 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
         with Admin() as db:
             db.add(org)
             db.flush()
+            org_id = org.id
             workspace = Workspace(
                 id=workspace_id,
                 org_id=org.id,
@@ -86,7 +88,6 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             event.lease_expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
             artifact_id = artifact.id
             event_id = event.id
-            org_id = org.id
             db.commit()
 
         # The worker role has no direct artifact-table grant, even when it
@@ -206,9 +207,6 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
                 db.execute(text(
                     "DELETE FROM public.organizations WHERE id = :org_id"
                 ), {"org_id": org_id})
-                db.execute(text(
-                    "DELETE FROM public.users WHERE id = :user_id"
-                ), {"user_id": user.id})
             db.commit()
 
         worker_engine.dispose()
