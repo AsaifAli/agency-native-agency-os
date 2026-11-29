@@ -410,3 +410,39 @@ def test_migrator_is_trusted_chain_owner_but_cannot_rewrite_audit_events():
             )
         for engine in engines.values():
             engine.dispose()
+
+def test_audit_chain_verifier_detects_nonzero_hash_on_empty_chain_head():
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Audit chain empty head tamper test"},
+            )
+            connection.execute(text("""
+                INSERT INTO agency_os_private.audit_event_chain_heads
+                    (org_id, last_sequence, last_hash)
+                VALUES (:org_id, 0, :last_hash)
+            """), {"org_id": org_id, "last_hash": bytes([1]) * 32})
+
+        with engines["migrator"].connect() as connection:
+            result = verify_audit_chain(connection, org_id)
+
+        assert result["valid"] is False
+        assert any(
+            failure["code"] == "CHAIN_HEAD_HASH_MISMATCH"
+            for failure in result["failures"]
+        )
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
