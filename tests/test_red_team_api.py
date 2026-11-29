@@ -137,13 +137,18 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
     response = _create(red_team_client)
     assert response.status_code == 201, response.text
     assessment = response.json()
-    assert assessment["status"] == "authorized"
+    assert assessment["status"] == "queued"
     assert assessment["approval_id"] == red_team_client.approval_id
 
     db = red_team_client.session_factory()
     try:
         approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
         persisted = db.query(RedTeamAssessment).filter_by(id=assessment["id"]).one()
+        attempts = db.query(RedTeamScenarioAttempt).filter_by(
+            org_id=red_team_client.org_id,
+            workspace_id=red_team_client.workspace_id,
+            assessment_id=assessment["id"],
+        ).order_by(RedTeamScenarioAttempt.scenario_id).all()
         event = db.query(AuditEvent).filter_by(
             event_type="red_team.assessment.authorized",
             resource_id=assessment["id"],
@@ -151,6 +156,9 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
         assert approval.consumed_at is not None
         assert approval.consumed_by == red_team_client.user_id
         assert persisted.workspace_id == red_team_client.workspace_id
+        assert persisted.status == "queued"
+        assert [attempt.scenario_id for attempt in attempts] == sorted(red_team_client.body["scenario_ids"])
+        assert all(attempt.status == "queued" and attempt.attempt_number == 1 for attempt in attempts)
         assert event.workspace_id == red_team_client.workspace_id
     finally:
         db.close()
@@ -165,6 +173,7 @@ def test_red_team_assessment_approval_cannot_be_replayed(red_team_client):
     db = red_team_client.session_factory()
     try:
         assert db.query(RedTeamAssessment).count() == 1
+        assert db.query(RedTeamScenarioAttempt).count() == len(red_team_client.body["scenario_ids"])
     finally:
         db.close()
 
@@ -180,6 +189,7 @@ def test_red_team_assessment_rejects_approval_for_a_different_manifest(red_team_
         approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
         assert approval.consumed_at is None
         assert db.query(RedTeamAssessment).count() == 0
+        assert db.query(RedTeamScenarioAttempt).count() == 0
     finally:
         db.close()
 
@@ -241,7 +251,8 @@ def test_red_team_assessment_read_api_returns_workspace_scoped_campaign_details(
     )
     assert detail.status_code == 200, detail.text
     assert detail.json()["id"] == assessment_id
-    assert detail.json()["attempts"] == []
+    assert [item["scenario_id"] for item in detail.json()["attempts"]] == sorted(red_team_client.body["scenario_ids"])
+    assert all(item["status"] == "queued" for item in detail.json()["attempts"])
     assert detail.json()["findings"] == []
 
 
