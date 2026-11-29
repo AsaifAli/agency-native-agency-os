@@ -8,7 +8,7 @@ execution scope.
 from alembic import op
 
 revision = "s4e6f8a0b2c4"
-down_revision = "r3d7e9a1c5f2"
+down_revision = "s1a2b3c4d5e6"
 branch_labels = None
 depends_on = None
 
@@ -17,10 +17,6 @@ def upgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
 
-    op.execute(
-        "GRANT SELECT ON TABLE public.agent_versions "
-        "TO agency_os_worker"
-    )
     op.execute(
         "GRANT SELECT ON TABLE public.operational_alerts "
         "TO agency_os_worker"
@@ -35,10 +31,6 @@ def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
 
-    op.execute(
-        "REVOKE SELECT ON TABLE public.agent_versions "
-        "FROM agency_os_worker"
-    )
     op.execute(
         "REVOKE SELECT ON TABLE public.operational_alerts "
         "FROM agency_os_worker"
