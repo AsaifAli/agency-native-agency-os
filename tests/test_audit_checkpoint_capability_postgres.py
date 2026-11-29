@@ -546,3 +546,97 @@ def _cleanup(admin, org_id, audit_id, event_id):
         connection.execute(text(
             "DELETE FROM public.organizations WHERE id = :org_id"
         ), {"org_id": org_id})
+
+
+def test_checkpoint_completion_retry_is_idempotent_after_lost_ack_response():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        args = {
+            "event_id": event_id,
+            "token_hash": hashlib.sha256(token).digest(),
+            "worker_id": worker_id,
+            "generation": claim["lease_generation"],
+        }
+        with checkpoint.begin() as connection:
+            first = connection.execute(text("""
+                SELECT agency_os_checkpoint.complete_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation
+                )
+            """), args).scalar_one()
+        assert first is True
+
+        # Simulate the DB commit succeeding while the worker loses the response.
+        with checkpoint.begin() as connection:
+            retry = connection.execute(text("""
+                SELECT agency_os_checkpoint.complete_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation
+                )
+            """), args).scalar_one()
+        assert retry is True
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+def test_checkpoint_failure_retry_is_idempotent_after_lost_ack_response():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        args = {
+            "event_id": event_id,
+            "token_hash": hashlib.sha256(token).digest(),
+            "worker_id": worker_id,
+            "generation": claim["lease_generation"],
+        }
+        with checkpoint.begin() as connection:
+            first = connection.execute(text("""
+                SELECT agency_os_checkpoint.fail_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation,
+                    'provider_timeout', 2, 30
+                )
+            """), args).scalar_one()
+        assert first == "pending"
+
+        with admin.connect() as connection:
+            before = connection.execute(text("""
+                SELECT status, attempts, available_at, last_error
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+
+        # The retry must report the persisted outcome, not schedule a second
+        # failure or consume another attempt after a lost DB response.
+        with checkpoint.begin() as connection:
+            retry = connection.execute(text("""
+                SELECT agency_os_checkpoint.fail_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation,
+                    'provider_timeout', 2, 30
+                )
+            """), args).scalar_one()
+        assert retry == "pending"
+
+        with admin.connect() as connection:
+            after = connection.execute(text("""
+                SELECT status, attempts, available_at, last_error
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+        assert after == before
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
