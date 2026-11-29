@@ -42,6 +42,28 @@ def config(**overrides):
     return SimpleNamespace(**values)
 
 
+def _with_default_limited_environment(handler):
+    """Supply a safe environment only when a test handler leaves it unspecified."""
+    def routed(req):
+        response = handler(req)
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test" and response.status_code == 404:
+            return httpx.Response(200, json={
+                "id": "env_test",
+                "archived_at": None,
+                "config": {
+                    "type": "cloud",
+                    "networking": {
+                        "type": "limited",
+                        "allowed_hosts": [],
+                        "allow_package_managers": False,
+                        "allow_mcp_servers": False,
+                    },
+                },
+            })
+        return response
+    return routed
+
+
 def request(**overrides):
     values = {
         "org_id": "org-test", "workspace_id": "ws-test",
@@ -99,7 +121,7 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
                 "anthropic-beta": "managed-agents-2026-04-01",
                 "Content-Type": "application/json",
             },
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -130,7 +152,7 @@ def test_managed_agents_resumes_persisted_session_without_creating_another():
 
     runtime = ManagedAgentsRuntime(
         config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     result = runtime.start(request(external_run_id="sesn_existing"))
@@ -159,7 +181,7 @@ def test_managed_agents_never_auto_confirms_tool_actions():
 
     runtime = ManagedAgentsRuntime(
         config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     with pytest.raises(RuntimeManualReviewRequired):
@@ -208,7 +230,7 @@ def test_managed_agents_rejects_provider_agent_with_unreviewed_tools():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
     with pytest.raises(RuntimeNotConfiguredError):
@@ -244,7 +266,7 @@ def test_managed_agents_waits_for_workflow_run_end_before_accepting_idle():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -309,7 +331,7 @@ def test_managed_agents_dispatches_registered_custom_tool_while_session_is_runni
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -341,7 +363,7 @@ def test_managed_agents_rejects_provider_custom_tool_schema_drift():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
     with pytest.raises(RuntimeNotConfiguredError):
@@ -369,7 +391,7 @@ def test_managed_agents_revalidates_provider_tool_allowlist_when_resuming_sessio
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
     with pytest.raises(RuntimeNotConfiguredError):
@@ -428,7 +450,7 @@ def test_managed_agents_requires_os_executor_when_custom_tools_are_enabled():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
     with pytest.raises(RuntimeNotConfiguredError):
@@ -468,7 +490,7 @@ def test_managed_agents_returns_generic_error_for_explicit_os_policy_denial():
 
     runtime = ManagedAgentsRuntime(
         config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     result = runtime.start(request(execute_custom_tool=denied))
@@ -503,7 +525,7 @@ def test_managed_agents_propagates_unexpected_os_tool_failures_for_worker_retry(
 
     runtime = ManagedAgentsRuntime(
         config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     with pytest.raises(RuntimeTransientError):
@@ -549,7 +571,7 @@ def test_managed_agents_interrupts_and_drains_session_on_os_cancellation():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -582,7 +604,7 @@ def test_managed_agents_pause_waits_for_processed_interrupt_and_idle_session():
     runtime = ManagedAgentsRuntime(
         config(),
         client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler)),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     with pytest.raises(RuntimePaused):
@@ -613,7 +635,7 @@ def test_managed_agents_resume_reconciles_existing_marker_without_duplicate_mess
         return httpx.Response(404)
     runtime = ManagedAgentsRuntime(
         config(), client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler)),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None, clock=lambda: next(ticks),
     )
     with pytest.raises(RuntimeTransientError):
@@ -646,7 +668,7 @@ def test_managed_agents_resume_sends_marker_once_and_persists_provider_event():
     ticks = iter([0.0, 100.0])
     runtime = ManagedAgentsRuntime(
         config(), client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler)),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None, clock=lambda: next(ticks),
     )
     with pytest.raises(RuntimeTransientError):
@@ -677,7 +699,7 @@ def test_managed_agents_recovers_persisted_interrupt_without_sending_another():
         return httpx.Response(404)
     runtime = ManagedAgentsRuntime(
         config(), client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler)),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     with pytest.raises(RuntimePaused):
@@ -709,7 +731,7 @@ def test_ambiguous_managed_agent_session_create_requires_manual_reconciliation()
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -742,7 +764,7 @@ def test_managed_agent_created_session_must_be_persisted_before_polling():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -769,7 +791,7 @@ def test_malformed_managed_agent_session_create_response_requires_manual_review(
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -881,7 +903,7 @@ def test_managed_agents_creates_session_scoped_vault_mcp_credential_and_archives
         _mcp_config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -944,7 +966,7 @@ def test_managed_agents_reconciles_ambiguous_vault_create_without_duplicate_post
     persisted = []
     runtime = ManagedAgentsRuntime(
         _mcp_config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     result = runtime.start(_mcp_request(persist_mcp_provider_credential=lambda *args: persisted.append(args)))
@@ -968,7 +990,7 @@ def test_managed_agents_rejects_mcp_environment_with_unrestricted_server_network
 
     runtime = ManagedAgentsRuntime(
         _mcp_config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
     )
     with pytest.raises(RuntimeNotConfiguredError):
         runtime.start(_mcp_request())
@@ -1012,7 +1034,7 @@ def test_managed_agents_reconciles_orphaned_vault_credential_and_never_creates_s
     archived = []
     runtime = ManagedAgentsRuntime(
         _mcp_config(),
-        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None,
     )
     with pytest.raises(RuntimeManualReviewRequired, match="interrupted provider create"):
@@ -1108,7 +1130,7 @@ def test_managed_agents_reconciles_usage_only_from_idle_authoritative_session():
                 "anthropic-version": "2026-10-21",
                 "anthropic-beta": "managed-agents-2026-04-01",
             },
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
 
@@ -1142,7 +1164,7 @@ def test_managed_agents_does_not_reconcile_usage_from_non_idle_session():
                 "anthropic-version": "2026-10-21",
                 "anthropic-beta": "managed-agents-2026-04-01",
             },
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
 
@@ -1174,7 +1196,7 @@ def test_managed_agents_defers_usage_when_idle_session_has_open_workflow_run():
                 "anthropic-version": "2026-10-21",
                 "anthropic-beta": "managed-agents-2026-04-01",
             },
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
 
@@ -1207,7 +1229,7 @@ def test_managed_agents_reconciles_usage_from_terminated_session():
                 "anthropic-version": "2026-10-21",
                 "anthropic-beta": "managed-agents-2026-04-01",
             },
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
     )
 
@@ -1250,7 +1272,7 @@ def test_managed_agents_rejects_unrestricted_environment_without_mcp():
         config(),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
@@ -1302,7 +1324,7 @@ def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_st
         ),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
-            transport=httpx.MockTransport(handler),
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
         ),
         sleep=lambda _seconds: None,
     )
