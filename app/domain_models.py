@@ -368,6 +368,7 @@ class Project(Base):
         Index("ix_projects_scope_status", "org_id", "workspace_id", "status"),
         Index("uq_projects_scope_id", "org_id", "workspace_id", "id", unique=True),
         UniqueConstraint("org_id", "workspace_id", "id", "client_id", name="uq_projects_scope_client"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_projects_scope_id_requirement"),
         CheckConstraint("budget_minor >= 0", name="ck_project_budget_nonnegative"),
     )
 
@@ -394,6 +395,10 @@ class Milestone(Base):
     __tablename__ = "milestones"
     __table_args__ = (
         Index("uq_milestones_scope_id", "org_id", "workspace_id", "id", unique=True),
+        UniqueConstraint(
+            "org_id", "workspace_id", "project_id", "id",
+            name="uq_milestones_scope_project_id",
+        ),
         Index("ix_milestones_scope_project", "org_id", "workspace_id", "project_id"),
         CheckConstraint("sort_order >= 0", name="ck_milestone_sort_order_nonnegative"),
     )
@@ -554,6 +559,10 @@ class QAIssue(Base):
     __tablename__ = "qa_issues"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_qa_issues_scope_id"),
+        UniqueConstraint(
+            "org_id", "workspace_id", "project_id", "id",
+            name="uq_qa_issues_scope_project_id",
+        ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
             ondelete="CASCADE", name="fk_qa_issues_workspace_scope",
@@ -611,3 +620,199 @@ class QAIssue(Base):
     created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+class ProjectRequirement(Base):
+    """Current requirement registry entry; normative history lives in revisions."""
+    __tablename__ = "project_requirements"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "project_id", "id",
+            name="uq_project_requirements_scope_project_id",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "project_id", "requirement_key",
+            name="uq_project_requirements_project_key",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id"],
+            ondelete="CASCADE", name="fk_project_requirements_project_scope",
+        ),
+        CheckConstraint(
+            "status IN ('draft','approved','implemented','verified','waived')",
+            name="ck_project_requirement_status",
+        ),
+        CheckConstraint("current_revision >= 1", name="ck_project_requirement_revision_positive"),
+        CheckConstraint("length(trim(requirement_key)) > 0", name="ck_project_requirement_key_nonempty"),
+        Index("ix_project_requirements_scope_status", "org_id", "workspace_id", "project_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requirement_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    current_revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", server_default="draft", nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+
+class ProjectRequirementRevision(Base):
+    """Append-only snapshot of normative requirement content."""
+    __tablename__ = "project_requirement_revisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "requirement_id", "revision_number",
+            name="uq_project_requirement_revision_number",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "project_id", "requirement_id",
+            name="uq_project_requirement_revision_scope_id",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "requirement_id"],
+            [
+                "project_requirements.org_id", "project_requirements.workspace_id",
+                "project_requirements.project_id", "project_requirements.id",
+            ],
+            ondelete="RESTRICT", name="fk_project_requirement_revision_requirement_scope",
+        ),
+        CheckConstraint("revision_number >= 1", name="ck_project_requirement_revision_positive"),
+        CheckConstraint("priority IN ('low','normal','high','critical')", name="ck_project_requirement_revision_priority"),
+        Index("ix_project_requirement_revisions_history", "org_id", "workspace_id", "requirement_id", "revision_number"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requirement_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    priority: Mapped[str] = mapped_column(String(16), default="normal", server_default="normal", nullable=False)
+    category: Mapped[str] = mapped_column(String(80), default="functional", server_default="functional", nullable=False)
+    acceptance_criteria: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    change_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RequirementTaskLink(Base):
+    """Project-consistent requirement-to-task edge, via the task's project milestone."""
+    __tablename__ = "requirement_task_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "requirement_id", "task_id",
+            name="uq_requirement_task_link_pair",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "requirement_id"],
+            [
+                "project_requirements.org_id", "project_requirements.workspace_id",
+                "project_requirements.project_id", "project_requirements.id",
+            ],
+            ondelete="CASCADE", name="fk_requirement_task_link_requirement_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "milestone_id"],
+            ["milestones.org_id", "milestones.workspace_id", "milestones.project_id", "milestones.id"],
+            ondelete="RESTRICT", name="fk_requirement_task_link_milestone_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "milestone_id", "task_id"],
+            ["tasks.org_id", "tasks.workspace_id", "tasks.milestone_id", "tasks.id"],
+            ondelete="RESTRICT", name="fk_requirement_task_link_task_milestone_scope",
+        ),
+        Index("ix_requirement_task_links_scope_task", "org_id", "workspace_id", "task_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requirement_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RequirementQAIssueLink(Base):
+    """Traceability edge to a QA defect; QA remains lifecycle authority."""
+    __tablename__ = "requirement_qa_issue_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "requirement_id", "qa_issue_id",
+            name="uq_requirement_qa_issue_link_pair",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "requirement_id"],
+            [
+                "project_requirements.org_id", "project_requirements.workspace_id",
+                "project_requirements.project_id", "project_requirements.id",
+            ],
+            ondelete="CASCADE", name="fk_requirement_qa_link_requirement_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "qa_issue_id"],
+            ["qa_issues.org_id", "qa_issues.workspace_id", "qa_issues.project_id", "qa_issues.id"],
+            ondelete="RESTRICT", name="fk_requirement_qa_link_issue_scope",
+        ),
+        Index("ix_requirement_qa_issue_links_scope_issue", "org_id", "workspace_id", "qa_issue_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requirement_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    qa_issue_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RequirementEvaluationLink(Base):
+    """Traceability edge only; does not confer trusted-evidence status."""
+    __tablename__ = "requirement_evaluation_links"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "requirement_id", "evaluation_run_id",
+            name="uq_requirement_evaluation_link_pair",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "requirement_id"],
+            [
+                "project_requirements.org_id", "project_requirements.workspace_id",
+                "project_requirements.project_id", "project_requirements.id",
+            ],
+            ondelete="CASCADE", name="fk_requirement_eval_link_requirement_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "requirement_id", "task_id"],
+            [
+                "requirement_task_links.org_id", "requirement_task_links.workspace_id",
+                "requirement_task_links.requirement_id", "requirement_task_links.task_id",
+            ],
+            ondelete="RESTRICT", name="fk_requirement_eval_link_task_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "evaluation_run_id", "task_id"],
+            ["evaluation_runs.org_id", "evaluation_runs.workspace_id", "evaluation_runs.id", "evaluation_runs.task_id"],
+            ondelete="RESTRICT", name="fk_requirement_eval_link_evaluation_task_scope",
+        ),
+        Index("ix_requirement_evaluation_links_scope_eval", "org_id", "workspace_id", "evaluation_run_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    requirement_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    task_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    evaluation_run_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
