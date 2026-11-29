@@ -399,6 +399,16 @@ def worker_workspace_predicate(table: str) -> str:
                     WHERE e.org_id = tool_invocations.org_id
                       AND e.workspace_id = tool_invocations.workspace_id
                       AND e.machine_session_id = tool_invocations.session_id
+                      AND EXISTS (
+                          SELECT 1 FROM public.machine_identities AS mi
+                          WHERE mi.id = tool_invocations.machine_identity_id
+                            AND mi.org_id = e.org_id
+                            AND mi.workspace_id = e.workspace_id
+                            AND mi.subject_type = 'agent'
+                            AND mi.subject_id = e.agent_id
+                            AND mi.revoked_at IS NULL
+                            AND mi.expires_at > clock_timestamp()
+                      )
                       AND agency_os_private.worker_has_execution_context(
                           e.org_id, e.workspace_id, e.id
                       )
@@ -695,6 +705,9 @@ def upgrade() -> None:
                     session_user <> 'agency_os_worker'
                     AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '')
                     AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '')
+                    AND tool_invocations.machine_identity_id = nullif(
+                        current_setting('agency_os.machine_identity_lookup_id', true), ''
+                    )
                     AND EXISTS (
                         SELECT 1 FROM public.agent_sessions AS s
                         WHERE s.id = tool_invocations.session_id
