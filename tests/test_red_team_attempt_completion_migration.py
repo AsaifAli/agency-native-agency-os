@@ -69,3 +69,12 @@ def test_completion_migration_is_chained_and_downgrade_is_refused():
     migration.op = Operations
     with pytest.raises(RuntimeError, match="Unsafe downgrade refused"):
         migration.downgrade()
+
+
+def test_initial_completion_sql_has_no_placeholder_and_uses_json_column_casts():
+    source = MIGRATION_PATH.read_text()
+    assert "active_assessment_placeholder" not in source
+    assert "active_assessment.scenario_ids::jsonb @>" in source
+    assert "result = p_result::json" in source
+    assert "evidence_references = p_evidence_references::json" in source
+    assert "(item->'evidence_references')::json" in source
