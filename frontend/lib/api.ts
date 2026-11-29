@@ -84,4 +84,22 @@ export type Agent={id:string;workspace_id:string;name:string;department:string;r
 export type Task={id:string;workspace_id:string;title:string;description:string;status:string;created_at:string};
 export type AuditEvent={id:string;event_type:string;resource_type:string;resource_id:string;payload:Record<string,unknown>;created_at:string};
 
+export type OutboxSummary = {
+  health: "healthy" | "warning";
+  alerts: string[];
+  thresholds: {
+    pending_age_warning_seconds: number;
+    expired_lease_warning_count: number;
+    dead_letter_warning_count: number;
+    exhausted_pending_warning_count: number;
+  };
+  counts: { pending: number; processing: number; published: number; dead_letter: number };
+  total: number;
+  oldest_pending_at: string | null;
+  oldest_pending_age_seconds: number | null;
+  expired_leases: number;
+  exhausted_pending: number;
+  as_of: string;
+};
+
 export type Execution={id:string;workspace_id:string;task_id:string;agent_id:string;runtime:string;data_class:string;status:string;attempt_count:number;max_attempts:number;error_code:string|null;error_message:string|null;queued_at:string;started_at:string|null;finished_at:string|null;created_at:string;updated_at:string;provider_usage:{input_tokens?:number;output_tokens?:number;cache_read_input_tokens?:number;cache_creation_input_tokens?:number;list_cost_minor?:number;currency?:string;active_seconds?:number;server_tool_use?:{web_search_requests?:number;web_fetch_requests?:number}}|null};
