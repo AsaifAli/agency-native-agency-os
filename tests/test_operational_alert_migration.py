@@ -6,31 +6,40 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 
-MIGRATION_PATH = (
-    Path(__file__).parents[1]
-    / "migrations/versions/a1b2c3d4e5f6_operational_alerts.py"
+ROOT = Path(__file__).parents[1] / "migrations/versions"
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MIGRATION = _load(
+    "operational_alerts_migration",
+    ROOT / "a1b2c3d4e5f6_operational_alerts.py",
 )
-SPEC = importlib.util.spec_from_file_location("operational_alerts_migration", MIGRATION_PATH)
-MIGRATION = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MIGRATION)
+FOLLOWUP = _load(
+    "operational_alert_privileges_migration",
+    ROOT / "a2b3c4d5e6f7_operational_alert_worker_privileges.py",
+)
 
 
-def test_operational_alert_migration_creates_scoped_deduplicated_table_on_sqlite():
+def test_operational_alert_migrations_create_scoped_deduplicated_table_and_guards():
     engine = sa.create_engine("sqlite://")
     with engine.begin() as connection:
         connection.execute(sa.text("PRAGMA foreign_keys=ON"))
+        connection.execute(sa.text("CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)"))
         connection.execute(sa.text(
-            "CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)"
-        ))
-        connection.execute(sa.text(
-            "CREATE TABLE workspaces ("
-            "id VARCHAR(36) PRIMARY KEY, org_id VARCHAR(36) NOT NULL, "
-            "UNIQUE(org_id, id))"
+            "CREATE TABLE workspaces (id VARCHAR(36) PRIMARY KEY, "
+            "org_id VARCHAR(36) NOT NULL, UNIQUE(org_id, id))"
         ))
         connection.execute(sa.text("INSERT INTO users (id) VALUES ('u1')"))
         connection.execute(sa.text(
             "INSERT INTO workspaces (id, org_id) VALUES ('w1', 'o1'), ('w2', 'o1')"
         ))
+
         operations = Operations(MigrationContext.configure(connection))
         original_op = MIGRATION.op
         try:
@@ -39,7 +48,10 @@ def test_operational_alert_migration_creates_scoped_deduplicated_table_on_sqlite
         finally:
             MIGRATION.op = original_op
 
-        columns = {column["name"] for column in sa.inspect(connection).get_columns("operational_alerts")}
+        columns = {
+            column["name"]
+            for column in sa.inspect(connection).get_columns("operational_alerts")
+        }
         assert {
             "org_id", "workspace_id", "source", "alert_key", "status",
             "occurrence_count", "first_observed_at", "last_observed_at",
@@ -57,35 +69,28 @@ def test_operational_alert_migration_creates_scoped_deduplicated_table_on_sqlite
             raise AssertionError("duplicate workspace alert identity was accepted")
         except sa.exc.IntegrityError:
             pass
-
         connection.execute(insert, {"id": "a3", "org": "o1", "workspace": "w2"})
         assert connection.execute(
             sa.text("SELECT count(*) FROM operational_alerts")
         ).scalar_one() == 2
 
-    followup_path = (
-        Path(__file__).parents[1]
-        / "migrations/versions/a2b3c4d5e6f7_operational_alert_worker_privileges.py"
-    )
-    followup_spec = importlib.util.spec_from_file_location("operational_alert_privileges_migration", followup_path)
-    followup = importlib.util.module_from_spec(followup_spec)
-    followup_spec.loader.exec_module(followup)
-    operations = Operations(MigrationContext.configure(connection))
-    original_op = followup.op
-    try:
-        followup.op = operations
-        followup.upgrade()
-    finally:
-        followup.op = original_op
+        operations = Operations(MigrationContext.configure(connection))
+        original_op = FOLLOWUP.op
+        try:
+            FOLLOWUP.op = operations
+            FOLLOWUP.upgrade()
+        finally:
+            FOLLOWUP.op = original_op
 
-    invalid_ack = sa.text(
-        "INSERT INTO operational_alerts "
-        "(id, org_id, workspace_id, source, alert_key, status, first_observed_at, last_observed_at) "
-        "VALUES ('a4', 'o1', 'w1', 'outbox', 'pending_age_exceeded', 'acknowledged', "
-        "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
-    )
-    try:
-        connection.execute(invalid_ack)
-        raise AssertionError("acknowledged alert without actor evidence was accepted")
-    except sa.exc.IntegrityError:
-        pass
+        invalid_ack = sa.text(
+            "INSERT INTO operational_alerts "
+            "(id, org_id, workspace_id, source, alert_key, status, first_observed_at, last_observed_at) "
+            "VALUES ('a4', 'o1', 'w1', 'outbox', 'pending_age_exceeded', 'acknowledged', "
+            "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        try:
+            connection.execute(invalid_ack)
+            raise AssertionError("acknowledged alert without actor evidence was accepted")
+        except sa.exc.IntegrityError:
+            pass
+    engine.dispose()
