@@ -21,6 +21,8 @@ class PostgresCheckpointDatabase:
     def __init__(self, engine: Engine) -> None:
         if engine is None:
             raise ValueError("a dedicated checkpoint-worker Engine is required")
+        if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
+            raise RuntimeError("audit checkpoint worker requires PostgreSQL")
         self._engine = engine
 
     @classmethod
