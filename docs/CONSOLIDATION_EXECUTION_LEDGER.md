@@ -1,12 +1,12 @@
 # Agency OS — Consolidation and Readiness Execution Ledger
 
-**Last reconciled:** 2026-11-27  
-**Release candidate:** `main` at `c5ec7b462835f592edb0db1a31564401423e3467`
-**Latest merged work:** PR #65 — [System, Light and Dark dashboard themes](https://github.com/AsaifAli/agency-native-agency-os/pull/65); PR #58 remains the prior backend consolidation baseline.
+**Last reconciled:** 2026-11-29  
+**Verified code baseline:** `main` at `195b70d76b05bda82b5eae81b34e48f6e8d191fa`; latest documentation reconciliation: `8a3c97b1c2b15d3361c8ca6dc636ac747c8d13a8`
+**Latest merged work:** PR #71 and subsequent founder-authorized direct-to-main phase work; PR #65 is historical.
 **Consolidated security work:** PR #68 combines tool-session bounds and Data Protection Gateway hardening. Founder-environment suites passed on the earlier code/test head (530 Python tests passed, 20 skipped; isolated PostgreSQL 16 suite 106 passed). Independent review subsequently removed generic audit persistence of resume tokens, made machine-scope allowlists plus a 100-successful-call session ceiling mandatory at every Tool Gateway entry point, and added a regression for the worker's revoked global workspace enumerator and one-workspace maintenance claim. Those newest regressions still require rerun.
 **Release posture:** **NO-GO for production** — implementation and disposable-environment tests are not production acceptance.
 
-This document supersedes the pre-merge integration ledger below. PR #58 is the prior backend consolidation baseline and PR #65 is the latest merged dashboard change. Their old candidate-branch queues, merge blockers and workflow bootstrap failures are historical, not current merge tasks. GitHub Actions are intentionally excluded from this workstream per founder direction.
+This document supersedes the pre-merge integration ledger below. PR #58 is the prior backend consolidation baseline and PR #65 is the latest merged dashboard change. Their old candidate-branch queues, merge blockers and workflow bootstrap failures are historical, not current merge tasks. GitHub Actions are used as exact-commit verification evidence; CI results do not establish production readiness.
 
 ## Evidence rules
 
@@ -25,7 +25,7 @@ This document supersedes the pre-merge integration ledger below. PR #58 is the p
 - Headless browser theme checks passed for OS default, explicit overrides, persistence, live OS appearance changes and 320px layout overflow.
 - PR #68 is the current draft security bundle. On earlier code/test head `04e6fdaf9960f06a783cbabe4fd7ddfcae687957`, full Python suite **530 passed, 20 skipped, 2 warnings**. After adding `tests/test_orchestration_plan_link_rls_postgres.py` to the Compose selection, founder reran the isolated PostgreSQL 16 stack: **106 passed, 2 warnings**, exit code 0; migration and app-role grant jobs completed successfully. The 20 host-suite skips are environment-gated live-PostgreSQL tests; the dedicated Compose selection runs the PostgreSQL-focused suite with isolated admin/migrator/app/worker URLs. GitHub Actions remain intentionally excluded.
 - No production migration, deployment, provider activation or production data operation was performed.
-- GitHub Actions remain intentionally excluded per founder direction.
+- GitHub Actions are part of verification for the current code baseline; historical branch-era local results remain historical and are not substituted for current CI.
 
 ## Phase ledger
 
@@ -119,3 +119,29 @@ Founder-reported results after updating the local branch to exact PR head `41ffd
 - Review found that the generic `protect_untrusted_payload` API still allowed callers to request a `resume_token` trusted-identifier exemption. Although `protect_execution_request` correctly limits resume-token acceptance to its flat, validated `control_request`, the generic API's allowlist also exposed that exemption to tool/connector callers. A regression test now requires the generic API to reject that trust request, and the allowlist has been narrowed to the registered resource identifiers `draft_id`, `lead_id` and `research_record_id`. The execution-control path retains its private, explicit resume-token validation. This code change is after the founder-reported green test head and therefore focused, full and PostgreSQL suites must be rerun before merge.
 - Review of the Tool Gateway confirms the per-session successful-call count is checked while holding the session row lock returned by `authorize_tool_session`, and invocation records are persisted with the session ID. The global 100-call ceiling remains an interim policy rather than a persisted per-session budget grant.
 - The PostgreSQL role bootstrap runs only on fresh database initialization; it transfers database and public-schema ownership to the dedicated migrator and grants the bootstrap role connection access. Existing-volume upgrades remain a separate, unapproved rehearsal and were not attempted.
+
+## Latest direct-to-main reconciliation — 2026-11-29
+
+**Canonical branch:** `main`. No feature branch was merged wholesale, force-pushed, deleted or reset. Historical branches remain available as read-only evidence. The repository branch inventory contained 30 branches including `main`; all 29 other branch refs were compared against current `main` with GitHub's commit comparison API. Comparison is a discovery aid, not proof that every historical diff should be copied: the branches are substantially behind and many contain implementations that have since been superseded or merged through other work.
+
+**Verified feature-code baseline:** `195b70d76b05bda82b5eae81b34e48f6e8d191fa`. CI run [46258113308](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/46258113308) completed successfully on this exact code commit:
+
+- 789 backend and PostgreSQL tests passed.
+- Frontend TypeScript check and production build passed.
+- Hardened API/worker runtime image build, PostgreSQL role bootstrap, Alembic graph validation, disposable PostgreSQL migration upgrade and Python compilation passed.
+- Documentation-only reconciliation at `8a3c97b1c2b15d3361c8ca6dc636ac747c8d13a8` also passed CI run [46258593390](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/46258593390).
+
+**Selective integration completed on `main`:** exact object-version-bound artifact scan evidence and fail-closed availability constraints; task-to-project-milestone links with workspace validation and database composite scope constraints; founder-visible outbox health; normalized company duplicate blocking on research promotion; outcome-to-evaluation evidence linkage; workspace-scoped lead attribution and explainable qualification assessments with relational evidence and founder-only immutable decisions; QA issue lifecycle; support case lifecycle and manual escalation; contract/service catalogue/client onboarding integrity; telephony call-consent evidence; outbound communications and sender-approval foundations; proposal/retainer engagement snapshots; Private Operations knowledge foundations; workforce/Chief of Staff orchestration and plan drafts; MCP session credentials and scoped gateway; and the reviewed worker lease/recovery regression coverage. These capabilities are not all production-complete; consult `IMPLEMENTATION_STATUS.md` for the exact partial/implemented boundaries.
+
+**Branch disposition notes:**
+
+- `integration/agency-os-consolidated-2026-11`: retained as an archive. Its QA, support, qualification, attribution, artifact-evidence and milestone features are present on `main` through the current model/routes/migrations/tests and newer reconciled implementations. Its separate evaluation-route implementation was not copied because `main` already has its own evaluation harness and evidence model.
+- `integration/consolidated-agency-os-2026-11-26`, `security/consolidated-session-and-dpg-hardening`, `security/machine-identity-rls-lookup`, and the tool-session hardening branches: their security themes are represented by newer mainline controls and tests; historical migration variants were not layered over the current migration graph.
+- `feature/managed-agents-mcp-bridge`: its standalone auth/session implementation is older than the current mainline MCP server and session-credential design. The older server was not copied over the current authenticated gateway.
+- `feature/agency-os-v5-stabilization`, `feature/agency-os-chief-of-staff-orchestration`, `feature/claude-chief-of-staff-plan-drafts`, `feature/agency-knowledge-foundations`, `feature/contracts-client-onboarding`, `feature/engagement-models-agentic-workflows`, `feature/founder-lead-pipeline`, `feature/revenue-research-tool`, `feature/revenue-research-review-ui`, `feature/proposal-catalogue-snapshot`, `feature/channel-specific-call-consent`, `feature/telephony-outbound-approval`, `feature/outbound-communications-foundation`, `feature/outreach-tenant-integrity`, and `feature/private-ai-ops`: their functional pages, routes, schema/migrations or stronger later equivalents are present on `main`. Test-name comparisons for the reviewed high-risk suites found no branch-only tests that were missing from main; main has additional workspace, approval, evidence and failure-path coverage.
+- `integration/phase-1-execution-reliability` and the two worker lease test branches: the unique crash/retry/lease scenarios were selectively ported to main and included in the 789-test successful run.
+- `docs/post-merge-readiness-2026-11-25`: documentation-only and substantially stale; not used as a source of current implementation truth.
+
+**Direct-to-main changes from the latest phase pass:** task milestone API/UI and regression coverage; founder Operations outbox-health panel; duplicate-company guard for approved research promotion; artifact exact-scan evidence metadata/constraints/validator and fail-closed migration; regression tests for artifact workspace RLS, evaluation evidence scoping, outbox lease fencing and process death after a consumer side effect. Commits are individually reviewable in `main` history. The feature code passed CI before the status/contract documentation update.
+
+**Remaining gates:** no production deployment, live provider validation, external communications dispatch, object-storage upload/scanning pipeline, operational backup/restore drill, production monitoring/alert delivery, full egress/sandbox proof, retention/erasure proof, independent security review or compliance certification is claimed. Production posture remains **NO-GO** until the readiness gates in `IMPLEMENTATION_STATUS.md` are closed with evidence and founder approval.
