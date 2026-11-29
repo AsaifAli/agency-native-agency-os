@@ -67,9 +67,9 @@ def _create_checkpoint_event(admin, *, suffix: str):
                 status, attempts, max_attempts, available_at, created_at
             ) VALUES (
                 :id, :org_id, NULL, 'security.audit_checkpoint.requested', 1,
-                'audit_chain', :org_id, :idempotency_key,
+                'audit_chain', :aggregate_id, :idempotency_key,
                 json_build_object(
-                    'organization_id', CAST(:org_id AS text),
+                    'organization_id', CAST(:payload_org_id AS text),
                     'chain_sequence', CAST(:chain_sequence AS bigint)
                 ),
                 'pending', 0, 8, clock_timestamp(), clock_timestamp()
@@ -77,6 +77,8 @@ def _create_checkpoint_event(admin, *, suffix: str):
         """), {
             "id": event_id,
             "org_id": org_id,
+            "aggregate_id": org_id,
+            "payload_org_id": org_id,
             "idempotency_key": f"audit-checkpoint:v1:{org_id}:{chain}:1",
             "chain_sequence": chain,
         })

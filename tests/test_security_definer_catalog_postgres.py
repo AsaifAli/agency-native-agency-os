@@ -33,10 +33,36 @@ def test_security_definer_functions_are_migrator_owned_fixed_path_and_not_public
                  ORDER BY n.nspname, p.proname, identity_arguments
             """)).all()
         assert rows, "Expected SECURITY DEFINER functions to be present"
+        checkpoint_allowlist = {
+            "claim_audit_checkpoint",
+            "renew_audit_checkpoint",
+            "read_audit_checkpoint_material",
+            "read_audit_checkpoint_created_at",
+            "verify_audit_checkpoint_snapshot",
+            "complete_audit_checkpoint",
+            "fail_audit_checkpoint",
+        }
+        checkpoint_rows = [row for row in rows if row.nspname == "agency_os_checkpoint"]
+        checkpoint_functions = {row.proname for row in checkpoint_rows}
         failures = []
+        if (
+            checkpoint_functions != checkpoint_allowlist
+            or len(checkpoint_rows) != len(checkpoint_allowlist)
+        ):
+            failures.append(
+                "agency_os_checkpoint function set mismatch: "
+                f"expected={sorted(checkpoint_allowlist)}, "
+                f"actual={sorted(checkpoint_functions)}"
+            )
         for row in rows:
-            if row.nspname != "agency_os_private":
-                failures.append(f"{row.nspname}.{row.proname}: outside private schema")
+            if row.nspname == "agency_os_private":
+                pass
+            elif row.nspname == "agency_os_checkpoint" and row.proname in checkpoint_allowlist:
+                pass
+            else:
+                failures.append(
+                    f"{row.nspname}.{row.proname}: outside approved SECURITY DEFINER schemas"
+                )
             if row.owner_name != "agency_os_migrator":
                 failures.append(f"{row.proname}: owner={row.owner_name}")
             if "search_path=pg_catalog" not in row.function_config:

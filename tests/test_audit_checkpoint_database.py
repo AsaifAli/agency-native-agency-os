@@ -70,7 +70,7 @@ def test_snapshot_uses_repeatable_read_and_closes_transaction_before_return():
         "serialization_version": 1,
         "chain_valid": True,
     }
-    engine = Mock()
+    engine = MagicMock()
     engine.dialect.name = "postgresql"
     connection = _connection_with_result(row)
     connect_context = engine.connect.return_value
@@ -97,7 +97,7 @@ def test_snapshot_uses_repeatable_read_and_closes_transaction_before_return():
 
 
 def test_expired_or_revoked_snapshot_capability_is_reported_as_lease_loss():
-    engine = Mock()
+    engine = MagicMock()
     engine.dialect.name = "postgresql"
     connection = _connection_with_result(None)
     connect_context = engine.connect.return_value
