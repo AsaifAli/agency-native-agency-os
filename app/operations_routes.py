@@ -876,7 +876,7 @@ def reject_invoice(
     if approval.status == ApprovalStatus.pending:
         approval.status = ApprovalStatus.rejected
         approval.decided_by = p.user.id
-        approval.decision_note = safe_note
+        approval.decision_note = body.note
         approval.decided_at = datetime.now(timezone.utc)
     elif approval.status != ApprovalStatus.rejected or not approval.decided_by or not has_founder_authority(db, org_id, approval.decided_by):
         raise HTTPException(409, "Invoice approval is no longer rejectable")
@@ -1156,7 +1156,7 @@ def reject_onboarding_activation(
     if approval.status == ApprovalStatus.pending:
         approval.status = ApprovalStatus.rejected
         approval.decided_by = p.user.id
-        approval.decision_note = body.note
+        approval.decision_note = safe_note
         approval.decided_at = datetime.now(timezone.utc)
     elif approval.status != ApprovalStatus.rejected or not approval.decided_by or not has_founder_authority(db, org_id, approval.decided_by):
         raise HTTPException(409, "Delivery activation approval is no longer rejectable")
