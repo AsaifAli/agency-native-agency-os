@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
+from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import (
     AuditEvent,
     Execution,
@@ -328,6 +329,20 @@ def _validate_red_team_completion(
             raise WorkerServiceError("Red Team finding description is invalid")
         if not isinstance(remediation, str) or len(remediation) > 4000:
             raise WorkerServiceError("Red Team remediation guidance is invalid")
+        try:
+            title, _title_redactions = sanitize_text(title)
+            description, _description_redactions = sanitize_text(description)
+            remediation, _remediation_redactions = sanitize_text(remediation)
+        except DataProtectionBlocked as exc:
+            raise WorkerServiceError(
+                "Red Team finding content blocked by data-protection policy"
+            ) from exc
+        if (
+            not title.strip() or len(title) > 240
+            or not description.strip() or len(description) > 8000
+            or len(remediation) > 4000
+        ):
+            raise WorkerServiceError("Red Team finding exceeds limits after data-protection")
         if not isinstance(finding["severity"], str) or finding["severity"] not in _RED_TEAM_FINDING_SEVERITIES:
             raise WorkerServiceError("Red Team finding severity is invalid")
         if not isinstance(finding["confidence"], str) or finding["confidence"] not in _RED_TEAM_FINDING_CONFIDENCES:
@@ -341,6 +356,10 @@ def _validate_red_team_completion(
             for ref in refs
         ):
             raise WorkerServiceError("Finding evidence must reference this attempt's evidence")
+        finding["title"] = title
+        finding["description"] = description
+        finding["remediation_guidance"] = remediation
+
     if len(json.dumps(result, separators=(",", ":")).encode("utf-8")) > 1024:
         raise WorkerServiceError("Red Team result exceeds its size limit")
     if len(json.dumps(findings, separators=(",", ":")).encode("utf-8")) > 65536:
