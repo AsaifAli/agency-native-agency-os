@@ -1802,3 +1802,48 @@ def test_authoritative_agent_lock_refreshes_cached_enabled_state(security_client
         assert exc.value.status_code == 401
     finally:
         db.close()
+
+
+def test_locked_machine_identity_read_refreshes_cached_revocation(security_client):
+    issued = _create_identity(security_client, subject_type="worker")
+    db = security_client.factory()
+    try:
+        principal = authenticate_machine_token("Bearer " + issued["token"], db)
+        db.query(MachineIdentity).filter_by(id=issued["id"]).update(
+            {"revoked_at": datetime.now(timezone.utc)},
+            synchronize_session=False,
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            create_agent_session(
+                db, principal, purpose="Must reject revoked identity",
+                data_class="public", ttl_seconds=300,
+            )
+        assert exc.value.status_code == 401
+    finally:
+        db.close()
+
+
+def test_locked_agent_session_read_refreshes_cached_cancellation(security_client):
+    issued = _create_identity(security_client, subject_type="worker")
+    db = security_client.factory()
+    try:
+        principal = authenticate_machine_token("Bearer " + issued["token"], db)
+        session = create_agent_session(
+            db, principal, purpose="Cached session state",
+            data_class="public", ttl_seconds=300,
+        )
+        db.commit()
+
+        db.query(AgentSession).filter_by(id=session.id).update(
+            {"status": "cancelled"},
+            synchronize_session=False,
+        )
+        with pytest.raises(HTTPException) as exc:
+            authorize_tool_session(
+                db, principal, session_id=session.id,
+                tool_key="research.read", data_class="public",
+            )
+        assert exc.value.status_code == 409
+    finally:
+        db.close()
