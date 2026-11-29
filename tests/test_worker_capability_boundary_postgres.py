@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
 from app.domain_models import Client
+from app.operations_models import OperationalAlert
 from app.config import settings
 from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
@@ -269,7 +270,18 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Private CRM record {suffix}", created_by=user.id,
             )
-            db.add_all([agent, agent_b, agent_a_other, task_a, task_a_other, task_b, client_a])
+            alert_observed_at = datetime.now(timezone.utc)
+            alert_a = OperationalAlert(
+                org_id=org.id, workspace_id=workspace_a.id,
+                source="outbox", alert_key="pending_age_exceeded",
+                severity="warning", status="active", facts={"synthetic": True},
+                occurrence_count=1, first_observed_at=alert_observed_at,
+                last_observed_at=alert_observed_at,
+            )
+            db.add_all([
+                agent, agent_b, agent_a_other, task_a, task_a_other, task_b,
+                client_a, alert_a,
+            ])
             db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
@@ -377,6 +389,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
             task_a_other_id, agent_a_other_id = task_a_other.id, agent_a_other.id
             client_a_id = client_a.id
+            alert_a_id = alert_a.id
             execution_a_other_id = execution_a_other.id
             execution_b_id = execution_b.id
             attempt_a_history_id = attempt_a_history.id
@@ -445,6 +458,12 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                     {"id": client_a_id},
                 ).scalars().all()
                 assert visible_client_ids == []
+
+            visible_alert_ids = db.execute(
+                text("SELECT id FROM public.operational_alerts WHERE id = :id"),
+                {"id": alert_a_id},
+            ).scalars().all()
+            assert visible_alert_ids == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
 
@@ -677,6 +696,12 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 "agent_a_other_id": agent_a_other_id,
             }).scalars().all())
             assert visible_workspace_agents == {agent.id, agent_a_other_id}
+
+            visible_maintenance_alerts = db.execute(
+                text("SELECT id FROM public.operational_alerts WHERE id = :id"),
+                {"id": alert_a_id},
+            ).scalars().all()
+            assert visible_maintenance_alerts == [alert_a_id]
 
             # Workspace maintenance has its own exact workspace capability:
             # may reconcile executions/attempts in this workspace, but not the
