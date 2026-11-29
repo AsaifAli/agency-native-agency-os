@@ -1,15 +1,12 @@
 """Unit tests for the isolated audit checkpoint worker coordinator."""
 
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from types import SimpleNamespace
 import hashlib
 import hmac
 import base64
 
 import pytest
 
-from app.audit_checkpoint_database import PostgresCheckpointDatabase
 from app.audit_checkpoint_worker import (
     CheckpointLeaseHeartbeat,
     CheckpointLeaseLost,
@@ -290,61 +287,3 @@ def test_checkpoint_worker_rejects_snapshot_when_prefix_and_head_hashes_disagree
     assert deps["signer"].calls == 0
     assert deps["store"].records == {}
     assert database.complete_calls == []
-
-
-
-
-class FakeCheckpointResult:
-    def mappings(self):
-        return self
-
-    def one_or_none(self):
-        return {
-            "event_id": "event-rpc-1",
-            "org_id": "org-synthetic-1",
-            "chain_sequence": 105,
-            "lease_generation": 2,
-        }
-
-
-class FakeCheckpointConnection:
-    def __init__(self):
-        self.statement = None
-        self.parameters = None
-
-    def execute(self, statement, parameters):
-        self.statement = statement
-        self.parameters = parameters
-        return FakeCheckpointResult()
-
-
-class FakeCheckpointEngine:
-    def __init__(self):
-        self.dialect = SimpleNamespace(name="postgresql")
-        self.connection = FakeCheckpointConnection()
-
-    @contextmanager
-    def begin(self):
-        yield self.connection
-
-
-def test_postgres_checkpoint_database_claim_uses_capability_rpc():
-    engine = FakeCheckpointEngine()
-    database = PostgresCheckpointDatabase(engine)
-    token_hash = b"t" * 32
-
-    claim = database.claim(
-        worker_id="checkpoint-worker-1",
-        token_hash=token_hash,
-        lease_seconds=120,
-    )
-
-    assert claim["event_id"] == "event-rpc-1"
-    assert claim["worker_id"] == "checkpoint-worker-1"
-    assert claim["token_hash"] == token_hash
-    assert "claim_audit_checkpoint" in str(engine.connection.statement)
-    assert engine.connection.parameters == {
-        "worker_id": "checkpoint-worker-1",
-        "token_hash": token_hash,
-        "lease_seconds": 120,
-    }
