@@ -57,13 +57,13 @@ def get_principal(
             user = get_user_by_email(db, email)
             if user is not None and not user.active:
                 user = None
-            if user is not None and not user.active:
-                user = None
         elif _is_development_access_token(token):
             # Only tokens explicitly marked by the dev-token endpoint bypass the
             # persistent browser-session ledger. Production never accepts this.
             email = _decode_token(token)
             user = get_user_by_email(db, email)
+            if user is not None and not user.active:
+                user = None
         else:
             browser_session = authenticate_browser_session(db, token)
             user = get_user_by_id(db, browser_session.user_id)
