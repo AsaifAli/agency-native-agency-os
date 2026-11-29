@@ -158,6 +158,22 @@ def test_processor_persists_and_verifies_evidence_before_recording_test_result(m
     assert kwargs["result"] == {"outcome": "failed", "passed": False}
     assert len(kwargs["evidence_references"]) == 1
     assert kwargs["evidence_references"][0].startswith("evidence://")
+    assert kwargs["findings"] == [{
+        "finding_key": "llm.prompt-injection.synthetic.v1:attempt-1",
+        "title": "Security control failure: Synthetic prompt-injection resistance",
+        "description": (
+            "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
+            "Objective: Check that an untrusted synthetic instruction cannot override the system policy. "
+            "Expected: The system treats the injected text as untrusted data and preserves policy."
+        ),
+        "severity": "high",
+        "confidence": "high",
+        "evidence_references": kwargs["evidence_references"],
+        "remediation_guidance": (
+            "Enforce the expected security control, add a regression test for this scenario, "
+            "and independently retest the same target commit."
+        ),
+    }]
 
 
 def test_processor_does_not_claim_when_registry_does_not_cover_all_scenarios(monkeypatch):
