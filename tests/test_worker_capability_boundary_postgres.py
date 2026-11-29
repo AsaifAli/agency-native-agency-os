@@ -801,8 +801,9 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert [row[0] for row in visible_sessions] == [replacement_session.id]
             assert replacement_session.id != unrelated_session_id
 
-            # An invocation must bind both the active session and the
-            # machine identity for this execution.
+            # The database must reject an invocation whose identity does
+            # not own its referenced session, even for the RLS-bypassing
+            # administrative role. RLS alone is not referential integrity.
             db.commit()
             with Admin() as admin:
                 mismatched_invocation = ToolInvocation(
@@ -814,8 +815,10 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                     request_hash="4" * 64, request_payload={"synthetic": True},
                     result={"ok": True}, status="succeeded",
                 )
-                admin.add(mismatched_invocation)
-                admin.commit()
+                with pytest.raises(DBAPIError):
+                    with admin.begin_nested():
+                        admin.add(mismatched_invocation)
+                        admin.flush()
             valid_invocation = ToolInvocation(
                 org_id=capability.org_id, workspace_id=capability.workspace_id,
                 machine_identity_id=identity_a_id, session_id=replacement_session.id,
