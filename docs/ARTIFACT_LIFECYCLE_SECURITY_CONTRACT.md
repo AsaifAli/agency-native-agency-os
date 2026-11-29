@@ -197,3 +197,23 @@ At the time this contract was added:
 - `app/retention.py` currently scrubs session/tool payloads; it does not delete artifact bytes or derived content.
 - The latest documented Cloudflare account check found R2 disabled. This must be reverified before provisioning.
 - These are repository inspection findings, not live provider verification or test results.
+
+
+## 13. Audit addendum: artifact RLS workspace-scope defect
+
+A follow-up source review identified a security defect in the original artifact metadata migration. Its human RLS predicate currently checks `user_has_org_access(org_id, user_id)` without also checking the exact `user_has_workspace_access(org_id, workspace_id, user_id)` grant. This is weaker than the repository's later human workspace authorization model.
+
+Impact: a member of an organization may be able to read or mutate artifact metadata in a sibling workspace through the application database role, even when the member has no grant to that workspace. Route-level checks may reduce exposure through normal APIs but do not repair the database authorization boundary.
+
+The worker capability cutover's explicit table inventory does not include `artifacts`. The artifact migration grants table privileges only to `agency_os_app`, and no worker grant was found in the reviewed migration. Therefore, do not infer that the worker currently has artifact-table access. If worker access is introduced later, it must use a separately reviewed, narrowly scoped capability policy; never copy the legacy raw machine-GUC policy.
+
+Required remediation before any artifact API or upload is enabled:
+1. Add an additive follow-up migration on the actual current Alembic head. Do not rewrite the historical artifact migration.
+2. Replace the artifact human predicate with exact `user_has_workspace_access(org_id, workspace_id, current_user)`.
+3. Preserve machine access only for non-worker sessions and exact org/workspace identity, if the artifact API genuinely needs machine principals. Otherwise omit machine access until required.
+4. Explicitly deny worker access by role and table grant until a dedicated artifact-operation capability is implemented and tested.
+5. Keep RLS enabled and forced; ensure `USING` and `WITH CHECK` use the same complete predicate.
+6. Add PostgreSQL integration coverage using two workspaces in one organization: a user granted only workspace A must not SELECT, INSERT, UPDATE, or DELETE workspace B artifacts; a grant revocation must immediately block subsequent statements; a worker with forged machine GUCs must still have no artifact access.
+7. Add migration inventory tests proving the artifact table has exact-workspace policy and is not accidentally included in generic worker execution policies.
+
+Release gate: this defect is a stop-ship condition for artifact endpoints, uploads, downloads, extraction, indexing, and worker processing. The current audit has identified the defect but has not modified the migration or verified a fix.
