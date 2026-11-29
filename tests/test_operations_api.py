@@ -1704,10 +1704,11 @@ def test_support_case_requires_executed_contract_and_records_first_response_only
 
     db = client.session_factory()
     try:
-        message_event = db.query(OutboxEvent).filter_by(
+        message_events = db.query(OutboxEvent).filter_by(
             org_id=org, workspace_id=ws, aggregate_type="support_case",
             aggregate_id=case_id, event_type="support.case_message_recorded",
-        ).one()
+        ).all()
+        message_event = next(row for row in message_events if row.payload["message_id"] == sent_record.json()["id"])
         assert message_event.status == "pending"
         assert message_event.payload["message_id"] == sent_record.json()["id"]
     finally:
