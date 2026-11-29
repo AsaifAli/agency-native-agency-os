@@ -493,7 +493,13 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
             assert revoked_count == 1
             db.commit()
 
-            with pytest.raises(Exception):
+            # Cached auth contexts from an already-connected MCP transport must
+            # be rejected on the next tool-dispatch boundary after revocation.
+            with pytest.raises(HTTPException):
+                load_mcp_session_context(db, machine_context)
+            with pytest.raises(HTTPException):
+                load_active_session_context(db, context)
+            with pytest.raises(HTTPException):
                 authenticate_session_credential(db, "Bearer " + issued.token)
 
         with app_engine.connect() as connection:
