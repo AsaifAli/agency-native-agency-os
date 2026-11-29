@@ -65,12 +65,11 @@ def _load_authorized_scope(
 def process_one_red_team_attempt(
     *, session_factory: SessionFactory, worker_id: str, lease_seconds: int = 120,
 ) -> bool:
-    """Claim and durably record one attempt; return False when queue is empty.
+    """Process one attempt only when reviewed scenario adapters are registered.
 
-    Scenario adapters remain disabled until an evidence artifact writer and
-    integrity verifier are available. The engine therefore emits not_tested,
-    never a synthetic pass. Claim and completion use separate transactions so
-    no database transaction is held while a scenario adapter might run.
+    An empty registry is a hard no-op, preserving queued attempts and their
+    retry budget. Claim and completion use separate transactions so no
+    database transaction is held while an adapter executes.
     """
     # Do not lease or finalize work until a reviewed scenario runner and
     # evidence writer are registered. Leaving attempts queued is safer than
