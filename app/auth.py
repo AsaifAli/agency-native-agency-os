@@ -55,6 +55,10 @@ def get_principal(
         if settings.dev_auth_enabled and settings.app_env != "production" and token.startswith("dev:"):
             email = _decode_token(token)
             user = get_user_by_email(db, email)
+            if user is not None and not user.active:
+                user = None
+            if user is not None and not user.active:
+                user = None
         elif _is_development_access_token(token):
             # Only tokens explicitly marked by the dev-token endpoint bypass the
             # persistent browser-session ledger. Production never accepts this.
