@@ -8,6 +8,7 @@ import app.telephony.models  # noqa: F401
 import app.workforce_models  # noqa: F401
 import app.security_models  # noqa: F401
 import app.private_ops_models  # noqa: F401
+import app.red_team_models  # noqa: F401
 
 
 def test_every_mapped_table_is_classified_in_the_rls_inventory():
