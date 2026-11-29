@@ -181,5 +181,18 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
                     )
                 db.commit()
 
+        # The all-z workspace ID is intentional for the allocator high-water
+        # test; remove it after releasing the exact capability so it cannot
+        # poison unrelated tests that allocate a successor workspace.
+        with Admin() as db:
+            db.execute(text("""
+                DELETE FROM agency_os_private.worker_workspace_capabilities
+                WHERE workspace_id = :workspace_id AND worker_id = :worker_id
+            """), {"workspace_id": workspace_id, "worker_id": worker_id})
+            db.execute(text(
+                "DELETE FROM public.workspaces WHERE id = :workspace_id"
+            ), {"workspace_id": workspace_id})
+            db.commit()
+
         worker_engine.dispose()
         admin_engine.dispose()

@@ -1686,21 +1686,26 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
             assert claimed_a.assessment_id == assessment_ids[0]
             assert claimed_a.attempt_id == attempt_ids[0]
             assert claimed_a.lease_generation == 1
-            with Admin() as admin_db:
-                workspace_expiry = admin_db.execute(text("""
-                    SELECT expires_at
-                    FROM agency_os_private.worker_workspace_capabilities
-                    WHERE token_hash = :token_hash
-                """), {
-                    "token_hash": hashlib.sha256(capability_a.token).digest(),
-                }).scalar_one()
-                attempt_expiry = admin_db.execute(text("""
-                    SELECT lease_expires_at
-                    FROM public.red_team_scenario_attempts
-                    WHERE id = :attempt_id
-                """), {"attempt_id": attempt_ids[0]}).scalar_one()
-                assert attempt_expiry <= workspace_expiry
-                assert attempt_expiry > datetime.now(timezone.utc)
+            db.commit()
+
+        with Admin() as admin_db:
+            workspace_expiry = admin_db.execute(text("""
+                SELECT expires_at
+                FROM agency_os_private.worker_workspace_capabilities
+                WHERE token_hash = :token_hash
+            """), {
+                "token_hash": hashlib.sha256(capability_a.token).digest(),
+            }).scalar_one()
+            attempt_expiry = admin_db.execute(text("""
+                SELECT lease_expires_at
+                FROM public.red_team_scenario_attempts
+                WHERE id = :attempt_id
+            """), {"attempt_id": attempt_ids[0]}).scalar_one()
+            assert attempt_expiry is not None
+            assert attempt_expiry <= workspace_expiry
+            assert attempt_expiry > datetime.now(timezone.utc)
+
+        with factory_a() as db:
             assert db.execute(text(
                 "SELECT agency_os_private.release_worker_maintenance_scope()"
             )).scalar_one() is True
