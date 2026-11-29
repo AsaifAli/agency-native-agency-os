@@ -165,3 +165,87 @@ def test_delete_operation_respects_legal_hold(artifact_context):
             artifact_id=ctx["artifact_id"], operation="delete", request_key="retention-delete",
         )
     assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+
+def test_scan_request_transitions_to_scanning_with_outbox_in_same_transaction(artifact_context):
+    from app.artifact_operations import enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "quarantined"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = "object-version-1"
+    artifact.sha256 = "b" * 64
+    artifact.byte_size = 10
+    ctx["db"].commit()
+
+    event = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="scan", request_key="scan-1",
+    )
+
+    assert artifact.status == "scanning"
+    assert artifact.version == 2
+    assert event.payload["artifact_version"] == 2
+    ctx["db"].commit()
+
+    ctx["db"].refresh(artifact)
+    assert artifact.status == "scanning"
+    assert ctx["db"].query(OutboxEvent).filter_by(id=event.id).one()
+
+
+def test_delete_request_marks_artifact_unavailable_before_async_work(artifact_context):
+    from app.artifact_operations import enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "available"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = "object-version-1"
+    artifact.sha256 = "c" * 64
+    artifact.scanner_sha256 = "c" * 64
+    artifact.scanner_byte_size = 10
+    artifact.byte_size = 10
+    artifact.scan_result = "clean"
+    artifact.scanner_name = "test-scanner"
+    artifact.scanner_version = "1"
+    ctx["db"].commit()
+
+    event = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-1",
+    )
+
+    assert artifact.status == "deleting"
+    assert artifact.version == 2
+    assert event.payload["artifact_version"] == 2
+    ctx["db"].commit()
+
+
+def test_scan_retry_returns_original_event_after_state_transition(artifact_context):
+    from app.artifact_operations import enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "quarantined"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = "object-version-1"
+    artifact.sha256 = "d" * 64
+    artifact.byte_size = 10
+    ctx["db"].commit()
+
+    first = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="scan", request_key="scan-retry",
+    )
+    ctx["db"].commit()
+    second = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="scan", request_key="scan-retry",
+    )
+
+    assert first.id == second.id
+    assert artifact.status == "scanning"
+    assert artifact.version == 2
+    assert ctx["db"].query(OutboxEvent).count() == 1
