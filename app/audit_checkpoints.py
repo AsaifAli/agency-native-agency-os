@@ -230,3 +230,82 @@ def persist_checkpoint_idempotently(
             "different checkpoint content exists for deterministic identity"
         )
     return "created" if created else "already_present"
+
+
+class CheckpointChainVerification(BaseModel):
+    """Signature and exact-prefix comparison result; never implies freshness alone."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    status: str
+    signature_valid: bool
+    checkpoint_matches: bool
+    latest_head_checkpointed: bool
+    checkpoint_sequence: int
+    database_head_sequence: int
+    uncheckpointed_events: int
+
+
+def verify_checkpoint_against_chain(
+    record: SignedAuditCheckpoint,
+    verifier: CheckpointSignatureVerifier,
+    *,
+    organization_id: str,
+    database_head_sequence: int,
+    database_hash_at_checkpoint: str | None,
+    database_serialization_version: int,
+) -> CheckpointChainVerification:
+    """Verify signature, then compare the DB's exact checkpoint prefix.
+
+    The caller must obtain database_hash_at_checkpoint by recomputing the
+    local chain through the checkpoint's exact sequence using a trusted,
+    consistent database snapshot. database_head_sequence is the latest
+    committed sequence from that same snapshot. This function does not query
+    PostgreSQL and must not be treated as a substitute for local-chain checks.
+    """
+    if database_head_sequence < 0:
+        raise ValueError("database_head_sequence cannot be negative")
+
+    payload = record.payload
+    checkpoint_sequence = payload.chain_sequence
+
+    # Cryptographic verification always precedes accepting any DB comparison.
+    if not verify_checkpoint_signature(record, verifier):
+        return CheckpointChainVerification(
+            status="invalid_signature",
+            signature_valid=False,
+            checkpoint_matches=False,
+            latest_head_checkpointed=False,
+            checkpoint_sequence=checkpoint_sequence,
+            database_head_sequence=database_head_sequence,
+            uncheckpointed_events=max(database_head_sequence - checkpoint_sequence, 0),
+        )
+
+    if organization_id != payload.organization_id:
+        status = "organization_mismatch"
+        matches = False
+    elif database_serialization_version != payload.chain_serialization_version:
+        status = "serialization_version_mismatch"
+        matches = False
+    elif database_head_sequence < checkpoint_sequence:
+        status = "database_rollback"
+        matches = False
+    elif database_hash_at_checkpoint != payload.chain_head_hash:
+        status = "chain_hash_mismatch"
+        matches = False
+    elif database_head_sequence == checkpoint_sequence:
+        status = "verified_current"
+        matches = True
+    else:
+        status = "verified_historical"
+        matches = True
+
+    return CheckpointChainVerification(
+        status=status,
+        signature_valid=True,
+        checkpoint_matches=matches,
+        latest_head_checkpointed=matches and database_head_sequence == checkpoint_sequence,
+        checkpoint_sequence=checkpoint_sequence,
+        database_head_sequence=database_head_sequence,
+        uncheckpointed_events=max(database_head_sequence - checkpoint_sequence, 0),
+    )
