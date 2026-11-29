@@ -109,14 +109,26 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "agent_sessions":
-        # Session creation happens before the execution row is linked to the
-        # new session. Keep this workspace-scoped read path for execution
-        # workers; identity access itself remains bound to the exact agent.
-        return (
-            "(session_user = 'agency_os_worker' AND ("
-            "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
-            "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
-        )
+        # Reads and updates are limited to the session linked to this execution.
+        # INSERT gets a separate WITH CHECK predicate below because the link is
+        # written immediately after the session row is created.
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = agent_sessions.org_id
+                      AND e.workspace_id = agent_sessions.workspace_id
+                      AND e.machine_session_id = agent_sessions.id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    agent_sessions.org_id, agent_sessions.workspace_id
+                )
+            )
+        )"""
 
     if table == "workforce_members":
         return """(
@@ -151,7 +163,19 @@ def worker_workspace_predicate(table: str) -> str:
                     SELECT 1 FROM public.executions AS e
                     WHERE e.org_id = workforce_capabilities.org_id
                       AND e.workspace_id = workforce_capabilities.workspace_id
-                      AND e.workforce_member_id = workforce_capabilities.member_id
+                      AND (
+                          e.workforce_member_id = workforce_capabilities.member_id
+                          OR (
+                              e.workforce_member_id IS NULL
+                              AND EXISTS (
+                                  SELECT 1 FROM public.workforce_members AS wm
+                                  WHERE wm.id = workforce_capabilities.member_id
+                                    AND wm.org_id = e.org_id
+                                    AND wm.workspace_id = e.workspace_id
+                                    AND wm.agent_id = e.agent_id
+                              )
+                          )
+                      )
                       AND agency_os_private.worker_has_execution_context(
                           e.org_id, e.workspace_id, e.id
                       )
@@ -241,6 +265,67 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
+    if table == "delegations":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = delegations.org_id
+                      AND e.workspace_id = delegations.workspace_id
+                      AND e.task_id = delegations.child_task_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    delegations.org_id, delegations.workspace_id
+                )
+            )
+        )"""
+
+    if table == "orchestration_plan_drafts":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                agency_os_private.worker_has_execution_context(
+                    org_id, workspace_id, execution_id
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    org_id, workspace_id
+                )
+            )
+        )"""
+
+    if table == "lead_research_drafts":
+        # A runtime may create/read only drafts attributed to the active
+        # execution's agent identity; workspace maintenance can reconcile all.
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1
+                    FROM public.executions AS e
+                    JOIN public.machine_identities AS mi
+                      ON mi.org_id = e.org_id
+                     AND mi.workspace_id = e.workspace_id
+                    WHERE e.org_id = lead_research_drafts.org_id
+                      AND e.workspace_id = lead_research_drafts.workspace_id
+                      AND mi.id = lead_research_drafts.machine_identity_id
+                      AND mi.subject_type = 'agent'
+                      AND mi.subject_id = e.agent_id
+                      AND mi.revoked_at IS NULL
+                      AND mi.expires_at > clock_timestamp()
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    lead_research_drafts.org_id, lead_research_drafts.workspace_id
+                )
+            )
+        )"""
+
     if table == "tool_invocations":
         return """(
             session_user = 'agency_os_worker'
@@ -285,6 +370,34 @@ def worker_workspace_predicate(table: str) -> str:
         "(session_user = 'agency_os_worker' AND "
         "agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
     )
+
+
+def worker_agent_session_check_predicate() -> str:
+    return """(
+        session_user = 'agency_os_worker'
+        AND (
+            agency_os_private.worker_has_workspace_context(
+                agent_sessions.org_id, agent_sessions.workspace_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.executions AS e
+                JOIN public.machine_identities AS mi
+                  ON mi.org_id = e.org_id
+                 AND mi.workspace_id = e.workspace_id
+                WHERE e.org_id = agent_sessions.org_id
+                  AND e.workspace_id = agent_sessions.workspace_id
+                  AND mi.id = agent_sessions.machine_identity_id
+                  AND mi.subject_type = 'agent'
+                  AND mi.subject_id = e.agent_id
+                  AND mi.revoked_at IS NULL
+                  AND mi.expires_at > clock_timestamp()
+                  AND agency_os_private.worker_has_execution_context(
+                      e.org_id, e.workspace_id, e.id
+                  )
+            )
+        )
+    )"""
 
 def workspace_select_predicate() -> str:
     user_id = "nullif(current_setting('agency_os.user_id', true), '')"
@@ -370,9 +483,17 @@ def upgrade() -> None:
                 "OR id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')))",
                 worker_workspace_predicate(table),
             ))
+        check_predicate = predicate
+        if table == "agent_sessions":
+            # A new session is inserted before executions.machine_session_id is
+            # updated. Its identity must still belong to the exact live execution.
+            check_predicate = predicate.replace(
+                worker_workspace_predicate(table),
+                worker_agent_session_check_predicate(),
+            )
         op.execute(
             f'CREATE POLICY tenant_isolation ON public."{table}" '
-            f'USING ({predicate}) WITH CHECK ({predicate})'
+            f'USING ({predicate}) WITH CHECK ({check_predicate})'
         )
 
     # The registered workspace.knowledge.search adapter is read-only and
@@ -433,6 +554,12 @@ def upgrade() -> None:
     op.execute(
         "CREATE POLICY execution_attempt_tenant_isolation "
         f"ON public.execution_attempts USING ({attempts}) WITH CHECK ({attempts})"
+    )
+
+    # The worker creates a session inside an active execution. RLS binds the
+    # INSERT to that execution's agent identity; no delete or broad session grant.
+    op.execute(
+        "GRANT INSERT ON TABLE public.agent_sessions TO agency_os_worker"
     )
 
     op.execute("DROP POLICY IF EXISTS tenant_isolation ON public.workspaces")
