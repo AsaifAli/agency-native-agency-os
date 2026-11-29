@@ -122,7 +122,7 @@ def app_client():
                 )
             finally:
                 approval_db.close()
-        elif path.endswith("/activate"):
+        elif "/workforce/" in path and path.endswith("/activate"):
             member_id = parts[-2]
             approval_db = factory()
             try:
