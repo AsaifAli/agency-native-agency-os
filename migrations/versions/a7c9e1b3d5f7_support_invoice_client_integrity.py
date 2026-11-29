@@ -74,6 +74,8 @@ def upgrade() -> None:
         $$;
     """)
 
+    op.drop_constraint("fk_support_cases_contract_scope", "support_cases", type_="foreignkey")
+    op.drop_constraint("fk_support_cases_project_scope", "support_cases", type_="foreignkey")
     op.create_unique_constraint(
         "uq_projects_scope_client", "projects",
         ["org_id", "workspace_id", "id", "client_id"],
@@ -120,6 +122,16 @@ def downgrade() -> None:
     )
     op.drop_constraint(
         "fk_invoice_records_project_client_scope", "invoice_records", type_="foreignkey",
+    )
+    op.create_foreign_key(
+        "fk_support_cases_project_scope", "support_cases", "projects",
+        ["org_id", "workspace_id", "project_id"],
+        ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
+    )
+    op.create_foreign_key(
+        "fk_support_cases_contract_scope", "support_cases", "contract_records",
+        ["org_id", "workspace_id", "contract_id"],
+        ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
     )
     op.drop_constraint(
         "fk_invoice_records_contract_client_scope", "invoice_records", type_="foreignkey",
