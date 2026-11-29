@@ -263,8 +263,8 @@ def test_private_operations_migration_enforces_workspace_rls_and_denies_worker_r
 def test_learning_candidate_migration_is_workspace_rls_protected_and_worker_denied():
     path = PATH.with_name("a1b2c3d4e5f6_workspace_learning_candidates.py")
     source = path.read_text()
-    assert 'revision = "a1b2c3d4e5f6"' in source
-    assert '"z6f1b3d8a2c5", "b7d4c9a2e6f1"' in source
+    assert 'revision = "b1c2d3e4f5a6"' in source
+    assert 'down_revision = "b7d4c9a2e6f1"' in source
     assert '"learning_candidates"' in source
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
