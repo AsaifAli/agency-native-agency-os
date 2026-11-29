@@ -13,6 +13,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.create_unique_constraint("uq_contract_records_scope_id", "contract_records", ["org_id", "workspace_id", "id"])
     op.create_table(
         "support_cases",
         sa.Column("id", sa.String(36), primary_key=True),
@@ -43,10 +44,18 @@ def upgrade() -> None:
         sa.CheckConstraint("response_sla_hours IS NULL OR response_sla_hours BETWEEN 1 AND 720", name="ck_support_case_sla_hours"),
         sa.ForeignKeyConstraint(["org_id"], ["organizations.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["client_id"], ["clients.id"], ondelete="RESTRICT"),
-        sa.ForeignKeyConstraint(["contract_id"], ["contract_records.id"], ondelete="RESTRICT"),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="RESTRICT"),
-        sa.ForeignKeyConstraint(["task_id"], ["tasks.id"], ondelete="RESTRICT"),
+        sa.ForeignKeyConstraint(["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_support_cases_client_scope"),
+        sa.ForeignKeyConstraint(["org_id", "workspace_id", "contract_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id"],
+            ondelete="RESTRICT", name="fk_support_cases_contract_scope"),
+        sa.ForeignKeyConstraint(["org_id", "workspace_id", "project_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id"],
+            ondelete="RESTRICT", name="fk_support_cases_project_scope"),
+        sa.ForeignKeyConstraint(["org_id", "workspace_id", "task_id"],
+            ["tasks.org_id", "tasks.workspace_id", "tasks.id"],
+            ondelete="RESTRICT", name="fk_support_cases_task_scope"),
         sa.ForeignKeyConstraint(["assigned_to_user_id"], ["users.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["created_by"], ["users.id"], ondelete="RESTRICT"),
     )
@@ -175,3 +184,4 @@ def downgrade() -> None:
             op.execute(f"ALTER TABLE public.{table} DISABLE ROW LEVEL SECURITY")
     op.drop_table("support_case_messages")
     op.drop_table("support_cases")
+    op.drop_constraint("uq_contract_records_scope_id", "contract_records", type_="unique")
