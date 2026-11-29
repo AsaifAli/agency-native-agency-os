@@ -107,7 +107,7 @@ def upgrade() -> None:
                 clock_timestamp()
             );
 
-            RETURN QUERY SELECT target.org_id, target.id;
+            RETURN QUERY SELECT target.org_id::text, target.id::text;
         END
         $function$
     """)
