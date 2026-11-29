@@ -8,6 +8,7 @@ def test_registry_exposes_only_agency_os_packs():
     "rag",
     "safety_security",
     "regression",
+    "ai_red_team",
 }
 
 
