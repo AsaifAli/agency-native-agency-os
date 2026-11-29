@@ -183,6 +183,35 @@ class LeadResearchOut(BaseModel):
     created_at: datetime
 
 
+class LeadQualificationAssessmentCreate(BaseModel):
+    workspace_id: str
+    research_record_ids: list[str] = Field(min_length=1, max_length=30)
+
+
+class LeadQualificationDecision(BaseModel):
+    workspace_id: str
+    decision: str = Field(pattern="^(accepted|rejected)$")
+    rationale: str = Field(min_length=5, max_length=2000)
+
+
+class LeadQualificationAssessmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    lead_id: str
+    score: int
+    confidence_score: int
+    recommendation: str
+    score_components: dict
+    research_record_ids: list
+    decision: str | None
+    rationale: str
+    decided_by_user_id: str | None
+    decided_at: datetime | None
+    created_by: str
+    created_at: datetime
+
+
 class OutreachDraftCreate(BaseModel):
     workspace_id: str
     lead_id: str
