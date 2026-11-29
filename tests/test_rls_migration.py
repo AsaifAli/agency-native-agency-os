@@ -547,3 +547,23 @@ def test_forward_migration_restores_exact_agent_session_scope_and_worker_version
     assert "GRANT INSERT" not in source
     assert "GRANT UPDATE" not in source
     assert "GRANT DELETE" not in source
+
+def test_forward_migration_restores_only_required_worker_runtime_reads():
+    path = PATH.with_name(
+        "s4e6f8a0b2c4_restore_worker_runtime_read_grants.py"
+    )
+    source = path.read_text()
+
+    assert 'down_revision = "s1a2b3c4d5e6"' in source
+    assert (
+        "GRANT SELECT ON TABLE public.operational_alerts "
+        "TO agency_os_worker" in source
+    )
+    assert (
+        "GRANT SELECT, INSERT ON TABLE public.provider_usage_observations "
+        "TO agency_os_worker" in source
+    )
+    assert "GRANT UPDATE" not in source
+    assert "GRANT DELETE" not in source
+    assert "REVOKE SELECT, INSERT ON TABLE public.provider_usage_observations" in source
+
