@@ -322,9 +322,14 @@ def run_worker(
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
                 ))
 
-            pruned_browser_sessions = _run_browser_session_retention(
-                session_factory, maintenance_batch_size,
-            )
+            # A shutdown request stops scheduling additional maintenance work.
+            # Workspace-scoped work above is already bounded and releases its
+            # capability in finally; do not start another global sweep on exit.
+            pruned_browser_sessions = 0
+            if not stop_event.is_set():
+                pruned_browser_sessions = _run_browser_session_retention(
+                    session_factory, maintenance_batch_size,
+                )
             if any(totals) or pruned_browser_sessions:
                 logger.info(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
