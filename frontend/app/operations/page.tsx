@@ -115,6 +115,13 @@ export default function OperationsPage() {
     if (!workspace) return;
     let cancelled = false;
     async function loadOutbox() {
+      // Never leave the previous workspace's operational data visible while
+      // a new workspace snapshot is being fetched.
+      setOutbox(null);
+      setDeadLetters([]);
+      setOperationalAlerts([]);
+      setAlertError("");
+      setDeadLetterError("");
       setOutboxLoading(true);
       setOutboxError("");
       try {
