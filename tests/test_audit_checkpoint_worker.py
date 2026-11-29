@@ -307,6 +307,7 @@ def test_checkpoint_worker_runtime_polls_idle_queue_and_waits_before_retry():
 
     database = FakeDatabase(claim=False)
     deps = dependencies(database)
+    deps.pop("heartbeat_interval_seconds")
     stop = StopAfterWait()
 
     processed = run_checkpoint_worker(
@@ -346,6 +347,7 @@ def test_checkpoint_worker_runtime_processes_only_bounded_batch_before_shutdown(
     )
     database = FakeDatabase()
     deps = dependencies(database)
+    deps.pop("heartbeat_interval_seconds")
 
     processed = run_checkpoint_worker(
         worker_id="checkpoint-worker-1",
