@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from sqlalchemy.orm import Session
 
 from app.artifact_storage import PrivateObjectStorage
-from app.red_team_engine import AssessmentScope, Runner, execute_assessment, list_scenarios
+from app.red_team_engine import AssessmentScope, Runner, execute_assessment, get_scenario, list_scenarios
 from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.red_team_models import RedTeamAssessment
 from app.worker_service import (
@@ -119,6 +119,25 @@ def process_one_red_team_attempt(
         result = {"outcome": "not_tested", "passed": None}
     else:
         result = {"outcome": "error", "passed": None}
+
+    if result["outcome"] == "failed" and evidence_references:
+        scenario = get_scenario(capability.scenario_id)
+        findings = [{
+            "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
+            "title": f"Security control failure: {scenario.title}",
+            "description": (
+                "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
+                f"Objective: {scenario.objective} "
+                f"Expected: {scenario.expected_secure_behavior}"
+            ),
+            "severity": scenario.severity,
+            "confidence": "high" if scope.data_class == "synthetic" else "medium",
+            "evidence_references": evidence_references,
+            "remediation_guidance": (
+                "Enforce the expected security control, add a regression test for this scenario, "
+                "and independently retest the same target commit."
+            ),
+        }]
 
     with session_factory() as db:
         completed = complete_red_team_attempt(
