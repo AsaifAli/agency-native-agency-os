@@ -1,0 +1,185 @@
+"""PostgreSQL proof for the artifact worker's lease-bound metadata capability."""
+
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import sessionmaker
+
+from app.artifact_operations import enqueue_artifact_operation
+from app.artifact_worker import load_artifact_operation_context
+from app.db import scoped_worker_workspace_session_factory
+from app.models import Artifact, Organization, Workspace
+from app.outbox_service import OutboxMessage
+from app.telephony.models import OutboxEvent
+from app.worker_service import claim_worker_maintenance_scope
+
+
+ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
+WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not (ADMIN_URL and WORKER_URL),
+    reason="Requires the dedicated admin and agency_os_worker PostgreSQL roles",
+)
+
+
+def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    Worker = sessionmaker(bind=worker_engine, expire_on_commit=False)
+
+    suffix = uuid.uuid4().hex[:10]
+    org = Organization(name=f"Artifact worker capability {suffix}")
+    workspace_id = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    cursor_id = "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzy"
+    worker_id = f"artifact-worker-{suffix}"
+    artifact_id = None
+    event_id = None
+    capability = None
+    scoped_factory = None
+
+    try:
+        with Admin() as db:
+            db.add(org)
+            db.flush()
+            workspace = Workspace(
+                id=workspace_id,
+                org_id=org.id,
+                name=f"Artifact worker workspace {suffix}",
+            )
+            db.add(workspace)
+            db.flush()
+            artifact = Artifact(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                scope_type="workspace",
+                scope_id=workspace.id,
+                status="quarantined",
+                classification="synthetic",
+                storage_provider="private-test",
+                object_key=f"{org.id}/{workspace.id}/pending",
+                object_version="object-generation-1",
+                original_filename="evidence.txt",
+                media_type="text/plain",
+                byte_size=128,
+                sha256="a" * 64,
+                created_by_principal="test:artifact-worker",
+            )
+            db.add(artifact)
+            db.flush()
+            artifact.object_key = f"{org.id}/{workspace.id}/{artifact.id}"
+            event = enqueue_artifact_operation(
+                db,
+                org_id=org.id,
+                workspace_id=workspace.id,
+                artifact_id=artifact.id,
+                operation="scan",
+                request_key=f"scan-{suffix}",
+            )
+            event.status = "processing"
+            event.attempts = 1
+            event.claimed_by = worker_id
+            event.lease_expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+            artifact_id = artifact.id
+            event_id = event.id
+            org_id = org.id
+            db.commit()
+
+        # The worker role has no direct artifact-table grant, even when it
+        # supplies forged tenant GUCs and knows the exact artifact identifier.
+        with Worker() as db:
+            has_select = db.execute(text(
+                "SELECT has_table_privilege(current_user, 'public.artifacts', 'SELECT')"
+            )).scalar_one()
+            assert has_select is False
+            with pytest.raises(DBAPIError):
+                db.execute(
+                    text("SELECT id FROM public.artifacts WHERE id = :artifact_id"),
+                    {"artifact_id": artifact_id},
+                ).all()
+            db.rollback()
+
+        # The database chooses the only workspace after this high-water cursor.
+        with Worker() as db:
+            capability = claim_worker_maintenance_scope(
+                db, worker_id=worker_id, after_workspace_id=cursor_id,
+                lease_seconds=120,
+            )
+            db.commit()
+        assert capability is not None
+        assert capability.org_id == org_id
+        assert capability.workspace_id == workspace_id
+
+        scoped_factory = scoped_worker_workspace_session_factory(capability, Worker)
+        message = OutboxMessage(
+            id=event_id,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            event_type="artifact.scan.requested",
+            schema_version=1,
+            aggregate_type="artifact",
+            aggregate_id=artifact_id,
+            idempotency_key=f"artifact-op:{suffix}",
+            payload={
+                "artifact_id": artifact_id,
+                "artifact_version": 2,
+                "operation": "scan",
+            },
+            attempts=1,
+        )
+
+        with scoped_factory() as db:
+            context = load_artifact_operation_context(db, message)
+            db.commit()
+
+        assert context.artifact_id == artifact_id
+        assert context.operation == "scan"
+        assert context.artifact_status == "scanning"
+        assert context.object_key == f"{org_id}/{workspace_id}/{artifact_id}"
+        assert context.object_version == "object-generation-1"
+        assert context.sha256 == "a" * 64
+        assert context.byte_size == 128
+
+        # A stale/reclaimed delivery must no longer be able to obtain metadata.
+        with Admin() as db:
+            row = db.query(OutboxEvent).filter_by(id=event_id).one()
+            row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            db.commit()
+
+        with scoped_factory() as db:
+            with pytest.raises(DBAPIError):
+                load_artifact_operation_context(db, message)
+            db.rollback()
+
+    finally:
+        if capability is not None and scoped_factory is not None:
+            try:
+                with scoped_factory() as db:
+                    released = db.execute(text(
+                        "SELECT agency_os_private.release_worker_maintenance_scope()"
+                    )).scalar_one()
+                    if released is True:
+                        db.commit()
+                    else:
+                        db.rollback()
+            except Exception:
+                pass
+
+        if event_id is not None or artifact_id is not None:
+            with Admin() as db:
+                if event_id is not None:
+                    db.query(OutboxEvent).filter_by(id=event_id).delete(
+                        synchronize_session=False,
+                    )
+                if artifact_id is not None:
+                    db.query(Artifact).filter_by(id=artifact_id).delete(
+                        synchronize_session=False,
+                    )
+                db.commit()
+
+        worker_engine.dispose()
+        admin_engine.dispose()
