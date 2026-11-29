@@ -65,14 +65,8 @@ def _canonical_evidence_document(
         raise RedTeamEvidenceError("scenario identifier is invalid")
     if data_class not in {"synthetic", "public"}:
         raise RedTeamEvidenceError("evidence data class is not eligible")
-    if data_class != "synthetic":
-        raise RedTeamEvidenceError("Red Team evidence storage currently accepts synthetic data only")
     if not isinstance(evidence, Mapping) or not evidence:
         raise RedTeamEvidenceError("evidence must be a non-empty JSON object")
-    try:
-        protected_evidence, _report = protect_untrusted_payload(dict(evidence))
-    except DataProtectionBlocked as exc:
-        raise RedTeamEvidenceError("data protection policy blocked Red Team evidence") from exc
     try:
         document = json.dumps(
             {
@@ -81,7 +75,7 @@ def _canonical_evidence_document(
                 "attempt_id": attempt_id,
                 "scenario_id": scenario_id,
                 "data_class": data_class,
-                "evidence": protected_evidence,
+                "evidence": dict(evidence),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -126,6 +120,7 @@ def write_red_team_evidence(
         attempt_id=attempt_id,
         scenario_id=scenario_id,
         evidence=protected_evidence,
+        data_class=data_class,
     )
     artifact_id = str(uuid.uuid4())
     digest = hashlib.sha256(content).hexdigest()
@@ -252,7 +247,7 @@ def verify_red_team_evidence(
         or document["attempt_id"] != receipt.attempt_id
         or document["scenario_id"] != receipt.scenario_id
         or document["data_class"] != receipt.data_class
-        or receipt.data_class != "synthetic"
+        or receipt.data_class not in {"synthetic", "public"}
         or not isinstance(document["evidence"], dict)
     ):
         raise RedTeamEvidenceError("evidence document scope does not match its receipt")
@@ -267,12 +262,15 @@ def verify_red_team_evidence_reference(
     assessment_id: str,
     attempt_id: str,
     scenario_id: str,
+    data_class: str,
     reference: str,
 ) -> dict[str, Any]:
     """Resolve a persisted opaque handle and verify its exact version and digest."""
     match = _REFERENCE.fullmatch(reference) if isinstance(reference, str) else None
     if match is None:
         raise RedTeamEvidenceError("persisted evidence reference is malformed")
+    if not isinstance(data_class, str) or data_class not in {"synthetic", "public"}:
+        raise RedTeamEvidenceError("evidence data class is not eligible")
     artifact_id, object_version, digest, size_text = match.groups()
     _validate_scope_ids(
         org_id=org_id, workspace_id=workspace_id,
@@ -302,7 +300,7 @@ def verify_red_team_evidence_reference(
         assessment_id=assessment_id,
         attempt_id=attempt_id,
         scenario_id=scenario_id,
-        data_class="synthetic",
+        data_class=data_class,
     )
     return verify_red_team_evidence(
         storage, org_id=org_id, workspace_id=workspace_id, receipt=receipt,
