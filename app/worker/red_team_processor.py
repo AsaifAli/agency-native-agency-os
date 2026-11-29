@@ -1,8 +1,8 @@
 """Workspace-scoped Red Team attempt processor.
 
-The queue processor deliberately has no scenario adapters or evidence writer
-registered. Until reviewed integrations exist, queued scenarios remain queued
-and are not claimed or finalized by the worker.
+The default adapter registry is intentionally empty. Trusted application
+wiring may inject reviewed scenario runners and a private evidence provider;
+without both, the worker leaves queued attempts untouched.
 """
 from __future__ import annotations
 
