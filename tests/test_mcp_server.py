@@ -201,7 +201,7 @@ def test_mcp_gateway_rejects_unknown_configured_tools():
         mcp_server.create_mcp_gateway(config=config)
 
 
-def test_streamable_http_mcp_list_and_call_delegate_to_os_tool_gateway(monkeypatch):
+def test_streamable_http_mcp_list_call_and_reject_revoked_credential(monkeypatch):
     from contextlib import asynccontextmanager
 
     from fastapi import FastAPI
@@ -217,10 +217,18 @@ def test_streamable_http_mcp_list_and_call_delegate_to_os_tool_gateway(monkeypat
     principal = SimpleNamespace(identity=identity)
     session = SimpleNamespace(id=SESSION_ID, data_class="public")
     invoked = {}
+    invocation_count = 0
+    auth_state = {"revoked": False, "calls": 0}
+
+    def authenticate(_db, _auth, **_kwargs):
+        auth_state["calls"] += 1
+        if auth_state["revoked"]:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=401, detail="revoked")
+        return _context()
 
     monkeypatch.setattr(
-        mcp_server, "authenticate_session_credential",
-        lambda _db, _auth, **_kwargs: _context(),
+        mcp_server, "authenticate_session_credential", authenticate,
     )
     monkeypatch.setattr(
         mcp_server, "load_active_session_context",
@@ -232,6 +240,8 @@ def test_streamable_http_mcp_list_and_call_delegate_to_os_tool_gateway(monkeypat
     )
 
     def invoke(_db, _principal, **kwargs):
+        nonlocal invocation_count
+        invocation_count += 1
         invoked.update(kwargs)
         return {"result": {"status": "ok"}}
 
@@ -301,6 +311,23 @@ def test_streamable_http_mcp_list_and_call_delegate_to_os_tool_gateway(monkeypat
         assert called.status_code == 200
         assert called.json()["result"]["content"][0]["text"] == '{"status":"ok"}'
 
+        # Revoke the bearer after a successful call. The same Streamable HTTP
+        # transport must reauthenticate the next request before dispatch.
+        auth_state["revoked"] = True
+        revoked = client.post(
+            f"/mcp/{SESSION_ID}",
+            headers=protocol_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "system.health.read", "arguments": {}},
+            },
+        )
+        assert revoked.status_code == 401
+
+    assert auth_state["calls"] == 4
+    assert invocation_count == 1
     assert invoked["tool_key"] == "system.health.read"
     assert invoked["session_id"] == SESSION_ID
     assert invoked["allowed_tool_keys"] == {"system.health.read"}
