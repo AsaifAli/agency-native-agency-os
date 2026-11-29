@@ -605,7 +605,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_mcp_credential_context(text, text, text)
-        TO agency_os_worker
+        TO agency_os_app, agency_os_worker
     """)
 
     # Restore the workspace capability only alongside the existing execution
