@@ -15,6 +15,7 @@ from app.models import (
     Execution,
     ExecutionAttempt,
     ExecutionAttemptStatus,
+    ProviderUsageObservation,
     ExecutionStatus,
     Task,
 )
@@ -633,6 +634,27 @@ def _record_provider_usage_observation(
         normalized, sort_keys=True, separators=(",", ":"), allow_nan=False
     )
     snapshot_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    observed_at = datetime.now(timezone.utc)
+    ledger_entry = db.query(ProviderUsageObservation).filter_by(
+        org_id=execution.org_id,
+        workspace_id=execution.workspace_id,
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        snapshot_sha256=snapshot_hash,
+    ).one_or_none()
+    if ledger_entry is None:
+        db.add(ProviderUsageObservation(
+            org_id=execution.org_id,
+            workspace_id=execution.workspace_id,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            provider=attempt.runtime,
+            provider_session_id=attempt.external_run_id,
+            source=source,
+            snapshot_sha256=snapshot_hash,
+            usage=normalized,
+            observed_at=observed_at,
+        ))
     existing_payloads = (
         db.query(AuditEvent.payload)
         .filter(
@@ -665,7 +687,7 @@ def _record_provider_usage_observation(
             "provider": attempt.runtime,
             "provider_session_id": attempt.external_run_id,
             "source": source,
-            "observed_at": datetime.now(timezone.utc).isoformat(),
+            "observed_at": observed_at.isoformat(),
             "snapshot_sha256": snapshot_hash,
             "usage": normalized,
         },
