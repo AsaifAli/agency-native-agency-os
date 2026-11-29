@@ -152,34 +152,32 @@ def issue_access_token(email: str, ttl_seconds: int = 1800) -> str:
     )
 
 
-def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
-    """Verify the authenticated user's explicit founder grant without table access.
+def _has_founder_authority_sqlite(db: Session, org_id: str, user_id: str) -> bool:
+    """Development/test-only lookup; SQLite cannot enforce the PG definer boundary."""
+    return (
+        db.query(FounderAuthority.id)
+        .join(
+            Membership,
+            (Membership.user_id == FounderAuthority.user_id)
+            & (Membership.org_id == FounderAuthority.org_id),
+        )
+        .filter(
+            FounderAuthority.org_id == org_id,
+            FounderAuthority.user_id == user_id,
+            FounderAuthority.active.is_(True),
+        )
+        .first()
+        is not None
+    )
 
-    PostgreSQL owns the grant lookup behind a fixed-search-path SECURITY
-    DEFINER predicate. The function binds the actor to the transaction-local
-    authenticated user and also requires an active user and org membership.
-    """
+
+def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
+    """Verify explicit founder authority through a scoped PostgreSQL predicate."""
     user = get_user_by_id(db, user_id)
     if user is None or not user.active:
         return False
     if db.get_bind().dialect.name != "postgresql":
-        # SQLite is used for local development and fast unit tests only. It
-        # cannot provide the PostgreSQL SECURITY DEFINER boundary.
-        return (
-            db.query(FounderAuthority.id)
-            .join(
-                Membership,
-                (Membership.user_id == FounderAuthority.user_id)
-                & (Membership.org_id == FounderAuthority.org_id),
-            )
-            .filter(
-                FounderAuthority.org_id == org_id,
-                FounderAuthority.user_id == user_id,
-                FounderAuthority.active.is_(True),
-            )
-            .first()
-            is not None
-        )
+        return _has_founder_authority_sqlite(db, org_id, user_id)
     return db.execute(
         text(
             "SELECT agency_os_private.user_has_founder_authority("
