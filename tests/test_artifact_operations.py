@@ -6,7 +6,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
 from app.domain_models import Lead  # Register shared metadata dependencies.
-from app.models import Artifact, Organization, Workspace
+from app.models import Artifact, Membership, Organization, Role, User, Workspace, WorkspaceGrant
 from app.telephony.models import OutboxEvent
 
 
@@ -27,6 +27,17 @@ def artifact_context(tmp_path):
         id=f"artifact-ws-{suffix}", org_id=org.id, name="Artifact Workspace"
     )
     db.add(workspace)
+    db.flush()
+    actor = User(email=f"artifact-actor-{suffix}@example.test")
+    db.add(actor)
+    db.flush()
+    db.add_all([
+        Membership(org_id=org.id, user_id=actor.id, role=Role.owner),
+        WorkspaceGrant(
+            org_id=org.id, workspace_id=workspace.id,
+            user_id=actor.id, granted_by=actor.id,
+        ),
+    ])
     db.flush()
     artifact = Artifact(
         org_id=org.id,
@@ -50,6 +61,7 @@ def artifact_context(tmp_path):
             "workspace_id": workspace.id,
             "artifact_id": artifact.id,
             "artifact": artifact,
+            "actor_user_id": actor.id,
         }
     finally:
         db.rollback()
@@ -435,6 +447,8 @@ def test_delete_rejects_noncanonical_object_key_without_mutation(artifact_contex
         enqueue_artifact_operation(
             ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
             artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-wrong-key",
+            approval_id="not-reached-before-object-key-validation",
+            actor_user_id=ctx["actor_user_id"],
         )
 
     ctx["db"].refresh(artifact)
@@ -459,6 +473,8 @@ def test_delete_rejects_stored_artifact_without_object_version(artifact_context)
         enqueue_artifact_operation(
             ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
             artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-no-version",
+            approval_id="not-reached-before-version-validation",
+            actor_user_id=ctx["actor_user_id"],
         )
 
     ctx["db"].refresh(artifact)
