@@ -17,7 +17,7 @@ from app.db import get_db
 from app.machine_identity import authenticate_machine_token
 from app.models import AuditEvent, Organization, User, Workspace
 from app.outbox_observability_routes import router
-from app.security_models import MachineIdentity
+from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.telephony.models import OutboxEvent
 
 
@@ -38,6 +38,7 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
     suffix = uuid.uuid4().hex[:10]
     org_id = None
     identity_id = str(uuid.uuid4())
+    other_identity_id = str(uuid.uuid4())
     workspace_id = f"monitor-ws-{suffix}"
     other_workspace_id = f"monitor-other-{suffix}"
     token_secret = uuid.uuid4().hex + uuid.uuid4().hex
@@ -77,7 +78,63 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 expires_at=datetime.now(timezone.utc) + timedelta(days=1),
                 created_by_user_id=founder.id,
             )
-            db.add(identity)
+            other_identity = MachineIdentity(
+                id=other_identity_id,
+                org_id=org.id,
+                workspace_id=workspace.id,
+                name="Unrelated same-workspace service identity",
+                subject_type="service",
+                subject_id=f"other-prometheus-{suffix}",
+                token_hash=__import__("hashlib").sha256(
+                    (token_secret + "-other").encode("utf-8")
+                ).hexdigest(),
+                token_prefix="aos_mi_other",
+                scopes=["outbox:metrics:read"],
+                allowed_data_classes=["synthetic"],
+                expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+                created_by_user_id=founder.id,
+            )
+            db.add_all([identity, other_identity])
+            db.flush()
+
+            session_a = AgentSession(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=identity.id,
+                purpose="monitoring identity session",
+                data_class="synthetic", status="active",
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            )
+            session_b = AgentSession(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=other_identity.id,
+                purpose="unrelated same-workspace identity session",
+                data_class="synthetic", status="active",
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            )
+            db.add_all([session_a, session_b])
+            db.flush()
+            invocation_a = ToolInvocation(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=identity.id, session_id=session_a.id,
+                tool_key="test.synthetic", tool_version="1",
+                idempotency_key=f"monitor-tool-a-{suffix}",
+                request_hash="1" * 64, request_payload={"synthetic": True},
+                result={"ok": True}, status="succeeded",
+            )
+            invocation_b = ToolInvocation(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=other_identity.id, session_id=session_b.id,
+                tool_key="test.synthetic", tool_version="1",
+                idempotency_key=f"monitor-tool-b-{suffix}",
+                request_hash="2" * 64, request_payload={"synthetic": True},
+                result={"ok": True}, status="succeeded",
+            )
+            db.add_all([invocation_a, invocation_b])
+            db.flush()
+            session_a_id = session_a.id
+            session_b_id = session_b.id
+            invocation_a_id = invocation_a.id
+            invocation_b_id = invocation_b.id
 
             target_event = OutboxEvent(
                 org_id=org.id,
@@ -169,6 +226,14 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
             principal = authenticate_machine_token(f"Bearer {token}", db)
             visible = db.query(OutboxEvent).all()
             assert principal.identity.id == identity_id
+            visible_identities = db.query(MachineIdentity.id).all()
+            assert [row[0] for row in visible_identities] == [identity_id]
+            visible_sessions = db.query(AgentSession.id).all()
+            assert [row[0] for row in visible_sessions] == [session_a_id]
+            visible_invocations = db.query(ToolInvocation.id).all()
+            assert [row[0] for row in visible_invocations] == [invocation_a_id]
+            assert session_a_id != session_b_id
+            assert invocation_a_id != invocation_b_id
             # Organization-level rows are shared within the identity's org;
             # other workspace rows and every other organization's rows are hidden.
             assert {row.id for row in visible} == {event_ids[0], org_level_event_id}
