@@ -194,7 +194,7 @@ def test_store_rejects_conflicting_payload_at_same_deterministic_identity():
 
 def test_store_detects_put_if_absent_without_read_after_write_record():
     class BrokenStore(MemoryCheckpointStore):
-        def put_if_absent(self, checkpoint_id, record):
+        def put_if_absent_monotonic(self, checkpoint_id, record):
             return False
 
     with pytest.raises(RuntimeError, match="not readable"):
@@ -203,7 +203,7 @@ def test_store_detects_put_if_absent_without_read_after_write_record():
 
 def test_store_created_record_requires_successful_read_after_write():
     class WriteWithoutVisibilityStore(MemoryCheckpointStore):
-        def put_if_absent(self, checkpoint_id, record):
+        def put_if_absent_monotonic(self, checkpoint_id, record):
             # Simulates an adapter claiming success without making the object
             # readable (or a write whose visibility outcome is unknown).
             return True
@@ -216,7 +216,7 @@ def test_store_created_record_requires_successful_read_after_write():
 
 def test_store_created_record_rejects_mismatched_read_after_write():
     class CorruptingStore(MemoryCheckpointStore):
-        def put_if_absent(self, checkpoint_id, record):
+        def put_if_absent_monotonic(self, checkpoint_id, record):
             self.records[checkpoint_id] = record
             # Simulate a faulty/misconfigured adapter returning different
             # bytes from the object that was just conditionally created.
