@@ -36,6 +36,14 @@ def upgrade() -> None:
             "under an audited maintenance procedure before retrying."
         )
 
+    # PostgreSQL requires a unique key matching the full referenced
+    # identity/session tuple. The session id is already globally unique, but
+    # the composite key makes the ownership relationship explicit.
+    op.create_unique_constraint(
+        "uq_agent_session_identity_scope_id",
+        "agent_sessions",
+        ["org_id", "workspace_id", "machine_identity_id", "id"],
+    )
     op.drop_constraint(
         "fk_tool_invocation_session_scope",
         "tool_invocations",
