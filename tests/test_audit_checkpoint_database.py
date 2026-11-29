@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock, call
 
+import pytest
+
 from app.audit_checkpoint_database import PostgresCheckpointDatabase
 
 
@@ -131,3 +133,51 @@ def test_completion_and_failure_are_separate_short_transactions():
     ) == "pending"
     assert "agency_os_checkpoint.fail_audit_checkpoint" in connection.execute.call_args.args[0].text
     assert engine.begin.call_count == 2
+
+
+
+def test_environment_factory_requires_checkpoint_login(monkeypatch):
+    monkeypatch.setenv(
+        "AGENCY_OS_CHECKPOINT_DATABASE_URL",
+        "postgresql://agency_os_app:secret@localhost/agency_os",
+    )
+    with pytest.raises(ValueError, match="agency_os_checkpoint_worker"):
+        PostgresCheckpointDatabase.from_environment()
+
+
+def test_environment_factory_rejects_missing_or_non_postgresql_url(monkeypatch):
+    monkeypatch.delenv("AGENCY_OS_CHECKPOINT_DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="AGENCY_OS_CHECKPOINT_DATABASE_URL"):
+        PostgresCheckpointDatabase.from_environment()
+
+    monkeypatch.setenv(
+        "AGENCY_OS_CHECKPOINT_DATABASE_URL",
+        "sqlite:///not-allowed.db",
+    )
+    with pytest.raises(ValueError, match="PostgreSQL"):
+        PostgresCheckpointDatabase.from_environment()
+
+
+def test_environment_factory_builds_only_a_small_checkpoint_role_pool(monkeypatch):
+    from app import audit_checkpoint_database
+
+    monkeypatch.setenv(
+        "AGENCY_OS_CHECKPOINT_DATABASE_URL",
+        "postgresql://agency_os_checkpoint_worker:secret@localhost/agency_os",
+    )
+    engine = Mock()
+    create_engine = Mock(return_value=engine)
+    monkeypatch.setattr(audit_checkpoint_database, "create_engine", create_engine)
+
+    database = PostgresCheckpointDatabase.from_environment()
+
+    create_engine.assert_called_once_with(
+        "postgresql://agency_os_checkpoint_worker:secret@localhost/agency_os",
+        pool_pre_ping=True,
+        pool_size=2,
+        max_overflow=0,
+        pool_recycle=1800,
+        echo=False,
+    )
+    database.close()
+    engine.dispose.assert_called_once()
