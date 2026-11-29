@@ -12,6 +12,7 @@ from authlib.integrations.starlette_client import OAuth
 from app.config import settings
 from app.db import set_rls_context
 from app.models import Membership, User
+from app.user_identity import get_user_by_email, get_user_by_oidc_subject
 
 _EMAIL = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
@@ -67,12 +68,12 @@ def configure_oidc() -> None:
 
 def link_provisioned_user(db: Session, issuer: str, subject: str, email: str) -> User:
     """Bind only a pre-provisioned active member; never JIT-create users or grants."""
-    user = db.query(User).filter_by(oidc_issuer=issuer, oidc_subject=subject).first()
+    user = get_user_by_oidc_subject(db, issuer, subject)
     if user is not None:
         if not user.active or user.email.lower() != email:
             raise HTTPException(status_code=403, detail="This identity is inactive or no longer matches its provisioned account")
     else:
-        user = db.query(User).filter_by(email=email).with_for_update().first()
+        user = get_user_by_email(db, email, for_update=True)
         if user is None or not user.active or user.oidc_subject or user.oidc_issuer:
             raise HTTPException(status_code=403, detail="This identity is not provisioned for Agency OS")
         user.oidc_issuer = issuer
