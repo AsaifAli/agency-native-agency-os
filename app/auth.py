@@ -2,10 +2,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import Cookie, Depends, Header, HTTPException
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.config import settings
 from app.db import get_db, set_rls_context
-from app.models import User, Membership, FounderAuthority, Role, Workspace, WorkspaceGrant
+from app.models import User, Membership, Role, Workspace, WorkspaceGrant
 from app.browser_sessions import authenticate_browser_session
 from app.jwt_keys import decode_jwt, encode_jwt
 from app.user_identity import get_user_by_email, get_user_by_id
@@ -152,26 +153,22 @@ def issue_access_token(email: str, ttl_seconds: int = 1800) -> str:
 
 
 def has_founder_authority(db: Session, org_id: str, user_id: str) -> bool:
-    # A grant is effective only while the user is active and remains a member
-    # of the organization. Authority is separate from the membership role.
+    """Verify the authenticated user's explicit founder grant without table access.
+
+    PostgreSQL owns the grant lookup behind a fixed-search-path SECURITY
+    DEFINER predicate. The function binds the actor to the transaction-local
+    authenticated user and also requires an active user and org membership.
+    """
     user = get_user_by_id(db, user_id)
     if user is None or not user.active:
         return False
-    return (
-        db.query(FounderAuthority.id)
-        .join(
-            Membership,
-            (Membership.user_id == FounderAuthority.user_id)
-            & (Membership.org_id == FounderAuthority.org_id),
-        )
-        .filter(
-            FounderAuthority.org_id == org_id,
-            FounderAuthority.user_id == user_id,
-            FounderAuthority.active.is_(True),
-        )
-        .first()
-        is not None
-    )
+    return db.execute(
+        text(
+            "SELECT agency_os_private.user_has_founder_authority("
+            ":org_id, :user_id)"
+        ),
+        {"org_id": org_id, "user_id": user_id},
+    ).scalar_one() is True
 
 
 def require_founder_authority(db: Session, org_id: str, user_id: str) -> None:
