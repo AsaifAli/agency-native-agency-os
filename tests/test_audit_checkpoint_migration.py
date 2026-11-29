@@ -37,3 +37,4 @@ def test_checkpoint_migration_avoids_sqlalchemy_bind_parsing_in_idempotency_keys
     assert any("head.last_sequence::text || chr(58) || '1'" in sql for sql in operations.connection.driver_sql)
     assert any("NEW.chain_sequence::text || chr(58) || '1'" in sql for sql in operations.connection.driver_sql)
     assert all(":1" not in sql for sql in operations.connection.driver_sql + operations.executed)
+    assert "IF mod(NEW.chain_sequence, 100) <> 0 THEN" in "\n".join(operations.connection.driver_sql)
