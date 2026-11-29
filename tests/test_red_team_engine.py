@@ -101,6 +101,14 @@ def test_failed_scenario_also_requires_evidence():
     assert result.results[0].error_code == "EVIDENCE_REQUIRED"
 
 
+def test_naive_expiry_timestamp_is_rejected():
+    with pytest.raises(AuthorizationError):
+        execute_assessment(
+            valid_scope(expires_at=datetime.now() + timedelta(hours=1)),
+            runners={},
+        )
+
+
 def test_naive_authorization_timestamps_are_rejected():
     with pytest.raises(AuthorizationError):
         execute_assessment(
