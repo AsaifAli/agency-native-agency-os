@@ -243,6 +243,8 @@ def worker_workspace_predicate(table: str) -> str:
                   AND mi.id = lead_research_drafts.machine_identity_id
                   AND mi.revoked_at IS NULL
                   AND mi.expires_at > clock_timestamp()
+                  AND mi.scopes::jsonb @> '["tools:invoke", "tool:revenue.lead.research.capture"]'::jsonb
+                  AND mi.allowed_data_classes::jsonb @> '["public"]'::jsonb
                   AND agency_os_private.worker_has_execution_context(
                       e.org_id, e.workspace_id, e.id
                   )
@@ -478,7 +480,12 @@ def upgrade() -> None:
                 "AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '') "
                 "AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '') "
                 "AND machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '') "
-                "AND status = 'pending_review' AND promoted_lead_id IS NULL)",
+                "AND status = 'pending_review' AND promoted_lead_id IS NULL "
+                "AND EXISTS (SELECT 1 FROM public.machine_identities AS mi "
+                "WHERE mi.id = machine_identity_id "
+                "AND mi.revoked_at IS NULL AND mi.expires_at > clock_timestamp() "
+                "AND mi.scopes::jsonb @> '[\"tools:invoke\", \"tool:revenue.lead.research.capture\"]'::jsonb "
+                "AND mi.allowed_data_classes::jsonb @> '[\"public\"]'::jsonb))",
                 worker_workspace_predicate(table),
             ))
         check_predicate = predicate
@@ -512,6 +519,16 @@ def upgrade() -> None:
                     AND classification = 'public'
                     AND status = 'approved'
                     AND client_id IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM public.machine_identities AS mi
+                        WHERE mi.id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')
+                          AND mi.org_id = knowledge_items.org_id
+                          AND mi.workspace_id = knowledge_items.workspace_id
+                          AND mi.revoked_at IS NULL
+                          AND mi.expires_at > clock_timestamp()
+                          AND mi.scopes::jsonb @> '["tools:invoke", "tool:workspace.knowledge.search"]'::jsonb
+                          AND mi.allowed_data_classes::jsonb @> '["public"]'::jsonb
+                    )
                 )
             )
         )
@@ -520,13 +537,23 @@ def upgrade() -> None:
             AND classification = 'public'
             AND status = 'approved'
             AND client_id IS NULL
-            AND (
-                agency_os_private.worker_has_execution_context(
-                    org_id, workspace_id, NULL
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    org_id, workspace_id
-                )
+            AND EXISTS (
+                SELECT 1
+                FROM public.executions AS e
+                JOIN public.machine_identities AS mi
+                  ON mi.org_id = e.org_id
+                 AND mi.workspace_id = e.workspace_id
+                 AND mi.subject_type = 'agent'
+                 AND mi.subject_id = e.agent_id
+                WHERE e.org_id = knowledge_items.org_id
+                  AND e.workspace_id = knowledge_items.workspace_id
+                  AND mi.revoked_at IS NULL
+                  AND mi.expires_at > clock_timestamp()
+                  AND mi.scopes::jsonb @> '["tools:invoke", "tool:workspace.knowledge.search"]'::jsonb
+                  AND mi.allowed_data_classes::jsonb @> '["public"]'::jsonb
+                  AND agency_os_private.worker_has_execution_context(
+                      e.org_id, e.workspace_id, e.id
+                  )
             )
         )
     )"""
