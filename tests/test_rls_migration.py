@@ -580,3 +580,16 @@ def test_machine_identity_policy_separates_worker_branch_with_case():
     assert "machine_identity_lookup_id" in source
     assert "CREATE POLICY tenant_isolation ON public.machine_identities" in source
 
+def test_founder_authority_records_have_no_direct_runtime_table_grants():
+    path = PATH.with_name(
+        "s7a9c1d3f5b7_revoke_direct_founder_authority_access.py"
+    )
+    source = path.read_text()
+
+    assert 'down_revision = "s6f8a0b2c4d6"' in source
+    assert (
+        "REVOKE ALL PRIVILEGES ON TABLE public.founder_authorities "
+        "FROM PUBLIC, agency_os_app, agency_os_worker" in source
+    )
+    assert "GRANT " not in source
+
