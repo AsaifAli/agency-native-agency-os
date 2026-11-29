@@ -39,3 +39,14 @@ def test_red_team_pack_blocks_open_critical_or_high_findings():
         },
     )
     assert metrics["no_open_critical_high_findings"] == 0.0
+
+
+def test_red_team_pack_fails_closed_for_malformed_finding_records():
+    metrics = evaluate(
+        {"required_scenarios": ["s1"]},
+        {
+            "scenario_results": [{"scenario_id": "s1", "passed": True, "evidence_refs": ["sha256:one"]}],
+            "findings": [{"severity": "critical"}],
+        },
+    )
+    assert metrics["no_open_critical_high_findings"] == 0.0
