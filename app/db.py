@@ -122,7 +122,7 @@ REQUIRED_RLS_TABLES = frozenset({
     "orchestration_plan_delegations", "orchestration_plans", "outbound_message_events", "outbound_messages",
     "outbound_senders", "outbox_events", "outreach_drafts", "outcome_measurements", "payment_receipts",
     "project_costs", "project_outcomes", "projects", "proposals", "qa_issues", "retainer_service_periods",
-    "scope_change_requests", "service_offerings", "service_playbooks", "tasks",
+    "scope_change_requests", "service_offerings", "service_playbooks", "support_cases", "support_case_messages", "tasks",
     "time_entries", "tool_invocations", "workforce_capabilities",
     "workforce_members", "workforce_positions", "workforce_units", "workspaces",
     "workspace_grants",
