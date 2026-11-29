@@ -209,10 +209,10 @@ export default function SupportPage() {
             {workspaces.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
-        <div className="grid grid-3">
-          <div className="metric"><div className="metric-label">Open cases</div><div className="metric-value">{openCount}</div></div>
-          <div className="metric"><div className="metric-label">Awaiting first response</div><div className="metric-value">{unansweredCount}</div></div>
-          <div className="metric"><div className="metric-label">Overdue response</div><div className="metric-value">{overdueCount}</div></div>
+        <div className="stats" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+          <div className="stat"><div className="stat-label">Open cases</div><div className="stat-value">{openCount}</div></div>
+          <div className="stat"><div className="stat-label">Awaiting first response</div><div className="stat-value">{unansweredCount}</div></div>
+          <div className="stat"><div className="stat-label">Overdue response</div><div className="stat-value">{overdueCount}</div></div>
         </div>
       </section>
 
@@ -220,7 +220,7 @@ export default function SupportPage() {
         <div className="panel-head"><div className="panel-title">Register support case</div><span className="status">Executed contract required</span></div>
         {!contracts.length ? <div className="empty">No executed contracts are available in this workspace. Support cases cannot be opened against draft or unexecuted agreements.</div> : (
           <form onSubmit={createCase} className="form-grid">
-            <label className="field-label">Executed contract
+            <label >Executed contract
               <select className="field" value={contractId} onChange={e => setContractId(e.target.value)} required>
                 {contracts.map(item => <option key={item.id} value={item.id}>{item.contract_number} · {item.title}</option>)}
               </select>
@@ -238,23 +238,23 @@ export default function SupportPage() {
                 {["low", "normal", "high", "urgent"].map(value => <option key={value}>{value}</option>)}
               </select>
             </label>
-            <label className="field-label full">Description
+            <label className="wide">Description
               <textarea className="field" value={description} onChange={e => setDescription(e.target.value)} minLength={10} maxLength={12000} rows={4} required placeholder="Impact, affected workflow, symptoms and relevant context" />
             </label>
-            <div className="full"><button className="button primary" disabled={saving || !contractId}>{saving ? "Saving…" : "Create support case"}</button></div>
+            <div className="wide"><button className="button primary" disabled={saving || !contractId}>{saving ? "Saving…" : "Create support case"}</button></div>
           </form>
         )}
       </section>
 
-      <div className="content-grid">
+      <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-head"><div className="panel-title">Case queue</div><button className="button secondary" type="button" onClick={() => void loadCases().catch(e => setError((e as Error).message))}>Refresh</button></div>
           {loading ? <div className="empty">Loading support cases…</div> : !cases.length ? <div className="empty">No support cases recorded in this workspace.</div> : (
             <div className="activity">
               {cases.map(item => (
-                <button type="button" key={item.id} className={selected === item.id ? "activity-row selected" : "activity-row"} onClick={() => { setSelected(item.id); setHistoryOpen(false); }}>
+                <button type="button" key={item.id} className="activity-row" style={{ width: "100%", border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer" }} onClick={() => { setSelected(item.id); setHistoryOpen(false); }}>
                   <span className="activity-dot" />
-                  <span className="activity-main">
+                  <span style={{ display: "grid", minWidth: 0, flex: 1 }}>
                     <strong>{item.title}</strong>
                     <span className="activity-meta">{item.category} · {item.priority} · {item.status}</span>
                     <span className="activity-meta">Response due {date(item.response_due_at)} {item.response_sla_hours ? `· ${item.response_sla_hours}h elapsed SLA` : "· No response SLA in contract"}</span>
@@ -274,7 +274,7 @@ export default function SupportPage() {
                 <span className="status">{activeCase.status}</span>
               </div>
               <p>{activeCase.description}</p>
-              <div className="detail-grid">
+              <div className="two-col">
                 <div><span className="activity-meta">Priority</span><strong>{activeCase.priority}</strong></div>
                 <div><span className="activity-meta">Response SLA</span><strong>{activeCase.response_sla_hours ? `${activeCase.response_sla_hours} elapsed hours` : "Not specified"}</strong></div>
                 <div><span className="activity-meta">First response</span><strong>{date(activeCase.first_response_at)}</strong></div>
