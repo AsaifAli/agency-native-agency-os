@@ -604,7 +604,7 @@ def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_f
     )
     source = path.read_text()
 
-    assert 'down_revision = "s7a9c1d3f5b7"' in source
+    assert 'down_revision = "s8b0d2f4a6c8"' in source
     assert "CREATE OR REPLACE FUNCTION agency_os_private.user_has_founder_authority" in source
     assert "SECURITY DEFINER" in source
     assert "SET search_path = pg_catalog, public" in source
