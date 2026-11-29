@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import Numeric, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_principal, has_founder_authority, require_membership, require_role, require_founder_authority, require_workspace_access_from_context, Principal
@@ -483,7 +483,7 @@ def revenue_pipeline_summary(
             Opportunity.stage,
             func.count(Opportunity.id),
             func.coalesce(func.sum(Opportunity.amount_minor), 0),
-            func.coalesce(func.sum(Opportunity.amount_minor * Opportunity.probability), 0),
+            func.coalesce(func.sum(cast(Opportunity.amount_minor, Numeric(20, 0)) * Opportunity.probability), 0),
         )
         .filter(Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id)
         .group_by(Opportunity.currency, Opportunity.stage)
@@ -491,11 +491,13 @@ def revenue_pipeline_summary(
     )
     by_currency = {}
     total_opportunities = 0
+    opportunities_by_stage = {}
     won_opportunities = 0
     lost_opportunities = 0
     for currency, stage, count, amount_minor, weighted_numerator in opportunity_rows:
         count, amount_minor, weighted_numerator = int(count), int(amount_minor), int(weighted_numerator)
         total_opportunities += count
+        opportunities_by_stage[stage] = opportunities_by_stage.get(stage, 0) + count
         if stage == "won":
             won_opportunities += count
         elif stage == "lost":
@@ -524,6 +526,7 @@ def revenue_pipeline_summary(
         },
         "opportunities": {
             "total": total_opportunities,
+            "by_stage": opportunities_by_stage,
             "won": won_opportunities,
             "lost": lost_opportunities,
             "closed_win_rate_percent": round(won_opportunities * 100 / closed_opportunities, 2) if closed_opportunities else 0.0,
