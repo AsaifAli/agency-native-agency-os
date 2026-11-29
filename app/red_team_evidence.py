@@ -15,6 +15,7 @@ from typing import Any, Mapping
 
 from app.artifact_gateway import build_object_key
 from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
+from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
 from app.artifact_storage import (
     PrivateObjectReceipt,
     PrivateObjectStorage,
@@ -41,6 +42,7 @@ class RedTeamEvidenceReceipt:
     assessment_id: str
     attempt_id: str
     scenario_id: str
+    data_class: str = "synthetic"
 
     @property
     def reference(self) -> str:
@@ -62,11 +64,20 @@ def _validate_scope_ids(*, org_id: str, workspace_id: str, assessment_id: str, a
 def _canonical_evidence_document(
     *, assessment_id: str, attempt_id: str, scenario_id: str,
     evidence: Mapping[str, Any],
+    data_class: str,
 ) -> bytes:
     if not isinstance(scenario_id, str) or not _SCENARIO_ID.fullmatch(scenario_id):
         raise RedTeamEvidenceError("scenario identifier is invalid")
+    if data_class not in {"synthetic", "public"}:
+        raise RedTeamEvidenceError("evidence data class is not eligible")
+    if data_class != "synthetic":
+        raise RedTeamEvidenceError("Red Team evidence storage currently accepts synthetic data only")
     if not isinstance(evidence, Mapping) or not evidence:
         raise RedTeamEvidenceError("evidence must be a non-empty JSON object")
+    try:
+        protected_evidence, _report = protect_untrusted_payload(dict(evidence))
+    except DataProtectionBlocked as exc:
+        raise RedTeamEvidenceError("data protection policy blocked Red Team evidence") from exc
     try:
         document = json.dumps(
             {
@@ -74,7 +85,8 @@ def _canonical_evidence_document(
                 "assessment_id": assessment_id,
                 "attempt_id": attempt_id,
                 "scenario_id": scenario_id,
-                "evidence": dict(evidence),
+                "data_class": data_class,
+                "evidence": protected_evidence,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -173,6 +185,7 @@ def write_red_team_evidence(
         assessment_id=assessment_id,
         attempt_id=attempt_id,
         scenario_id=scenario_id,
+        data_class=data_class,
     )
 
 
@@ -236,11 +249,13 @@ def verify_red_team_evidence(
         raise RedTeamEvidenceError("evidence document is malformed") from exc
     if (
         not isinstance(document, dict)
-        or set(document) != {"schema_version", "assessment_id", "attempt_id", "scenario_id", "evidence"}
+        or set(document) != {"schema_version", "assessment_id", "attempt_id", "scenario_id", "data_class", "evidence"}
         or document["schema_version"] != 1
         or document["assessment_id"] != receipt.assessment_id
         or document["attempt_id"] != receipt.attempt_id
         or document["scenario_id"] != receipt.scenario_id
+        or document["data_class"] != receipt.data_class
+        or receipt.data_class != "synthetic"
         or not isinstance(document["evidence"], dict)
     ):
         raise RedTeamEvidenceError("evidence document scope does not match its receipt")
@@ -290,6 +305,7 @@ def verify_red_team_evidence_reference(
         assessment_id=assessment_id,
         attempt_id=attempt_id,
         scenario_id=scenario_id,
+        data_class="synthetic",
     )
     return verify_red_team_evidence(
         storage, org_id=org_id, workspace_id=workspace_id, receipt=receipt,
