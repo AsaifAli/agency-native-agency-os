@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -120,7 +120,7 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
     assert integrity_revision.down_revision == "ab2c3d4e5f67"
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 
 
@@ -132,7 +132,7 @@ def test_agent_session_security_fix_precedes_worker_runtime_grants():
     assert revision.down_revision == "r3d7e9a1c5f2"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 
 def test_worker_runtime_grants_follow_agent_session_security_fix():
@@ -145,7 +145,7 @@ def test_worker_runtime_grants_follow_agent_session_security_fix():
     assert final_release.down_revision == "s4e6f8a0b2c4"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 def test_machine_identity_rls_case_guard_follows_security_runtime_release():
     config = Config("alembic.ini")
@@ -155,7 +155,7 @@ def test_machine_identity_rls_case_guard_follows_security_runtime_release():
     assert revision.down_revision == "s5e7a9c1d3f6"
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
     assert _is_ancestor(script, "s6f8a0b2c4d6", "s7a9c1d3f5b7")
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 def test_founder_authority_table_revocation_follows_machine_identity_rls_guard():
     config = Config("alembic.ini")
@@ -164,7 +164,7 @@ def test_founder_authority_table_revocation_follows_machine_identity_rls_guard()
     revision = script.get_revision("s7a9c1d3f5b7")
     assert revision.down_revision == "s6f8a0b2c4d6"
     assert _is_ancestor(script, "s6f8a0b2c4d6", "s7a9c1d3f5b7")
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
 
 
 
@@ -172,7 +172,7 @@ def test_founder_authority_predicate_follows_direct_table_access_revocation():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    predicate = script.get_revision("s8b1d3f5a7c9")
+    predicate = script.get_revision("s8b0d2f4a6c8")
     assert predicate.down_revision == "s7a9c1d3f5b7"
-    assert _is_ancestor(script, "s7a9c1d3f5b7", "s8b1d3f5a7c9")
-    assert script.get_heads() == ["s8b1d3f5a7c9"]
+    assert _is_ancestor(script, "s7a9c1d3f5b7", "s8b0d2f4a6c8")
+    assert script.get_heads() == ["s8b0d2f4a6c8"]
