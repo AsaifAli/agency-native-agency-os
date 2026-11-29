@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
-from app.models import Membership, Organization, Role, User, Workspace, WorkspaceGrant, FounderAuthority, Approval, ApprovalStatus
+from app.models import Membership, Organization, Role, User, Workspace, WorkspaceGrant, FounderAuthority, Approval, ApprovalStatus, AuditEvent
 from app.domain_models import Lead, Contact
 from app.telephony.models import CallSession, CallTranscript, OutboxEvent
 from app.telephony.routes import router
@@ -75,6 +75,22 @@ def client():
         session.close()
         return approval_id
     tc.approve_call = approve_call
+    def approval_evidence(approval_id):
+        session = TestingSession()
+        approval = session.query(Approval).filter_by(id=approval_id).one()
+        consumed = approval.consumed_at is not None and approval.consumed_by == user.id
+        audit_count = session.query(AuditEvent).filter_by(
+            org_id=org.id, workspace_id=ws.id,
+            event_type="approval.consumed", resource_id=approval_id,
+        ).count()
+        outbox_count = session.query(OutboxEvent).filter_by(
+            org_id=org.id, workspace_id=ws.id,
+            event_type="telephony.call_status_changed",
+            aggregate_id=approval.resource_id,
+        ).count()
+        session.close()
+        return consumed, audit_count, outbox_count
+    tc.approval_evidence = approval_evidence
     yield tc
     db.close(); Base.metadata.drop_all(engine); engine.dispose()
 
@@ -93,6 +109,7 @@ def test_outbound_call_transcript_and_transactional_events(client):
     approval_id = client.approve_call(call)
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "queued", "approval_id": approval_id})
     assert r.status_code == 200, r.text
+    assert client.approval_evidence(approval_id) == (True, 1, 1)
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "ringing", "provider": "test-provider", "provider_call_id": "call-123"})
     assert r.status_code == 200, r.text
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "in_progress"})
