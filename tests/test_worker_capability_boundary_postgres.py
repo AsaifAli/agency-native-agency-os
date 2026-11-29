@@ -608,6 +608,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ).scalars().all()
             assert visible_workspaces == [workspace_capability.workspace_id]
 
+            visible_orgs = db.execute(
+                text("SELECT id FROM public.organizations")
+            ).scalars().all()
+            assert visible_orgs == [workspace_capability.org_id]
+
             visible_fixture_tasks = db.execute(
                 text("""
                     SELECT id FROM public.tasks
