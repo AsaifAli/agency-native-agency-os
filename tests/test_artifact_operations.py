@@ -213,13 +213,20 @@ def test_delete_request_marks_artifact_unavailable_before_async_work(artifact_co
     ctx["db"].commit()
 
     from datetime import datetime, timezone
-    from app.models import Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership, User
+    from app.models import (
+        Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership,
+        Role, User, WorkspaceGrant,
+    )
 
     actor = User(email=f"artifact-founder-{uuid.uuid4().hex}@example.test", active=True)
     ctx["db"].add(actor)
     ctx["db"].flush()
-    ctx["db"].add(Membership(org_id=ctx["org_id"], user_id=actor.id))
+    ctx["db"].add(Membership(org_id=ctx["org_id"], user_id=actor.id, role=Role.operator))
     ctx["db"].add(FounderAuthority(org_id=ctx["org_id"], user_id=actor.id, active=True))
+    ctx["db"].add(WorkspaceGrant(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        user_id=actor.id, granted_by=actor.id,
+    ))
     approval = Approval(
         org_id=ctx["org_id"],
         workspace_id=ctx["workspace_id"],
