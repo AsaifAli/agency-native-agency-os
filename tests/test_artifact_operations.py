@@ -1,0 +1,167 @@
+import uuid
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.domain_models import Lead  # Register shared metadata dependencies.
+from app.models import Artifact, Organization, Workspace
+from app.telephony.models import OutboxEvent
+
+
+@pytest.fixture
+def artifact_context(tmp_path):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'artifact-operations.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    db = Session()
+    suffix = uuid.uuid4().hex[:10]
+    org = Organization(name=f"Artifact Org {suffix}")
+    db.add(org)
+    db.flush()
+    workspace = Workspace(
+        id=f"artifact-ws-{suffix}", org_id=org.id, name="Artifact Workspace"
+    )
+    db.add(workspace)
+    db.flush()
+    artifact = Artifact(
+        org_id=org.id,
+        workspace_id=workspace.id,
+        scope_type="workspace",
+        scope_id=workspace.id,
+        status="initiated",
+        classification="synthetic",
+        storage_provider="pending",
+        original_filename="evidence.txt",
+        media_type="text/plain",
+        byte_size=0,
+        created_by_principal="user:test",
+    )
+    db.add(artifact)
+    db.commit()
+    try:
+        yield {
+            "db": db,
+            "org_id": org.id,
+            "workspace_id": workspace.id,
+            "artifact_id": artifact.id,
+            "artifact": artifact,
+        }
+    finally:
+        db.rollback()
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+def test_enqueue_artifact_store_operation_is_durable_and_versioned(artifact_context):
+    from app.artifact_operations import enqueue_artifact_operation
+
+    ctx = artifact_context
+    event = enqueue_artifact_operation(
+        ctx["db"],
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"],
+        operation="store",
+        request_key="upload-1",
+    )
+    ctx["db"].commit()
+
+    persisted = ctx["db"].query(OutboxEvent).filter_by(id=event.id).one()
+    assert persisted.event_type == "artifact.store.requested"
+    assert persisted.schema_version == 1
+    assert persisted.aggregate_type == "artifact"
+    assert persisted.aggregate_id == ctx["artifact_id"]
+    assert persisted.org_id == ctx["org_id"]
+    assert persisted.workspace_id == ctx["workspace_id"]
+    assert persisted.status == "pending"
+    assert persisted.payload == {
+        "artifact_id": ctx["artifact_id"],
+        "artifact_version": 1,
+        "operation": "store",
+    }
+
+
+def test_artifact_operation_idempotency_returns_same_event(artifact_context):
+    from app.artifact_operations import enqueue_artifact_operation
+
+    ctx = artifact_context
+    first = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="store", request_key="same-request",
+    )
+    second = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="store", request_key="same-request",
+    )
+    ctx["db"].commit()
+
+    assert first.id == second.id
+    assert ctx["db"].query(OutboxEvent).count() == 1
+
+
+def test_artifact_operation_rejects_cross_workspace_reference(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    other = Workspace(
+        id=f"other-{uuid.uuid4().hex[:10]}",
+        org_id=ctx["org_id"],
+        name="Other Workspace",
+    )
+    ctx["db"].add(other)
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=other.id,
+            artifact_id=ctx["artifact_id"], operation="store", request_key="cross-scope",
+        )
+    assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_thread_scoped_artifacts_remain_blocked(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.scope_type = "thread"
+    artifact.scope_id = "thread-without-canonical-owner"
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="store", request_key="thread-upload",
+        )
+    assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_delete_operation_respects_legal_hold(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    ctx["artifact"].legal_hold = True
+    ctx["artifact"].status = "available"
+    ctx["artifact"].object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    ctx["artifact"].object_version = "version-1"
+    ctx["artifact"].sha256 = "a" * 64
+    ctx["artifact"].scanner_sha256 = "a" * 64
+    ctx["artifact"].scanner_byte_size = 1
+    ctx["artifact"].byte_size = 1
+    ctx["artifact"].scan_result = "clean"
+    ctx["artifact"].scanner_name = "test-scanner"
+    ctx["artifact"].scanner_version = "1"
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="retention-delete",
+        )
+    assert ctx["db"].query(OutboxEvent).count() == 0
