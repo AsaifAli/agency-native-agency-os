@@ -3,6 +3,7 @@ import hashlib
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -304,7 +305,7 @@ def test_mcp_credential_hash_is_not_readable_and_auth_is_database_owned():
         admin_engine.dispose()
 
 
-def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
+def test_service_identity_mcp_credential_uses_narrow_database_capabilities(monkeypatch):
     """Interactive service credentials must not grant app-role table access."""
     from app.machine_identity import authenticate_machine_token, create_agent_session
     from app.mcp_server import authenticate_machine_session, load_mcp_session_context
@@ -346,7 +347,7 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
                 name="Claude Code integration", subject_type="service",
                 subject_id="claude-code", token_hash=token_hash,
                 token_prefix=f"aos_mi_{identity_id}.",
-                scopes=["sessions:create", "tools:invoke", "tool:workspace.knowledge.search"],
+                scopes=["sessions:create", "tools:invoke", "tool:workspace.knowledge.search", "tool:system.health.read"],
                 allowed_data_classes=["public"],
                 expires_at=now + timedelta(hours=2), created_by_user_id=user.id,
             )
@@ -469,32 +470,145 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
                 db.execute(text("SELECT token_hash FROM public.machine_session_credentials")).all()
             db.rollback()
 
-            # Revocation is a separate machine-authenticated request. Session
-            # credential validation intentionally replaces the prior context,
-            # so re-authenticate the machine bearer before calling its revoke RPC.
-            principal = authenticate_machine_token(
-                f"Bearer aos_mi_{identity_id}.{raw_secret}", db
+            # Exercise the actual Streamable HTTP transport with PostgreSQL-backed
+            # credential and machine-session authentication. Only the tool effect
+            # is stubbed; credential/session validation and revocation are real.
+            from contextlib import asynccontextmanager
+            from fastapi import FastAPI
+            from fastapi.testclient import TestClient
+            from app import mcp_server
+
+            invocation_count = 0
+
+            def invoke_stub(_db, _principal, **kwargs):
+                nonlocal invocation_count
+                invocation_count += 1
+                return {"result": {"status": "ok"}}
+
+            monkeypatch.setattr(mcp_server, "invoke_registered_tool", invoke_stub)
+            config = SimpleNamespace(
+                claude_managed_mcp_enabled=True,
+                claude_managed_mcp_enabled_tool_keys="system.health.read",
+                claude_managed_mcp_public_base_url="https://mcp.example.test",
+                claude_managed_mcp_max_concurrent_requests=2,
+                claude_managed_mcp_max_request_body_bytes=65536,
+                claude_managed_mcp_requests_per_minute=30,
             )
-            assert db.info["agency_os_rls_context"]["machine_identity_lookup_id"] == identity_id
-            revoked_session = db.query(AgentSession).filter_by(
-                id=session_id, org_id=org_id, workspace_id=workspace_id,
-                machine_identity_id=identity_id,
-            ).with_for_update().one()
-            revoked_session.status = "cancelled"
-            revoked_session.ended_at = datetime.now(timezone.utc)
-            revoked_count = db.execute(text("""
-                SELECT agency_os_private.revoke_service_mcp_session_credentials(
-                    :org_id, :workspace_id, :identity_id, :session_id
+            server, _mcp_app, wrapped = mcp_server.create_mcp_gateway(
+                config=config, session_factory=App
+            )
+
+            @asynccontextmanager
+            async def lifespan(_app):
+                async with server.session_manager.run():
+                    yield
+
+            host_app = FastAPI(lifespan=lifespan)
+            host_app.mount("/mcp", wrapped)
+            machine_bearer = f"Bearer aos_mi_{identity_id}.{raw_secret}"
+            with TestClient(host_app, base_url="https://mcp.example.test") as client:
+                credential_headers = {
+                    "Authorization": "Bearer " + issued.token,
+                    "Origin": "https://mcp.example.test",
+                    "Accept": "application/json, text/event-stream",
+                }
+                initialized = client.post(
+                    f"/mcp/{session_id}",
+                    headers=credential_headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {},
+                            "clientInfo": {"name": "agency-os-postgres-test", "version": "1"},
+                        },
+                    },
                 )
-            """), {
-                "org_id": org_id, "workspace_id": workspace_id,
-                "identity_id": identity_id, "session_id": session_id,
-            }).scalar_one()
-            assert revoked_count == 1
-            db.commit()
+                assert initialized.status_code == 200
+                protocol_headers = {**credential_headers, "MCP-Protocol-Version": "2025-11-25"}
+                listed = client.post(
+                    f"/mcp/{session_id}",
+                    headers=protocol_headers,
+                    json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                )
+                assert listed.status_code == 200
+                assert [item["name"] for item in listed.json()["result"]["tools"]] == ["system.health.read"]
+                called = client.post(
+                    f"/mcp/{session_id}",
+                    headers=protocol_headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                        "params": {"name": "system.health.read", "arguments": {}},
+                    },
+                )
+                assert called.status_code == 200
+                assert called.json()["result"]["content"][0]["text"] == '{"status":"ok"}'
+
+                # Revoke only the short-lived credential while keeping the OS
+                # machine identity and AgentSession active.
+                principal = authenticate_machine_token(machine_bearer, db)
+                assert db.info["agency_os_rls_context"]["machine_identity_lookup_id"] == identity_id
+                revoked_count = db.execute(text("""
+                    SELECT agency_os_private.revoke_service_mcp_session_credentials(
+                        :org_id, :workspace_id, :identity_id, :session_id
+                    )
+                """), {
+                    "org_id": org_id, "workspace_id": workspace_id,
+                    "identity_id": identity_id, "session_id": session_id,
+                }).scalar_one()
+                assert revoked_count == 1
+                db.commit()
+
+                revoked_credential_call = client.post(
+                    f"/mcp/{session_id}",
+                    headers=protocol_headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                        "params": {"name": "system.health.read", "arguments": {}},
+                    },
+                )
+                assert revoked_credential_call.status_code == 401
+
+                # The service machine bearer remains usable while its exact
+                # session is active, even though the short-lived credential is revoked.
+                machine_headers = {
+                    **protocol_headers,
+                    "Authorization": machine_bearer,
+                }
+                machine_call = client.post(
+                    f"/mcp/{session_id}",
+                    headers=machine_headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                        "params": {"name": "system.health.read", "arguments": {}},
+                    },
+                )
+                assert machine_call.status_code == 200
+
+                # Cancelling the AgentSession must fence the machine bearer on
+                # its next HTTP request, not merely on a later helper invocation.
+                principal = authenticate_machine_token(machine_bearer, db)
+                revoked_session = db.query(AgentSession).filter_by(
+                    id=session_id, org_id=org_id, workspace_id=workspace_id,
+                    machine_identity_id=identity_id,
+                ).with_for_update().one()
+                revoked_session.status = "cancelled"
+                revoked_session.ended_at = datetime.now(timezone.utc)
+                db.commit()
+                revoked_machine_call = client.post(
+                    f"/mcp/{session_id}",
+                    headers=machine_headers,
+                    json={
+                        "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                        "params": {"name": "system.health.read", "arguments": {}},
+                    },
+                )
+                assert revoked_machine_call.status_code == 401
+
+            assert invocation_count == 2
 
             # Cached auth contexts from an already-connected MCP transport must
-            # be rejected on the next tool-dispatch boundary after revocation.
+            # also be rejected at the next direct dispatch boundary.
             with pytest.raises(HTTPException):
                 load_mcp_session_context(db, machine_context)
             with pytest.raises(HTTPException):
