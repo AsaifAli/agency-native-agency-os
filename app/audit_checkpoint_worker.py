@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime
 from threading import Event, Thread
 from typing import Callable, Mapping, Protocol
 
@@ -34,21 +34,27 @@ class CheckpointLeaseLost(RuntimeError):
 
 
 class CheckpointChainInvalid(ValueError):
-    """The database could not verify the complete local audit chain."""
+    """The database snapshot did not verify the complete local audit chain."""
 
 
 class CheckpointSnapshotScopeMismatch(ValueError):
-    """The returned checkpoint snapshot is outside the claimed event scope."""
+    """The snapshot belongs to a different organization or request scope."""
 
 
 class CheckpointSerializationUnsupported(ValueError):
-    """The verified chain uses an unsupported serialization version."""
+    """The snapshot uses an unsupported audit-chain serialization version."""
+
+
+class CheckpointSnapshotInconsistent(ValueError):
+    """The returned checkpoint prefix does not equal the verified latest head."""
 
 
 class CheckpointDatabase(Protocol):
     """Dedicated-role RPC boundary; implementations must use short transactions."""
 
-    def claim(self, *, worker_id: str, token_hash: bytes, lease_seconds: int) -> Mapping | None: ...
+    def claim(
+        self, *, worker_id: str, token_hash: bytes, lease_seconds: int
+    ) -> Mapping | None: ...
 
     def renew(self, claim: Mapping, *, lease_seconds: int) -> bool: ...
 
@@ -80,7 +86,9 @@ class CheckpointLeaseHeartbeat:
         if not 15 <= lease_seconds <= 300:
             raise ValueError("checkpoint lease must be between 15 and 300 seconds")
         if not 1 <= interval_seconds <= lease_seconds / 2:
-            raise ValueError("heartbeat interval must be at least 1s and at most half the lease")
+            raise ValueError(
+                "heartbeat interval must be at least 1s and at most half the lease"
+            )
         self.database = database
         self.claim = claim
         self.lease_seconds = lease_seconds
@@ -90,6 +98,8 @@ class CheckpointLeaseHeartbeat:
         self._error: Exception | None = None
 
     def start(self) -> None:
+        if self._thread is not None:
+            raise RuntimeError("checkpoint heartbeat has already been started")
         self._thread = Thread(
             target=self._run,
             name="audit-checkpoint-lease-heartbeat",
@@ -100,8 +110,12 @@ class CheckpointLeaseHeartbeat:
     def renew_once(self) -> bool:
         """Perform one renewal; exposed for deterministic lease-boundary tests."""
         try:
-            if self.database.renew(self.claim, lease_seconds=self.lease_seconds) is not True:
-                raise CheckpointLeaseLost("audit checkpoint lease renewal was rejected")
+            if self.database.renew(
+                self.claim, lease_seconds=self.lease_seconds
+            ) is not True:
+                raise CheckpointLeaseLost(
+                    "audit checkpoint lease renewal was rejected"
+                )
             return True
         except Exception as exc:
             self._error = exc
@@ -136,12 +150,16 @@ def _required_claim_value(claim: Mapping, key: str):
 def _validate_claim(claim: Mapping, *, worker_id: str) -> None:
     if not isinstance(claim, Mapping):
         raise ValueError("checkpoint claim is invalid")
-    if _required_claim_value(claim, "event_id") == "":
+
+    event_id = _required_claim_value(claim, "event_id")
+    organization_id = _required_claim_value(claim, "org_id")
+    if not isinstance(event_id, str) or not event_id.strip():
         raise ValueError("checkpoint claim event ID is invalid")
-    if _required_claim_value(claim, "org_id") == "":
+    if not isinstance(organization_id, str) or not organization_id.strip():
         raise ValueError("checkpoint claim organization is invalid")
     if _required_claim_value(claim, "worker_id") != worker_id:
         raise ValueError("checkpoint claim worker scope mismatch")
+
     sequence = _required_claim_value(claim, "chain_sequence")
     generation = _required_claim_value(claim, "lease_generation")
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
@@ -150,8 +168,21 @@ def _validate_claim(claim: Mapping, *, worker_id: str) -> None:
         raise ValueError("checkpoint claim lease generation is invalid")
 
 
+def _snapshot_hash(value: object, *, field_name: str) -> bytes:
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(f"checkpoint snapshot {field_name} is invalid")
+    result = bytes(value)
+    if len(result) != 32:
+        raise ValueError(f"checkpoint snapshot {field_name} must be 32 bytes")
+    return result
+
+
 def _validate_snapshot(
-    claim: Mapping, snapshot: Mapping, *, signing_key_id: str, signature_algorithm: str,
+    claim: Mapping,
+    snapshot: Mapping,
+    *,
+    signing_key_id: str,
+    signature_algorithm: str,
 ) -> CheckpointPayload:
     if not isinstance(snapshot, Mapping):
         raise ValueError("checkpoint snapshot response is invalid")
@@ -159,39 +190,47 @@ def _validate_snapshot(
         raise CheckpointChainInvalid(
             "local audit chain is invalid; checkpoint production refused"
         )
-
-    checkpoint_sequence = snapshot.get("checkpoint_sequence")
-    if (
-        snapshot.get("org_id") != claim["org_id"]
-        or isinstance(checkpoint_sequence, bool)
-        or not isinstance(checkpoint_sequence, int)
-        or checkpoint_sequence < claim["chain_sequence"]
-    ):
+    if snapshot.get("org_id") != claim["org_id"]:
         raise CheckpointSnapshotScopeMismatch(
-            "checkpoint snapshot scope or sequence mismatch"
+            "checkpoint snapshot organization scope mismatch"
         )
 
-    checkpoint_hash = snapshot.get("checkpoint_hash")
-    head_hash = snapshot.get("head_hash")
-    if (
-        not isinstance(checkpoint_hash, (bytes, bytearray, memoryview))
-        or len(checkpoint_hash) != 32
-    ):
-        raise ValueError("checkpoint snapshot head hash is invalid")
-    if not isinstance(head_hash, (bytes, bytearray, memoryview)) or len(head_hash) != 32:
-        raise ValueError("checkpoint snapshot head hash is invalid")
-
+    requested_sequence = claim["chain_sequence"]
+    checkpoint_sequence = snapshot.get("checkpoint_sequence")
     head_sequence = snapshot.get("head_sequence")
-    if (
-        isinstance(head_sequence, bool)
-        or not isinstance(head_sequence, int)
-        or head_sequence != checkpoint_sequence
-        or bytes(head_hash) != bytes(checkpoint_hash)
+    for field_name, value in (
+        ("checkpoint_sequence", checkpoint_sequence),
+        ("head_sequence", head_sequence),
     ):
-        raise ValueError("checkpoint snapshot does not match latest verified head")
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ValueError(f"checkpoint snapshot {field_name} is invalid")
+
+    # The capability request can become stale while it waits in the outbox.
+    # The SECURITY DEFINER snapshot RPC deliberately coalesces it to the latest
+    # verified chain head. Sign that returned head, never the original request.
+    if (
+        checkpoint_sequence < requested_sequence
+        or head_sequence != checkpoint_sequence
+    ):
+        raise CheckpointSnapshotInconsistent(
+            "checkpoint snapshot must identify the latest verified head"
+        )
+
+    checkpoint_hash = _snapshot_hash(
+        snapshot.get("checkpoint_hash"), field_name="prefix hash"
+    )
+    head_hash = _snapshot_hash(snapshot.get("head_hash"), field_name="head hash")
+    if checkpoint_hash != head_hash:
+        raise CheckpointSnapshotInconsistent(
+            "checkpoint snapshot prefix hash must equal the latest verified head"
+        )
 
     serialization_version = snapshot.get("serialization_version")
-    if serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION:
+    if (
+        isinstance(serialization_version, bool)
+        or not isinstance(serialization_version, int)
+        or serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION
+    ):
         raise CheckpointSerializationUnsupported(
             "checkpoint snapshot serialization version is unsupported"
         )
@@ -202,13 +241,20 @@ def _validate_snapshot(
         or created_at.tzinfo is None
         or created_at.utcoffset() is None
     ):
-        raise ValueError("checkpoint snapshot creation timestamp must be timezone-aware")
+        raise ValueError(
+            "checkpoint snapshot creation timestamp must be timezone-aware"
+        )
+
+    if not isinstance(signing_key_id, str) or not signing_key_id.strip():
+        raise ValueError("checkpoint signing key ID is required")
+    if not isinstance(signature_algorithm, str) or not signature_algorithm.strip():
+        raise ValueError("checkpoint signature algorithm is required")
 
     return CheckpointPayload(
         checkpoint_format_version=1,
         organization_id=claim["org_id"],
         chain_sequence=checkpoint_sequence,
-        chain_head_hash=bytes(checkpoint_hash).hex(),
+        chain_head_hash=checkpoint_hash.hex(),
         chain_serialization_version=serialization_version,
         checkpoint_created_at=created_at,
         signing_key_id=signing_key_id,
@@ -218,7 +264,9 @@ def _validate_snapshot(
 
 def _safe_error_code(exc: Exception) -> str:
     name = type(exc).__name__
-    safe = "".join(character for character in name if character.isalnum() or character in "_.-")
+    safe = "".join(
+        character for character in name if character.isalnum() or character in "_.-"
+    )
     return safe[:80] or "CheckpointProcessingError"
 
 
@@ -242,12 +290,18 @@ def process_one_audit_checkpoint(
     separate short transactions. Provider calls are therefore never made while
     a PostgreSQL transaction is open.
     """
-    if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 160:
+    if (
+        not isinstance(worker_id, str)
+        or not worker_id.strip()
+        or len(worker_id) > 160
+    ):
         raise ValueError("worker_id must contain 1 to 160 characters")
     if not 15 <= lease_seconds <= 300:
         raise ValueError("lease_seconds must be between 15 and 300")
     if not 1 <= heartbeat_interval_seconds <= lease_seconds / 2:
-        raise ValueError("heartbeat interval must be at least 1s and at most half the lease")
+        raise ValueError(
+            "heartbeat interval must be at least 1s and at most half the lease"
+        )
 
     raw_token = token_factory(32)
     if not isinstance(raw_token, bytes) or len(raw_token) != 32:
@@ -279,9 +333,12 @@ def process_one_audit_checkpoint(
         snapshot = database.verify_snapshot(claim)
         heartbeat.assert_healthy()
         payload = _validate_snapshot(
-            claim, snapshot, signing_key_id=signing_key_id,
+            claim,
+            snapshot,
+            signing_key_id=signing_key_id,
             signature_algorithm=signature_algorithm,
         )
+
         # Signing and immutable storage are external calls. The database adapter
         # must have closed the stable snapshot transaction before returning.
         record, persistence = sign_and_persist_checkpoint(
@@ -293,11 +350,13 @@ def process_one_audit_checkpoint(
         )
         heartbeat.assert_healthy()
         heartbeat.stop()
+
         completed = database.complete(claim)
         if completed is not True:
             raise CheckpointLeaseLost(
                 "audit checkpoint completion was rejected by its lease fence"
             )
+
         return {
             "status": "completed",
             "organization_id": payload.organization_id,
