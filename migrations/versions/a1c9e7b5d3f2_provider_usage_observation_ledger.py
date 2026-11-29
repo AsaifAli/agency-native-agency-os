@@ -44,6 +44,18 @@ def upgrade() -> None:
             "org_id", "workspace_id", "attempt_id", "snapshot_sha256",
             name="uq_provider_usage_observation_snapshot",
         ),
+        sa.CheckConstraint(
+            "length(snapshot_sha256) = 64",
+            name="ck_provider_usage_snapshot_sha256_length",
+        ),
+        sa.CheckConstraint(
+            "length(provider) BETWEEN 1 AND 80",
+            name="ck_provider_usage_provider_nonempty",
+        ),
+        sa.CheckConstraint(
+            "source IN ('runtime_result', 'failure_result', 'provider_session_reconciliation')",
+            name="ck_provider_usage_source",
+        ),
         sa.ForeignKeyConstraint(
             ["org_id", "workspace_id"],
             ["workspaces.org_id", "workspaces.id"],
@@ -148,8 +160,12 @@ def upgrade() -> None:
         EXECUTE FUNCTION agency_os_private.reject_provider_usage_mutation()
     """)
     op.execute("""
+        GRANT SELECT ON TABLE public.provider_usage_observations
+        TO agency_os_app
+    """)
+    op.execute("""
         GRANT SELECT, INSERT ON TABLE public.provider_usage_observations
-        TO agency_os_app, agency_os_worker
+        TO agency_os_worker
     """)
     op.execute("""
         REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.provider_usage_observations
