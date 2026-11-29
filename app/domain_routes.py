@@ -1,5 +1,5 @@
 """Workspace-scoped Revenue and Delivery API routes."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -446,6 +446,77 @@ def review_outreach_draft(
     db.commit()
     db.refresh(item)
     return item
+
+
+@router.get("/revenue/research-freshness")
+def revenue_research_freshness(
+    org_id: str,
+    workspace_id: str = Query(min_length=1),
+    stale_after_days: int = Query(default=90, ge=1, le=3650),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    """Report lead research freshness without mutating CRM or triggering research jobs."""
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+
+    latest_research = (
+        db.query(
+            LeadResearchRecord.lead_id.label("lead_id"),
+            func.max(LeadResearchRecord.researched_at).label("last_researched_at"),
+        )
+        .filter(
+            LeadResearchRecord.org_id == org_id,
+            LeadResearchRecord.workspace_id == workspace_id,
+        )
+        .group_by(LeadResearchRecord.lead_id)
+        .subquery()
+    )
+    rows = (
+        db.query(Lead, latest_research.c.last_researched_at)
+        .outerjoin(latest_research, latest_research.c.lead_id == Lead.id)
+        .filter(Lead.org_id == org_id, Lead.workspace_id == workspace_id)
+        .order_by(Lead.updated_at.desc(), Lead.id.asc())
+        .limit(limit)
+        .all()
+    )
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=stale_after_days)
+    items = []
+    never_researched = 0
+    stale_count = 0
+    for lead, researched_at in rows:
+        if researched_at is None:
+            never_researched += 1
+            stale = True
+            age_days = None
+        else:
+            if researched_at.tzinfo is None:
+                researched_at = researched_at.replace(tzinfo=timezone.utc)
+            age_days = max(0, (now - researched_at).days)
+            stale = researched_at < cutoff
+            if stale:
+                stale_count += 1
+        items.append({
+            "lead_id": lead.id,
+            "company_name": lead.company_name,
+            "source": lead.source or "unspecified",
+            "stage": lead.stage,
+            "last_researched_at": researched_at,
+            "research_age_days": age_days,
+            "stale": stale,
+        })
+
+    return {
+        "workspace_id": workspace_id,
+        "stale_after_days": stale_after_days,
+        "total_leads": len(items),
+        "never_researched": never_researched,
+        "stale_researched": stale_count,
+        "fresh_researched": len(items) - never_researched - stale_count,
+        "items": items,
+    }
 
 
 @router.get("/revenue/pipeline-summary")
