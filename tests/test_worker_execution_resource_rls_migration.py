@@ -91,6 +91,7 @@ def test_worker_audit_events_are_bound_to_execution_or_maintenance_resources():
     assert "OWNER TO agency_os_migrator" in source
     assert "execution.machine_session_id = credential.session_id" in source
     assert "execution.agent_id = machine_identity.subject_id" in source
+    assert "audit_events.resource_type = 'machine_identity'" in source
 
 
 def test_machine_identity_and_session_policies_use_the_authenticated_identity():
