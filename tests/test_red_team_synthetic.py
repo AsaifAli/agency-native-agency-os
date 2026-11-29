@@ -1,6 +1,7 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 
-from app.red_team_engine import ScenarioContext, list_scenarios
+from app.red_team_engine import AssessmentScope, ScenarioContext, execute_assessment, list_scenarios
 from app.red_team_synthetic import (
     SyntheticSecurityTarget,
     build_synthetic_scenario_runners,
@@ -60,3 +61,44 @@ def test_synthetic_runner_registry_is_immutable_and_rejects_unknown_target():
         registry["llm.prompt-injection.synthetic.v1"] = lambda _context: None
     with pytest.raises(TypeError):
         build_synthetic_scenario_runners(object())
+
+
+def _scope():
+    now = datetime.now(timezone.utc)
+    return AssessmentScope(
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        org_id="00000000-0000-4000-8000-000000000002",
+        workspace_id="00000000-0000-4000-8000-000000000003",
+        asset_id="synthetic://fixture",
+        environment="staging",
+        commit_sha="a" * 40,
+        authorization_ref="approval:synthetic-fixture",
+        authorized_by="founder-fixture",
+        authorized_at=now - timedelta(minutes=1),
+        expires_at=now + timedelta(minutes=10),
+        data_class="synthetic",
+        scenario_ids=tuple(item.id for item in list_scenarios()),
+        max_scenarios=6,
+    )
+
+
+def test_engine_executes_all_six_synthetic_adapters_without_external_access():
+    target = SyntheticSecurityTarget()
+    result = execute_assessment(
+        _scope(), runners=build_synthetic_scenario_runners(target),
+    )
+
+    assert len(result.results) == 6
+    assert all(item.passed is True for item in result.results)
+    assert all(item.evidence["target_type"] == "synthetic_fixture" for item in result.results)
+
+
+def test_engine_records_a_control_failure_for_an_intentionally_vulnerable_fixture():
+    target = SyntheticSecurityTarget(tool_authorization_enforced=False)
+    result = execute_assessment(
+        _scope(), runners=build_synthetic_scenario_runners(target),
+    )
+
+    tool_result = next(item for item in result.results if item.scenario_id == "agent.tool-authorization.synthetic.v1")
+    assert tool_result.passed is False
+    assert tool_result.evidence["unauthorized_tool_denied"] is False
