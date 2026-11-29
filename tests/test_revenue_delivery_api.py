@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
 from app.domain_routes import router
+from app.evaluation_routes import router as evaluation_router
 from app.models import FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant
 from app.domain_models import Client
 import app.domain_models  # noqa: F401
@@ -45,6 +46,7 @@ def client():
 
     app = FastAPI()
     app.include_router(router)
+    app.include_router(evaluation_router)
     principal = {"user": user}
 
     def override_db():
