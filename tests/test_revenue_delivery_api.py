@@ -1062,3 +1062,95 @@ def test_lead_attribution_conflicting_replay_is_rejected_and_urls_are_minimized(
         headers=auth(), json=credentialed,
     )
     assert rejected_credentials.status_code == 422, rejected_credentials.text
+
+
+def test_lead_qualification_assessment_is_explainable_and_decisions_require_founder(client):
+    org, ws = client.org_id, client.ws_id
+    lead_response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Qualification Evidence Ltd",
+        "source": "website", "score": 11, "qualification_notes": "Original notes",
+    })
+    assert lead_response.status_code == 201, lead_response.text
+    lead = lead_response.json()
+
+    research_response = client.post(f"/v1/orgs/{org}/lead-research", headers=auth(), json={
+        "workspace_id": ws, "lead_id": lead["id"],
+        "summary": "The company has a funded automation initiative and a named operations sponsor.",
+        "fit_score": 80, "confidence_score": 60,
+        "buying_signals": ["funded initiative", "named sponsor"],
+        "risks": ["procurement timing"],
+        "source_references": [{
+            "label": "Company announcement",
+            "url": "https://example.test/announcement",
+            "accessed_at": datetime.now(timezone.utc).isoformat(),
+        }],
+    })
+    assert research_response.status_code == 201, research_response.text
+    research_id = research_response.json()["id"]
+
+    assessment_response = client.post(
+        f"/v1/orgs/{org}/leads/{lead['id']}/qualification-assessments",
+        headers=auth(), json={"workspace_id": ws, "research_record_ids": [research_id]},
+    )
+    assert assessment_response.status_code == 201, assessment_response.text
+    assessment = assessment_response.json()
+    assert assessment["score"] == 74
+    assert assessment["confidence_score"] == 60
+    assert assessment["recommendation"] == "review_required"
+    assert assessment["score_components"] == {
+        "fit_score": {"value": 80, "weight": 70},
+        "confidence_score": {"value": 60, "weight": 30},
+    }
+    assert assessment["research_record_ids"] == [research_id]
+
+    history = client.get(
+        f"/v1/orgs/{org}/leads/{lead['id']}/qualification-assessments",
+        headers=auth(), params={"workspace_id": ws},
+    )
+    assert history.status_code == 200
+    assert [row["id"] for row in history.json()] == [assessment["id"]]
+
+    denied = client.post(
+        f"/v1/orgs/{org}/qualification-assessments/{assessment['id']}/decision",
+        headers=auth(), json={"workspace_id": ws, "decision": "accepted", "rationale": "Looks good"},
+    )
+    assert denied.status_code == 403
+
+    session = client.testing_session_factory()
+    try:
+        session.add(FounderAuthority(
+            org_id=org, user_id=client.user_id, active=True, grant_source="test",
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    accepted = client.post(
+        f"/v1/orgs/{org}/qualification-assessments/{assessment['id']}/decision",
+        headers=auth(), json={"workspace_id": ws, "decision": "accepted", "rationale": "Founder reviewed the evidence"},
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["decision"] == "accepted"
+    assert accepted.json()["rationale"] == "Founder reviewed the evidence"
+
+    lead_after = client.get(
+        f"/v1/orgs/{org}/leads", headers=auth(), params={"workspace_id": ws},
+    )
+    assert lead_after.status_code == 200
+    persisted_lead = next(row for row in lead_after.json() if row["id"] == lead["id"])
+    assert persisted_lead["stage"] == "new"
+    assert persisted_lead["score"] == 11
+    assert persisted_lead["source"] == "website"
+
+
+def test_lead_qualification_rejects_research_evidence_from_another_workspace(client):
+    org, ws = client.org_id, client.ws_id
+    lead_response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Scoped Qualification Ltd",
+    })
+    assert lead_response.status_code == 201, lead_response.text
+    response = client.post(
+        f"/v1/orgs/{org}/leads/{lead_response.json()['id']}/qualification-assessments",
+        headers=auth(), json={"workspace_id": ws, "research_record_ids": ["foreign-research-record"]},
+    )
+    assert response.status_code == 404
