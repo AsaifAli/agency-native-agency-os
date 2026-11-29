@@ -132,17 +132,10 @@ def _validate_claim(claim: Mapping, *, worker_id: str) -> None:
         raise ValueError("checkpoint claim worker scope mismatch")
     sequence = _required_claim_value(claim, "chain_sequence")
     generation = _required_claim_value(claim, "lease_generation")
-    created_at = _required_claim_value(claim, "event_created_at")
     if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
         raise ValueError("checkpoint claim sequence is invalid")
     if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
         raise ValueError("checkpoint claim lease generation is invalid")
-    if (
-        not isinstance(created_at, datetime)
-        or created_at.tzinfo is None
-        or created_at.utcoffset() is None
-    ):
-        raise ValueError("checkpoint claim creation timestamp must be timezone-aware")
 
 
 def _validate_snapshot(\n    claim: Mapping, snapshot: Mapping, *, signing_key_id: str, signature_algorithm: str,\n) -> CheckpointPayload:
@@ -175,15 +168,23 @@ def _validate_snapshot(\n    claim: Mapping, snapshot: Mapping, *, signing_key_i
     if serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION:
         raise CheckpointSerializationUnsupported("checkpoint snapshot serialization version is unsupported")
 
+    created_at = snapshot.get("event_created_at") or claim.get("event_created_at")
+    if (
+        not isinstance(created_at, datetime)
+        or created_at.tzinfo is None
+        or created_at.utcoffset() is None
+    ):
+        raise ValueError("checkpoint snapshot creation timestamp must be timezone-aware")
+
     return CheckpointPayload(
         checkpoint_format_version=1,
         organization_id=claim["org_id"],
-        chain_sequence=claim["chain_sequence"],
+        chain_sequence=checkpoint_sequence,
         chain_head_hash=bytes(checkpoint_hash).hex(),
         chain_serialization_version=serialization_version,
-        checkpoint_created_at=claim["event_created_at"],
-        signing_key_id=snapshot["signing_key_id"],
-        signature_algorithm=snapshot["signature_algorithm"],
+        checkpoint_created_at=created_at,
+        signing_key_id=signing_key_id,
+        signature_algorithm=signature_algorithm,
     )
 
 
@@ -235,6 +236,7 @@ def process_one_audit_checkpoint(
     # The raw capability is intentionally never added to the claim object,
     # persisted, logged, or passed to a provider.
     claim = dict(claim)
+    claim["worker_id"] = worker_id
     claim["token_hash"] = token_hash
     _validate_claim(claim, worker_id=worker_id)
 
