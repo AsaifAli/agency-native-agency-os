@@ -52,6 +52,7 @@ def test_required_rls_inventory_covers_every_tenant_table_and_execution_attempts
     assert {"project_outcomes", "outcome_measurements", "learning_candidates"}.issubset(REQUIRED_RLS_TABLES)
     assert {
         "artifacts",
+        "provider_usage_observations",
         "organizations",
         "workspaces",
         "memberships",
