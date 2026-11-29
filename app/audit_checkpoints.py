@@ -357,12 +357,12 @@ def persist_checkpoint_idempotently(
     record: SignedAuditCheckpoint,
     verifier: CheckpointSignatureVerifier,
     *,
-    key_registry: CheckpointKeyRegistry | None = None,
+    key_registry: CheckpointKeyRegistry,
 ) -> str:
     """Conditionally create and read back a record with trusted signature checks.
 
-    Production callers must pass the independent key registry unless their
-    verifier adapter itself enforces the identical lifecycle policy.
+    An independent key registry is mandatory; a verifier-only lookup cannot
+    silently bypass lifecycle and fingerprint policy at this boundary.
     """
     if not verify_checkpoint_signature(record, verifier, key_registry=key_registry):
         raise CheckpointSignatureInvalidError(
@@ -489,7 +489,7 @@ def verify_checkpoint_against_database(
     record: SignedAuditCheckpoint,
     verifier: CheckpointSignatureVerifier,
     *,
-    key_registry: CheckpointKeyRegistry | None = None,
+    key_registry: CheckpointKeyRegistry,
 ) -> CheckpointChainVerification:
     """Verify a signed checkpoint against a trusted stable PostgreSQL snapshot.
 
