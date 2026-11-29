@@ -642,15 +642,59 @@ def upgrade() -> None:
             )
             predicate = " OR ".join((human, machine, worker_workspace_predicate(table)))
         elif table == "machine_identities":
-            # Preserve the API's explicit identity lookup exception and the
-            # execution-only agent identity path; maintenance gets no identity access.
+            # Initial bearer authentication sets only the lookup ID. Org and
+            # workspace GUCs are populated only after the identity is verified.
+            predicate = " OR ".join((
+                "agency_os_private.user_has_workspace_access("
+                "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))",
+                """(
+                    session_user <> 'agency_os_worker'
+                    AND id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')
+                    AND revoked_at IS NULL
+                    AND expires_at > clock_timestamp()
+                    AND (
+                        nullif(current_setting('agency_os.machine_org_id', true), '') IS NULL
+                        OR org_id = nullif(current_setting('agency_os.machine_org_id', true), '')
+                    )
+                    AND (
+                        nullif(current_setting('agency_os.machine_workspace_id', true), '') IS NULL
+                        OR workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '')
+                    )
+                )""",
+                worker_workspace_predicate(table),
+            ))
+        elif table == "agent_sessions":
+            # Machine tokens can access only sessions belonging to the exact
+            # identity authenticated for this transaction.
             predicate = " OR ".join((
                 "agency_os_private.user_has_workspace_access("
                 "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))",
                 "(session_user <> 'agency_os_worker' "
                 "AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '') "
-                "AND (workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '') "
-                "OR id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')))",
+                "AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '') "
+                "AND machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), ''))",
+                worker_workspace_predicate(table),
+            ))
+        elif table == "tool_invocations":
+            # Tool invocation payloads/results are scoped through the exact
+            # machine identity's session, not merely its workspace.
+            predicate = " OR ".join((
+                "agency_os_private.user_has_workspace_access("
+                "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))",
+                """(
+                    session_user <> 'agency_os_worker'
+                    AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '')
+                    AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '')
+                    AND EXISTS (
+                        SELECT 1 FROM public.agent_sessions AS s
+                        WHERE s.id = tool_invocations.session_id
+                          AND s.org_id = tool_invocations.org_id
+                          AND s.workspace_id = tool_invocations.workspace_id
+                          AND s.machine_identity_id = nullif(
+                              current_setting('agency_os.machine_identity_lookup_id', true), ''
+                          )
+                    )
+                )""",
                 worker_workspace_predicate(table),
             ))
         elif table == "lead_research_drafts":
