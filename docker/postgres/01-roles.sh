@@ -35,6 +35,7 @@ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_wor
 ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD :'checkpoint_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, agency_os_app, agency_os_worker, agency_os_checkpoint_worker;
+REVOKE USAGE ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM agency_os_checkpoint_worker;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agency_os_checkpoint_worker;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM agency_os_checkpoint_worker;
