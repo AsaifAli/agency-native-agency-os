@@ -10,18 +10,17 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_check_constraint(
-        "ck_operational_alert_acknowledgement_evidence",
-        "operational_alerts",
-        "status != 'acknowledged' OR "
-        "(acknowledged_by_user_id IS NOT NULL AND acknowledged_at IS NOT NULL)",
-    )
-    op.create_check_constraint(
-        "ck_operational_alert_resolution_timestamp",
-        "operational_alerts",
-        "(status = 'resolved' AND resolved_at IS NOT NULL) OR "
-        "(status IN ('active','acknowledged') AND resolved_at IS NULL)",
-    )
+    with op.batch_alter_table("operational_alerts") as batch_op:
+        batch_op.create_check_constraint(
+            "ck_operational_alert_acknowledgement_evidence",
+            "status != 'acknowledged' OR "
+            "(acknowledged_by_user_id IS NOT NULL AND acknowledged_at IS NOT NULL)",
+        )
+        batch_op.create_check_constraint(
+            "ck_operational_alert_resolution_timestamp",
+            "(status = 'resolved' AND resolved_at IS NOT NULL) OR "
+            "(status IN ('active','acknowledged') AND resolved_at IS NULL)",
+        )
 
     if op.get_bind().dialect.name != "postgresql":
         return
