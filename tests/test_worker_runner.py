@@ -392,7 +392,6 @@ def test_provider_usage_reconciliation_is_noop_when_runtime_is_disabled(monkeypa
 def test_worker_skips_global_retention_after_shutdown_is_requested(monkeypatch):
     stop_event = StopAfterWait()
     session_factory = FakeSession
-    claim = Mock(side_effect=lambda *args, **kwargs: (stop_event.stopped or stop_event.stopped) and None)
     retention = Mock(return_value=0)
 
     def request_shutdown(*args, **kwargs):
