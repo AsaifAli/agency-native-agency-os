@@ -715,3 +715,61 @@ def test_checkpoint_key_rejects_timezone_naive_lifecycle_timestamp():
             status="active",
             valid_from=datetime(2026, 1, 1),
         )
+
+
+def test_persistence_rechecks_registry_after_write_and_fails_closed_on_registry_outage():
+    from app.audit_checkpoints import CheckpointVerificationUnavailable
+
+    class FlakyRegistry:
+        def __init__(self):
+            self.calls = 0
+
+        def resolve(self, key_id):
+            self.calls += 1
+            if self.calls == 2:
+                raise TimeoutError("synthetic post-write registry outage")
+            return TestKeyRegistry().resolve(key_id)
+
+    store = MemoryCheckpointStore()
+    registry = FlakyRegistry()
+    with pytest.raises(CheckpointVerificationUnavailable):
+        persist_checkpoint_idempotently(
+            store,
+            signed_record(),
+            FakeVerifier(b"unit-test-only-secret"),
+            key_registry=registry,
+        )
+
+    assert registry.calls == 2
+    assert len(store.records) == 1
+
+
+def test_persistence_rejects_registry_fingerprint_change_after_write():
+    from app.audit_checkpoints import CheckpointSignatureInvalidError, TrustedCheckpointKey
+
+    class RotatingRegistry:
+        def __init__(self):
+            self.calls = 0
+
+        def resolve(self, key_id):
+            self.calls += 1
+            return TrustedCheckpointKey(
+                key_id=key_id,
+                signature_algorithm="test-hmac-sha256",
+                public_key_fingerprint=("b" if self.calls == 1 else "c") * 64,
+                status="active",
+                valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+
+    store = MemoryCheckpointStore()
+    registry = RotatingRegistry()
+    with pytest.raises(CheckpointSignatureInvalidError):
+        persist_checkpoint_idempotently(
+            store,
+            signed_record(),
+            FakeVerifier(b"unit-test-only-secret"),
+            key_registry=registry,
+        )
+
+    assert registry.calls == 2
+    assert len(store.records) == 1
