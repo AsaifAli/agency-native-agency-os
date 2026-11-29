@@ -304,16 +304,17 @@ def upgrade() -> None:
             )
             predicate = " OR ".join((human, machine, worker_workspace_predicate(table)))
         elif table == "machine_identities":
-            # Preserve the API's explicit identity lookup exception, without
-            # granting workers general identity-table access.
-            predicate = (
+            # Preserve the API's explicit identity lookup exception and the
+            # execution-only agent identity path; maintenance gets no identity access.
+            predicate = " OR ".join((
                 "agency_os_private.user_has_workspace_access("
-                "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), '')) "
-                "OR (session_user <> 'agency_os_worker' "
+                "org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))",
+                "(session_user <> 'agency_os_worker' "
                 "AND org_id = nullif(current_setting('agency_os.machine_org_id', true), '') "
                 "AND (workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '') "
-                "OR id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')))"
-            )
+                "OR id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')))",
+                worker_workspace_predicate(table),
+            ))
         op.execute(
             f'CREATE POLICY tenant_isolation ON public."{table}" '
             f'USING ({predicate}) WITH CHECK ({predicate})'
