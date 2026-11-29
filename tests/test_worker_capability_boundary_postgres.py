@@ -226,8 +226,12 @@ def test_worker_can_only_establish_context_through_capability_verifier():
         admin_engine.dispose()
 
 
-def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
+def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
     """An execution lease cannot cross executions; maintenance stays workspace-scoped."""
+    # This PostgreSQL test creates only synthetic mock-runtime executions.
+    # Opt in explicitly rather than depending on developer .env defaults.
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "mock_runtime_enabled", True)
     admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
     worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
     Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
