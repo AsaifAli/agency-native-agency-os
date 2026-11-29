@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models import User
 
@@ -41,3 +42,21 @@ def get_user_by_oidc_subject(db: Session, issuer: str, subject: str) -> User | N
             db, "lookup_user_by_oidc_subject", issuer=issuer, subject=subject
         )
     return db.query(User).filter_by(oidc_issuer=issuer, oidc_subject=subject).first()
+
+
+def bind_user_oidc_identity(db: Session, user: User, issuer: str, subject: str) -> bool:
+    """Bind a locked, pre-provisioned identity without granting table UPDATE."""
+    if db.get_bind().dialect.name == "postgresql":
+        bound = db.execute(
+            text("SELECT agency_os_private.bind_user_oidc_identity(:user_id, :issuer, :subject)"),
+            {"user_id": user.id, "issuer": issuer, "subject": subject},
+        ).scalar_one()
+        if bound:
+            set_committed_value(user, "oidc_issuer", issuer)
+            set_committed_value(user, "oidc_subject", subject)
+        return bool(bound)
+
+    user.oidc_issuer = issuer
+    user.oidc_subject = subject
+    db.flush()
+    return True
