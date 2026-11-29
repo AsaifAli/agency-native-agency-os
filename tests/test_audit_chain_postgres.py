@@ -2,6 +2,8 @@
 
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -237,6 +239,157 @@ def test_audit_chain_verifier_detects_superuser_deletion_of_audit_event():
             connection.execute(
                 text("DELETE FROM public.audit_events WHERE id = :event_id"),
                 {"event_id": event_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
+
+
+
+def test_audit_chain_serializes_concurrent_appends_per_org_without_cross_org_blocking():
+    engines = _test_engines()
+    org_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+    event_specs = [
+        (org_id, str(uuid.uuid4()))
+        for org_id in org_ids
+        for _ in range(6)
+    ]
+    barrier = Barrier(len(event_specs))
+
+    def insert_event(spec):
+        org_id, event_id = spec
+        barrier.wait(timeout=20)
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.audit_chain.concurrent',
+                     'test', :resource_id, '{"synthetic": true}'::json, now())
+            """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
+
+    try:
+        with engines["admin"].begin() as connection:
+            for org_id in org_ids:
+                connection.execute(
+                    text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                    {"id": org_id, "name": "Audit chain concurrent test"},
+                )
+
+        with ThreadPoolExecutor(max_workers=len(event_specs)) as pool:
+            list(pool.map(insert_event, event_specs))
+
+        with engines["migrator"].connect() as connection:
+            for org_id in org_ids:
+                rows = connection.execute(text("""
+                    SELECT event_id, chain_sequence, previous_hash, event_hash
+                      FROM agency_os_private.audit_event_chain
+                     WHERE org_id = :org_id
+                     ORDER BY chain_sequence
+                """), {"org_id": org_id}).mappings().all()
+                assert len(rows) == 6
+                assert [row["chain_sequence"] for row in rows] == list(range(1, 7))
+                assert bytes(rows[0]["previous_hash"]) == bytes(32)
+                for prior, current in zip(rows, rows[1:]):
+                    assert bytes(current["previous_hash"]) == bytes(prior["event_hash"])
+                assert verify_audit_chain(connection, org_id)["valid"] is True
+    finally:
+        with engines["admin"].begin() as connection:
+            for org_id in org_ids:
+                connection.execute(text("""
+                    DELETE FROM agency_os_private.audit_event_chain
+                     WHERE org_id = :org_id
+                """), {"org_id": org_id})
+                connection.execute(text("""
+                    DELETE FROM agency_os_private.audit_event_chain_heads
+                     WHERE org_id = :org_id
+                """), {"org_id": org_id})
+                connection.execute(
+                    text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                    {"org_id": org_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.organizations WHERE id = :org_id"),
+                    {"org_id": org_id},
+                )
+        for engine in engines.values():
+            engine.dispose()
+
+
+def test_migration_role_cannot_mutate_chain_entries_or_heads_directly():
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_id = str(uuid.uuid4())
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Audit chain owner guard test"},
+            )
+            connection.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, NULL, NULL, 'test.audit_chain.owner_guard',
+                     'test', :resource_id, '{"synthetic": true}'::json, now())
+            """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
+
+        with pytest.raises(DBAPIError):
+            with engines["migrator"].begin() as connection:
+                connection.execute(text("""
+                    UPDATE agency_os_private.audit_event_chain
+                       SET event_hash = pg_catalog.decode(pg_catalog.repeat('00', 32), 'hex')
+                     WHERE event_id = :event_id
+                """), {"event_id": event_id})
+        with pytest.raises(DBAPIError):
+            with engines["migrator"].begin() as connection:
+                connection.execute(text("""
+                    DELETE FROM agency_os_private.audit_event_chain
+                     WHERE event_id = :event_id
+                """), {"event_id": event_id})
+        with pytest.raises(DBAPIError):
+            with engines["migrator"].begin() as connection:
+                connection.execute(text("""
+                    INSERT INTO agency_os_private.audit_event_chain (
+                        event_id, org_id, chain_sequence, previous_hash,
+                        event_hash, serialization_version
+                    ) VALUES (
+                        :event_id, :org_id, 2,
+                        pg_catalog.decode(pg_catalog.repeat('00', 32), 'hex'),
+                        pg_catalog.decode(pg_catalog.repeat('11', 32), 'hex'), 1
+                    )
+                """), {"event_id": str(uuid.uuid4()), "org_id": org_id})
+        with pytest.raises(DBAPIError):
+            with engines["migrator"].begin() as connection:
+                connection.execute(text("""
+                    UPDATE agency_os_private.audit_event_chain_heads
+                       SET last_sequence = 99
+                     WHERE org_id = :org_id
+                """), {"org_id": org_id})
+        with pytest.raises(DBAPIError):
+            with engines["migrator"].begin() as connection:
+                connection.execute(text("""
+                    DELETE FROM agency_os_private.audit_event_chain_heads
+                     WHERE org_id = :org_id
+                """), {"org_id": org_id})
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                {"org_id": org_id},
             )
             connection.execute(
                 text("DELETE FROM public.organizations WHERE id = :org_id"),
