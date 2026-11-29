@@ -28,6 +28,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # original tenant-RLS revision immutable.
     expected.pop("project_outcomes", None)
     expected.pop("qa_issues", None)  # introduced by the additive QA lifecycle migration
+    expected.pop("support_cases", None)  # introduced by the additive support lifecycle migration
+    expected.pop("support_case_messages", None)
     expected.pop("outcome_measurements", None)
     expected.pop("orchestration_plan_delegations", None)
     expected.pop("knowledge_items", None)
@@ -398,3 +400,16 @@ def test_qa_issue_table_has_workspace_rls_and_no_worker_access():
     assert "qa_issue_transition_guard" in source
     assert "enforce_qa_issue_transition" in source
     assert "passing task-linked post-fix evaluation" in source
+
+
+
+def test_support_case_migration_enforces_workspace_rls_and_restricted_writes():
+    source = (PATH.parents[1] / "migrations/versions/f2a8c6d9e410_support_case_lifecycle.py").read_text()
+    assert 'ENABLE ROW LEVEL SECURITY' in source
+    assert 'FORCE ROW LEVEL SECURITY' in source
+    assert 'agency_os_private.user_has_workspace_access' in source
+    assert 'REVOKE ALL ON TABLE public.support_cases FROM agency_os_worker' in source
+    assert 'REVOKE UPDATE, DELETE ON TABLE public.support_case_messages FROM agency_os_app' in source
+    assert 'support_case_transition_guard' in source
+    assert 'response_due_at' in source
+    assert 'fk_support_case_messages_case_scope' in source
