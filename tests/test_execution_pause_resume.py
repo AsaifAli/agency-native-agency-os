@@ -11,7 +11,7 @@ from app.models import (
     Agent, AuditEvent, DataClass, Execution, ExecutionAttempt, ExecutionAttemptStatus,
     ExecutionStatus, Organization, Task, User, Workspace,
 )
-from app.integrations.runtime import RuntimeCancelled, RuntimePaused
+from app.integrations.runtime import ExecutionResult, RuntimeCancelled, RuntimePaused
 from app.worker import processor as processor_module
 from app.worker.processor import process_one_execution
 from app.execution_controls import (
@@ -160,6 +160,87 @@ def test_resume_paused_execution_queues_same_provider_session_and_rotates_token(
         workspace_id=ctx["workspace_id"], actor_user_id=ctx["user_id"],
     )
     assert repeated.request_metadata["control_request"]["resume_token"] == control["resume_token"]
+
+
+def test_worker_resume_reuses_provider_session_and_persists_resume_event(pause_context, monkeypatch):
+    ctx = pause_context
+    execution = ctx["db"].get(Execution, ctx["execution_id"])
+    execution.status = ExecutionStatus.paused
+    execution.attempt_count = 1
+    execution.request_metadata = {
+        "control_request": {
+            "action": "pause",
+            "requested_by": ctx["user_id"],
+            "resume_token": "previous-token",
+        },
+    }
+    prior_attempt = ExecutionAttempt(
+        execution_id=execution.id,
+        attempt_number=1,
+        worker_id="previous-worker",
+        runtime=execution.runtime,
+        status=ExecutionAttemptStatus.paused,
+        external_run_id="sesn_existing",
+    )
+    ctx["db"].add(prior_attempt)
+    ctx["db"].commit()
+
+    resumed = resume_execution(
+        ctx["db"], execution_id=execution.id, org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"], actor_user_id=ctx["user_id"],
+    )
+    ctx["db"].commit()
+    resume_token = resumed.request_metadata["control_request"]["resume_token"]
+    observed = {}
+
+    class ResumeAwareRuntime:
+        def start(self, request):
+            observed["external_run_id"] = request.external_run_id
+            observed["attempt_number"] = request.attempt_number
+            observed["resume_token"] = request.request_metadata["control_request"]["resume_token"]
+            assert request.persist_resume_event is not None
+            request.persist_resume_event(resume_token, "evt_resume_worker_1")
+            with ctx["session_factory"]() as verify_db:
+                current = verify_db.get(Execution, ctx["execution_id"])
+                observed["persisted_resume_event_id"] = (
+                    current.request_metadata["control_request"]["resume_event_id"]
+                )
+            return ExecutionResult(
+                provider="claude_managed_agents",
+                external_run_id=request.external_run_id,
+                status="succeeded",
+                detail="Resumed existing provider session.",
+            )
+
+    monkeypatch.setattr(
+        processor_module, "get_runtime", lambda _name: ResumeAwareRuntime()
+    )
+    processed = process_one_execution(
+        worker_id="resume-worker", session_factory=ctx["session_factory"],
+    )
+
+    assert processed == ctx["execution_id"]
+    assert observed == {
+        "external_run_id": "sesn_existing",
+        "attempt_number": 2,
+        "resume_token": resume_token,
+        "persisted_resume_event_id": "evt_resume_worker_1",
+    }
+    with ctx["session_factory"]() as verify_db:
+        saved = verify_db.get(Execution, ctx["execution_id"])
+        attempts = (
+            verify_db.query(ExecutionAttempt)
+            .filter_by(execution_id=ctx["execution_id"])
+            .order_by(ExecutionAttempt.attempt_number.asc())
+            .all()
+        )
+        assert saved.status == ExecutionStatus.succeeded
+        assert saved.attempt_count == 2
+        assert len(attempts) == 2
+        assert attempts[0].status == ExecutionAttemptStatus.paused
+        assert attempts[0].external_run_id == "sesn_existing"
+        assert attempts[1].status == ExecutionAttemptStatus.succeeded
+        assert saved.request_metadata.get("control_request") is None
 
 
 def test_resume_rejects_non_paused_execution(pause_context):
