@@ -6,6 +6,8 @@ import pytest
 
 from app.worker import red_team_processor
 from app.worker_service import RedTeamAttemptCapability
+from app.red_team_engine import ScenarioResult
+from app.artifact_storage import InMemoryPrivateObjectStorage
 
 
 class FakeSession:
@@ -32,10 +34,11 @@ class FakeSession:
 def _assessment():
     now = datetime.now(timezone.utc)
     return SimpleNamespace(
-        id="assessment-1", org_id="org-1", workspace_id="workspace-1",
+        id="00000000-0000-4000-8000-000000000001", org_id="org-1", workspace_id="workspace-1",
         target_asset_ref="synthetic://asset", commit_sha="a" * 40,
         environment="staging", data_class="synthetic", pack_version="1.0.0",
         authorization_ref="approval:synthetic", authorized_by_user_id="founder-1",
+        scenario_ids=["llm.prompt-injection.synthetic.v1"],
         scenario_ids=("llm.prompt-injection.synthetic.v1",),
         created_at=now - timedelta(minutes=1), expires_at=now + timedelta(minutes=10),
     )
@@ -44,7 +47,7 @@ def _assessment():
 def _capability():
     return RedTeamAttemptCapability(
         token=b"x" * 32, org_id="org-1", workspace_id="workspace-1",
-        assessment_id="assessment-1", attempt_id="attempt-1",
+        assessment_id="00000000-0000-4000-8000-000000000001", attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1", attempt_number=1,
         worker_id="worker-1", lease_generation=1, commit_sha="a" * 40,
         target_asset_ref="synthetic://asset", pack_version="1.0.0",
@@ -115,3 +118,32 @@ def test_scenario_runner_registry_is_immutable_until_reviewed_adapter_release():
     with pytest.raises(TypeError):
         red_team_processor.SCENARIO_RUNNERS["llm.prompt-injection.synthetic.v1"] = lambda _ctx: None
 
+
+
+def test_processor_persists_and_verifies_evidence_before_recording_test_result(monkeypatch):
+    assessment = _assessment()
+    capability = _capability()
+    storage = InMemoryPrivateObjectStorage()
+    complete = Mock(return_value=True)
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", Mock(return_value=capability))
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    def runner(context):
+        assert context.scope.scenario_ids == (capability.scenario_id,)
+        return ScenarioResult(
+            scenario_id=capability.scenario_id,
+            outcome="failed", passed=False,
+            evidence={"synthetic_probe": "blocked-control-bypass", "observed": "denied"},
+        )
+
+    red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: FakeSession(assessment),
+        worker_id="worker-1", lease_seconds=120,
+        scenario_runners={capability.scenario_id: runner},
+        evidence_storage=storage,
+    )
+
+    kwargs = complete.call_args.kwargs
+    assert kwargs["result"] == {"outcome": "failed", "passed": False}
+    assert len(kwargs["evidence_references"]) == 1
+    assert kwargs["evidence_references"][0].startswith("evidence://")
