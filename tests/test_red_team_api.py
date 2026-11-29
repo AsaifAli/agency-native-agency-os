@@ -176,6 +176,29 @@ def test_red_team_assessment_rejects_approval_for_a_different_manifest(red_team_
         db.close()
 
 
+def test_red_team_assessment_rejects_approval_without_current_founder_authority(red_team_client):
+    db = red_team_client.session_factory()
+    try:
+        db.query(FounderAuthority).filter_by(
+            org_id=red_team_client.org_id,
+            user_id=red_team_client.user_id,
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+    response = _create(red_team_client)
+    assert response.status_code == 403, response.text
+
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
+        assert approval.consumed_at is None
+        assert db.query(RedTeamAssessment).count() == 0
+    finally:
+        db.close()
+
+
 def test_red_team_assessment_rejects_stale_founder_decision(red_team_client):
     db = red_team_client.session_factory()
     try:
