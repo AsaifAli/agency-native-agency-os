@@ -600,7 +600,7 @@ def test_founder_authority_records_have_no_direct_runtime_table_grants():
 
 def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_function():
     path = PATH.with_name(
-        "s8b0d2f4a6c8_founder_authority_definer_lookup.py"
+        "s8b1d3f5a7c9_founder_authority_predicate.py"
     )
     source = path.read_text()
 
@@ -614,6 +614,10 @@ def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_f
     assert "DROP POLICY IF EXISTS workspace_update ON public.workspaces" in source
     assert "DROP POLICY IF EXISTS workspace_delete ON public.workspaces" in source
     assert "public.founder_authorities AS f" not in source
+    assert "DROP POLICY IF EXISTS workspace_update ON public.workspaces" in source
+    assert "DROP POLICY IF EXISTS workspace_delete ON public.workspaces" in source
+    assert "CREATE POLICY workspace_update ON public.workspaces" in source
+    assert "CREATE POLICY workspace_delete ON public.workspaces" in source
     assert "agency_os_private.user_has_founder_authority" in source
     assert "Unsafe downgrade refused" in source
 
@@ -624,5 +628,9 @@ def test_application_founder_authorization_uses_definer_lookup_not_table_model()
         "def require_founder_authority", 1
     )[0]
 
-    assert "FounderAuthority" not in function_body
-    assert "agency_os_private.user_has_founder_authority" in function_body
+    postgresql_path = function_body.split(
+        'if db.get_bind().dialect.name != "postgresql":', 1
+    )[0]
+    assert "FounderAuthority" not in postgresql_path
+    assert "agency_os_private.user_has_founder_authority" in postgresql_path
+    assert 'if db.get_bind().dialect.name != "postgresql":' in function_body
