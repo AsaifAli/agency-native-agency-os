@@ -7,6 +7,7 @@ from app.artifact_gateway import (
     build_object_key,
     inspect_upload,
     require_clean_scan,
+    require_exact_clean_scan,
 )
 
 
@@ -112,3 +113,72 @@ def test_scanner_result_schema_is_strict_and_malformed_results_fail_closed():
     ):
         with pytest.raises(ArtifactValidationError):
             require_clean_scan(result)
+
+
+def test_exact_clean_scan_requires_matching_object_version_digest_and_size():
+    digest = "a" * 64
+    result = {
+        "status": "clean",
+        "scanner": "scanner",
+        "version": "1.0",
+        "object_version": "generation-42",
+        "sha256": digest,
+        "byte_size": 128,
+    }
+    assert require_exact_clean_scan(
+        result,
+        expected_object_version="generation-42",
+        expected_sha256=digest,
+        expected_byte_size=128,
+    ) == ("scanner", "1.0", "generation-42", digest, 128)
+
+
+def test_exact_clean_scan_rejects_mismatched_object_version_digest_and_size():
+    digest = "a" * 64
+    base = {
+        "status": "clean",
+        "scanner": "scanner",
+        "version": "1.0",
+        "object_version": "generation-42",
+        "sha256": digest,
+        "byte_size": 128,
+    }
+    for key, value in (
+        ("object_version", "generation-43"),
+        ("sha256", "b" * 64),
+        ("byte_size", 127),
+    ):
+        result = {**base, key: value}
+        with pytest.raises(ArtifactValidationError, match="does not match"):
+            require_exact_clean_scan(
+                result,
+                expected_object_version="generation-42",
+                expected_sha256=digest,
+                expected_byte_size=128,
+            )
+
+
+def test_exact_clean_scan_rejects_missing_or_malformed_evidence():
+    digest = "a" * 64
+    base = {
+        "status": "clean",
+        "scanner": "scanner",
+        "version": "1.0",
+        "object_version": "generation-42",
+        "sha256": digest,
+        "byte_size": 128,
+    }
+    with pytest.raises(ArtifactValidationError, match="schema"):
+        require_exact_clean_scan(
+            {key: value for key, value in base.items() if key != "object_version"},
+            expected_object_version="generation-42",
+            expected_sha256=digest,
+            expected_byte_size=128,
+        )
+    with pytest.raises(ValueError, match="expected_sha256"):
+        require_exact_clean_scan(
+            base,
+            expected_object_version="generation-42",
+            expected_sha256="not-a-digest",
+            expected_byte_size=128,
+        )

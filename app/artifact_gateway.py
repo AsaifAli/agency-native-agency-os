@@ -138,3 +138,60 @@ def require_clean_scan(result: Mapping[str, str] | None) -> tuple[str, str]:
     if status != "clean" or not scanner or not version:
         raise ArtifactValidationError("artifact requires an explicit clean scan and scanner version")
     return scanner, version
+
+
+def require_exact_clean_scan(
+    result: Mapping[str, object] | None,
+    *,
+    expected_object_version: str,
+    expected_sha256: str,
+    expected_byte_size: int,
+) -> tuple[str, str, str, str, int]:
+    """Accept a clean verdict only for the exact stored object generation and bytes.
+
+    This gate is intentionally stricter than require_clean_scan. A clean verdict
+    without an object version, digest, and byte count cannot promote an artifact
+    to available.
+    """
+    if (
+        not isinstance(expected_object_version, str)
+        or not expected_object_version.strip()
+        or len(expected_object_version) > 256
+    ):
+        raise ValueError("expected_object_version must contain 1-256 characters")
+    if (
+        not isinstance(expected_sha256, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", expected_sha256)
+    ):
+        raise ValueError("expected_sha256 must be a lowercase SHA-256 digest")
+    if (
+        isinstance(expected_byte_size, bool)
+        or not isinstance(expected_byte_size, int)
+        or expected_byte_size <= 0
+    ):
+        raise ValueError("expected_byte_size must be a positive integer")
+    required = {"status", "scanner", "version", "object_version", "sha256", "byte_size"}
+    if not isinstance(result, Mapping) or set(result) != required:
+        raise ArtifactValidationError("scanner returned an invalid exact-object evidence schema")
+    scanner, scanner_version = require_clean_scan({
+        "status": result["status"],
+        "scanner": result["scanner"],
+        "version": result["version"],
+    })
+    object_version = result["object_version"]
+    digest = result["sha256"]
+    byte_size = result["byte_size"]
+    if (
+        not isinstance(object_version, str)
+        or object_version != expected_object_version
+        or not isinstance(digest, str)
+        or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        or digest != expected_sha256
+        or isinstance(byte_size, bool)
+        or not isinstance(byte_size, int)
+        or byte_size != expected_byte_size
+    ):
+        raise ArtifactValidationError(
+            "scanner evidence does not match the exact stored object version, digest, and size"
+        )
+    return scanner, scanner_version, object_version, digest, byte_size
