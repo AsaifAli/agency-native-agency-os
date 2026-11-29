@@ -160,7 +160,8 @@ def upgrade() -> None:
             requested_sequence := sequence_text::bigint;
 
             IF selected_event.idempotency_key <>
-                'audit-checkpoint:v1:' || selected_event.org_id || ':' ||
+                'audit-checkpoint' || chr(58) || 'v1' || chr(58) ||
+                selected_event.org_id || chr(58) ||
                 requested_sequence::text || chr(58) || '1'
                OR NOT EXISTS (
                     SELECT 1
