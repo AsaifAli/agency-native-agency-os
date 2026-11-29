@@ -55,7 +55,10 @@ def _require_enabled_agent_subject(
         workspace_id=identity.workspace_id,
     )
     if lock:
-        query = query.with_for_update()
+        # A prior read may have populated this identity-map entry. Refresh it
+        # under the row lock so a concurrent disable cannot be hidden by stale
+        # ORM state in the current transaction.
+        query = query.with_for_update().populate_existing()
     agent = query.first()
     if agent is None or not agent.enabled:
         raise HTTPException(401, "Agent machine identity is no longer active")
