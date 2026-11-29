@@ -50,6 +50,26 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def _next_workspace_fixture_ids(db):
+    """Allocate two adjacent IDs after all retained fixture workspaces.
+
+    The maintenance allocator scans the global workspace ID order. These tests
+    intentionally retain workspace principals/audit evidence, so random IDs
+    near a fixed prefix are not a stable cursor fixture across repeated runs.
+    """
+    last_id = db.execute(
+        text("SELECT max(id) FROM public.workspaces")
+    ).scalar_one()
+    previous = uuid.UUID(str(last_id)) if last_id is not None else uuid.UUID(int=0)
+    if previous.int > (1 << 128) - 3:
+        raise AssertionError("No UUID range remains for ordered workspace fixtures")
+    return (
+        str(uuid.UUID(int=previous.int + 1)),
+        str(uuid.UUID(int=previous.int + 2)),
+        str(previous),
+    )
+
+
 def test_forged_workspace_gucs_do_not_authorize_worker_reads():
     """A worker with no lease capability cannot impersonate a workspace."""
     admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
@@ -243,8 +263,9 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
         with Admin() as db:
             db.add_all([user, org])
             db.flush()
-            workspace_a = Workspace(id=f"00000000-0000-4000-8000-{suffix}", org_id=org.id, name="A")
-            workspace_b = Workspace(id=f"00000000-0000-4000-8001-{suffix}", org_id=org.id, name="B")
+            workspace_a_id, workspace_b_id, workspace_cursor_id = _next_workspace_fixture_ids(db)
+            workspace_a = Workspace(id=workspace_a_id, org_id=org.id, name="A")
+            workspace_b = Workspace(id=workspace_b_id, org_id=org.id, name="B")
             db.add_all([workspace_a, workspace_b])
             db.flush()
             agent = Agent(
@@ -1018,7 +1039,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
                 claim_barrier.wait(timeout=10)
                 capability = claim_worker_maintenance_scope(
                     claim_db, worker_id=worker_id,
-                    after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
+                    after_workspace_id=workspace_cursor_id, lease_seconds=120,
                 )
                 claim_db.commit()
                 return capability
@@ -1043,7 +1064,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
             duplicate_capability = claim_worker_maintenance_scope(
                 duplicate_claim_db,
                 worker_id=worker_id,
-                after_workspace_id=workspace_a_id[:-1],
+                after_workspace_id=workspace_cursor_id,
                 lease_seconds=120,
             )
             assert duplicate_capability is None, (
@@ -1516,8 +1537,9 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
     worker_b = f"red-team-worker-b-{suffix}"
     user = User(email=f"red-team-claim-{suffix}@example.test")
     org = Organization(name=f"Red Team claim boundary {suffix}")
-    workspace_a_id = f"fffffff0-0000-4000-8000-{suffix}"
-    workspace_b_id = f"fffffff1-0000-4000-8000-{suffix}"
+    workspace_a_id = None
+    workspace_b_id = None
+    workspace_cursor_id = None
     scenario_id = "llm.prompt-injection.synthetic.v1"
     assessment_ids = []
     attempt_ids = []
@@ -1529,6 +1551,7 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         with Admin() as db:
             db.add_all([user, org])
             db.flush()
+            workspace_a_id, workspace_b_id, workspace_cursor_id = _next_workspace_fixture_ids(db)
             workspace_a = Workspace(
                 id=workspace_a_id, org_id=org.id, name="Red Team workspace A",
             )
@@ -1547,12 +1570,13 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
                     status, attempts, max_attempts, available_at, created_at
                 ) VALUES (
                     :id, :org_id, NULL, 'security.audit_checkpoint.requested', 1,
-                    'audit_chain', :org_id, :idempotency_key, CAST(:payload AS json),
+                    'audit_chain', :aggregate_id, :idempotency_key, CAST(:payload AS json),
                     'pending', 0, 8, now(), now()
                 )
             """), {
                 "id": checkpoint_event_id,
                 "org_id": org.id,
+                "aggregate_id": str(org.id),
                 "idempotency_key": f"audit-checkpoint:v1:{org.id}:1:1",
                 "payload": f'{{"organization_id":"{org.id}","chain_sequence":1}}',
             })
@@ -1622,7 +1646,7 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         with Worker() as db:
             capability_a = claim_worker_maintenance_scope(
                 db, worker_id=worker_a,
-                after_workspace_id=workspace_a_id[:-1], lease_seconds=30,
+                after_workspace_id=workspace_cursor_id, lease_seconds=30,
             )
             db.commit()
         assert capability_a is not None
