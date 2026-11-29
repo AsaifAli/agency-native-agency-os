@@ -301,3 +301,23 @@ def test_artifact_lifecycle_transition_rolls_back_with_outbox(artifact_context):
     assert artifact.status == "quarantined"
     assert artifact.version == 1
     assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_store_rejects_second_distinct_request_key_for_same_artifact(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    first = enqueue_artifact_operation(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        artifact_id=ctx["artifact_id"], operation="store", request_key="upload-request-1",
+    )
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError, match="already has a store operation"):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="store", request_key="upload-request-2",
+        )
+
+    assert ctx["db"].query(OutboxEvent).count() == 1
+    assert ctx["db"].query(OutboxEvent).one().id == first.id
