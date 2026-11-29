@@ -199,21 +199,22 @@ At the time this contract was added:
 - These are repository inspection findings, not live provider verification or test results.
 
 
-## 13. Audit addendum: artifact RLS workspace-scope defect
+## 13. Audit correction: artifact RLS and worker boundary
 
-A follow-up source review identified a security defect in the original artifact metadata migration. Its human RLS predicate currently checks `user_has_org_access(org_id, user_id)` without also checking the exact `user_has_workspace_access(org_id, workspace_id, user_id)` grant. This is weaker than the repository's later human workspace authorization model.
+A follow-up source review corrected the initial workspace-scope finding: the historical artifact metadata migration already combines `user_has_org_access(org_id, user_id)` with `user_has_workspace_access(org_id, workspace_id, user_id)` for its human/API RLS predicate. The later workspace authorization function verifies an active user, organization membership, and a non-revoked grant for the exact workspace. The claim that the artifact human predicate omitted the workspace grant was incorrect.
 
-Impact: a member of an organization may be able to read or mutate artifact metadata in a sibling workspace through the application database role, even when the member has no grant to that workspace. Route-level checks may reduce exposure through normal APIs but do not repair the database authorization boundary.
+The review did identify a defense-in-depth gap in the separate machine-GUC branch: it matched exact org/workspace GUC values but did not explicitly exclude the dedicated worker login. The historical migration also granted table privileges only to `agency_os_app`, not `agency_os_worker`; the worker cutover inventory excludes `artifacts`. Thus no worker artifact table access was evidenced, but the policy should not rely solely on absence of grants.
 
-The worker capability cutover's explicit table inventory does not include `artifacts`. The artifact migration grants table privileges only to `agency_os_app`, and no worker grant was found in the reviewed migration. Therefore, do not infer that the worker currently has artifact-table access. If worker access is introduced later, it must use a separately reviewed, narrowly scoped capability policy; never copy the legacy raw machine-GUC policy.
+An additive migration, `f4c0e2a6b8d1_artifact_worker_access_guard.py`, now:
+1. Preserves the existing exact-workspace human predicate.
+2. Requires `session_user <> 'agency_os_worker'` for the machine-GUC branch.
+3. Re-enables and forces RLS and recreates the same predicate for `USING` and `WITH CHECK`.
+4. Explicitly revokes all artifact table privileges from `PUBLIC` and `agency_os_worker`.
+5. Refuses downgrade rather than restoring the weaker policy.
 
-Required remediation before any artifact API or upload is enabled:
-1. Add an additive follow-up migration on the actual current Alembic head. Do not rewrite the historical artifact migration.
-2. Replace the artifact human predicate with exact `user_has_workspace_access(org_id, workspace_id, current_user)`.
-3. Preserve machine access only for non-worker sessions and exact org/workspace identity, if the artifact API genuinely needs machine principals. Otherwise omit machine access until required.
-4. Explicitly deny worker access by role and table grant until a dedicated artifact-operation capability is implemented and tested.
-5. Keep RLS enabled and forced; ensure `USING` and `WITH CHECK` use the same complete predicate.
-6. Add PostgreSQL integration coverage using two workspaces in one organization: a user granted only workspace A must not SELECT, INSERT, UPDATE, or DELETE workspace B artifacts; a grant revocation must immediately block subsequent statements; a worker with forged machine GUCs must still have no artifact access.
-7. Add migration inventory tests proving the artifact table has exact-workspace policy and is not accidentally included in generic worker execution policies.
+Verification added:
+- Static migration assertions for the exact-workspace predicate, worker exclusion, and explicit table revoke.
+- PostgreSQL integration coverage for a user with access to only one of two workspaces in the same organization: visible rows, blocked cross-workspace insert, invisible update/delete, and immediate denial after grant revocation.
+- Worker-role privilege checks confirming no artifact SELECT privilege and a denied direct query.
 
-Release gate: this defect is a stop-ship condition for artifact endpoints, uploads, downloads, extraction, indexing, and worker processing. The current audit has identified the defect but has not modified the migration or verified a fix.
+This hardening is not a claim that artifact upload/download/scan/indexing is ready. Artifact bytes, storage, retention cleanup and worker processing remain separate implementation gates. The migration and tests must pass CI and a real PostgreSQL test environment before this boundary is considered verified.
