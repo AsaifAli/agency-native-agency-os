@@ -6,10 +6,13 @@ adapter never falls back to application, worker, or migrator credentials.
 
 from __future__ import annotations
 
+import os
 from typing import Mapping
 
-from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine, make_url
+
+from app.audit_checkpoint_worker import CheckpointLeaseLost
 
 
 class PostgresCheckpointDatabase:
@@ -19,6 +22,33 @@ class PostgresCheckpointDatabase:
         if engine is None:
             raise ValueError("a dedicated checkpoint-worker Engine is required")
         self._engine = engine
+
+    @classmethod
+    def from_environment(cls) -> "PostgresCheckpointDatabase":
+        """Create the adapter only from the dedicated checkpoint login URL."""
+        database_url = os.getenv("AGENCY_OS_CHECKPOINT_DATABASE_URL")
+        if not database_url:
+            raise RuntimeError("AGENCY_OS_CHECKPOINT_DATABASE_URL is required")
+        parsed = make_url(database_url)
+        if parsed.get_backend_name() != "postgresql":
+            raise ValueError("checkpoint database URL must use PostgreSQL")
+        if parsed.username != "agency_os_checkpoint_worker":
+            raise ValueError(
+                "checkpoint database URL must authenticate as agency_os_checkpoint_worker"
+            )
+        engine = create_engine(
+            database_url,
+            pool_pre_ping=True,
+            pool_size=2,
+            max_overflow=0,
+            pool_recycle=1800,
+            echo=False,
+        )
+        return cls(engine)
+
+    def close(self) -> None:
+        """Dispose the small dedicated connection pool during worker shutdown."""
+        self._engine.dispose()
 
     @staticmethod
     def _capability_parameters(claim: Mapping) -> dict:
@@ -92,7 +122,7 @@ class PostgresCheckpointDatabase:
                 ).mappings().one_or_none()
                 result = dict(row) if row is not None else None
         if result is None:
-            raise RuntimeError(
+            raise CheckpointLeaseLost(
                 "checkpoint lease is expired, revoked, or no longer current"
             )
         return result
@@ -134,6 +164,10 @@ class PostgresCheckpointDatabase:
                 """),
                 parameters,
             ).scalar_one()
+        if status is None:
+            raise CheckpointLeaseLost(
+                "checkpoint failure transition was rejected by its lease fence"
+            )
         return status
 
 
