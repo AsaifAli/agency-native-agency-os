@@ -1663,7 +1663,7 @@ def test_support_case_requires_executed_contract_and_records_first_response_only
     assert rejected.status_code == 409
 
     contract_id = _create_executed_contract(
-        client, "AG-2026-SUPPORT-RESPONSE", {"support_response_hours": 4},
+        client, "AG-2026-SUPPORT-RESPONSE", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": False},
     )
     created = client.post(
         f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
