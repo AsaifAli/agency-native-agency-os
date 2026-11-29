@@ -63,7 +63,7 @@ def upgrade() -> None:
         SET search_path = pg_catalog, public, agency_os_private
         AS $function$
         BEGIN
-            IF NEW.chain_sequence % 100 <> 0 THEN
+            IF mod(NEW.chain_sequence, 100) <> 0 THEN
                 RETURN NEW;
             END IF;
 
