@@ -20,6 +20,7 @@ concurrency:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16
@@ -77,10 +78,12 @@ jobs:
       - name: Validate migration graph
         run: alembic heads
       - name: Apply migrations to disposable PostgreSQL test database
+        timeout-minutes: 12
         env:
           DATABASE_URL: postgresql+psycopg://agency_os_migrator:local-only-test-migrator-password@localhost:5432/agency_os_worker_test
           MIGRATION_DATABASE_URL: postgresql+psycopg://agency_os_migrator:local-only-test-migrator-password@localhost:5432/agency_os_worker_test
-        run: alembic upgrade head
+          PGOPTIONS: "-c statement_timeout=600000 -c lock_timeout=30000 -c idle_in_transaction_session_timeout=600000"
+        run: timeout --signal=TERM --kill-after=30s 10m alembic upgrade head
       - name: Compile Python source
         run: python -m compileall -q app migrations tests
       - name: Run backend and PostgreSQL integration tests
