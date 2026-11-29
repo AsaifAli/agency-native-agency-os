@@ -79,6 +79,51 @@ def test_mcp_session_path_is_authenticated_and_rewritten_to_transport_root(monke
     assert db.closed is True
 
 
+def test_mcp_session_is_reauthenticated_after_credential_revocation(monkeypatch):
+    from fastapi import HTTPException
+
+    authentication_calls = 0
+    downstream_calls = 0
+    databases = []
+
+    def session_factory():
+        db = FakeDB()
+        databases.append(db)
+        return db
+
+    def authenticate(_db, _authorization, *, requests_per_minute):
+        nonlocal authentication_calls
+        authentication_calls += 1
+        if authentication_calls > 1:
+            raise HTTPException(status_code=401, detail="revoked")
+        return _context()
+
+    async def echo(scope, receive, send):
+        nonlocal downstream_calls
+        downstream_calls += 1
+        await JSONResponse({"ok": True})(scope, receive, send)
+
+    monkeypatch.setattr(mcp_server, "authenticate_session_credential", authenticate)
+    app = mcp_server.SessionPathAuthMiddleware(
+        echo,
+        public_base_url="https://mcp.example.test",
+        session_factory=session_factory,
+        requests_per_minute=30,
+    )
+
+    with TestClient(app, base_url="https://mcp.example.test") as client:
+        headers = {"Authorization": "Bearer aos_ms_test"}
+        first = client.post(f"/{SESSION_ID}", headers=headers)
+        assert first.status_code == 200
+        revoked = client.post(f"/{SESSION_ID}", headers=headers)
+        assert revoked.status_code == 401
+
+    assert authentication_calls == 2
+    assert downstream_calls == 1
+    assert len(databases) == 2
+    assert all(db.closed for db in databases)
+
+
 def test_mcp_session_path_must_match_authenticated_agent_session(monkeypatch):
     client, seen, db = _middleware_app(monkeypatch, _context("b1b2c3d4-e5f6-4789-9012-1234567890ab"))
     response = client.post(
