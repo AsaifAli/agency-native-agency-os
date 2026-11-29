@@ -103,6 +103,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements", "qa_issues",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts",
+        "support_cases", "support_case_messages",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -137,6 +138,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "qa_issues",
+        "support_cases", "support_case_messages",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
@@ -404,11 +406,11 @@ def test_qa_issue_table_has_workspace_rls_and_no_worker_access():
 
 
 def test_support_case_migration_enforces_workspace_rls_and_restricted_writes():
-    source = (PATH.parents[1] / "migrations/versions/f2a8c6d9e410_support_case_lifecycle.py").read_text()
+    source = (PATH.parent / "f2a8c6d9e410_support_case_lifecycle.py").read_text()
     assert 'ENABLE ROW LEVEL SECURITY' in source
     assert 'FORCE ROW LEVEL SECURITY' in source
     assert 'agency_os_private.user_has_workspace_access' in source
-    assert 'REVOKE ALL ON TABLE public.support_cases FROM agency_os_worker' in source
+    assert 'REVOKE ALL ON TABLE public.{table} FROM agency_os_worker' in source
     assert 'REVOKE UPDATE, DELETE ON TABLE public.support_case_messages FROM agency_os_app' in source
     assert 'support_case_transition_guard' in source
     assert 'response_due_at' in source
