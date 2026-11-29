@@ -610,3 +610,124 @@ def test_audit_chain_verifier_detects_migrator_rewrite_after_disabling_append_on
             )
         for engine in engines.values():
             engine.dispose()
+
+
+def test_checkpoint_snapshot_requires_repeatable_read_transaction():
+    from app.audit_chain import read_audit_chain_checkpoint_snapshot
+
+    class Result:
+        def scalar_one(self):
+            return "read committed"
+
+    class Connection:
+        def in_transaction(self):
+            return True
+
+        def execute(self, statement, params=None):
+            return Result()
+
+    with pytest.raises(RuntimeError, match="REPEATABLE READ"):
+        read_audit_chain_checkpoint_snapshot(
+            Connection(), "org-synthetic-001", checkpoint_sequence=1
+        )
+
+
+def test_checkpoint_snapshot_requires_an_explicit_transaction():
+    from app.audit_chain import read_audit_chain_checkpoint_snapshot
+
+    class Connection:
+        def in_transaction(self):
+            return False
+
+    with pytest.raises(RuntimeError, match="active transaction"):
+        read_audit_chain_checkpoint_snapshot(
+            Connection(), "org-synthetic-001", checkpoint_sequence=1
+        )
+
+
+def test_checkpoint_snapshot_does_not_return_hash_for_invalid_local_chain(monkeypatch):
+    from app import audit_chain
+
+    class Result:
+        def scalar_one(self):
+            return "repeatable read"
+
+    class Connection:
+        def in_transaction(self):
+            return True
+
+        def execute(self, statement, params=None):
+            return Result()
+
+    monkeypatch.setattr(
+        audit_chain,
+        "verify_audit_chain",
+        lambda connection, org_id: {
+            "valid": False,
+            "org_id": org_id,
+            "head_sequence": 1,
+            "head_hash": "a" * 64,
+            "failures": [{"code": "EVENT_HASH_MISMATCH"}],
+        },
+    )
+
+    result = audit_chain.read_audit_chain_checkpoint_snapshot(
+        Connection(), "org-synthetic-001", checkpoint_sequence=1
+    )
+    assert result["status"] == "local_chain_invalid"
+    assert result["database_hash_at_checkpoint"] is None
+
+
+def test_checkpoint_snapshot_returns_verified_prefix_and_current_head(monkeypatch):
+    from app import audit_chain
+
+    class Result:
+        def __init__(self, value=None, row=None):
+            self.value = value
+            self.row = row
+
+        def scalar_one(self):
+            return self.value
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self.row
+
+    class Connection:
+        def in_transaction(self):
+            return True
+
+        def execute(self, statement, params=None):
+            sql = str(statement)
+            if "SHOW transaction_isolation" in sql:
+                return Result(value="repeatable read")
+            if "SELECT event_hash, serialization_version" in sql:
+                assert params == {"org_id": "org-synthetic-001", "sequence": 1}
+                return Result(row={
+                    "event_hash": bytes.fromhex("a" * 64),
+                    "serialization_version": 1,
+                })
+            raise AssertionError(f"Unexpected SQL in test: {sql}")
+
+    monkeypatch.setattr(
+        audit_chain,
+        "verify_audit_chain",
+        lambda connection, org_id: {
+            "valid": True,
+            "org_id": org_id,
+            "head_sequence": 3,
+            "head_hash": "b" * 64,
+            "failures": [],
+        },
+    )
+
+    result = audit_chain.read_audit_chain_checkpoint_snapshot(
+        Connection(), "org-synthetic-001", checkpoint_sequence=1
+    )
+    assert result["status"] == "snapshot_verified"
+    assert result["database_hash_at_checkpoint"] == "a" * 64
+    assert result["database_head_sequence"] == 3
+    assert result["database_head_hash"] == "b" * 64
+    assert result["database_serialization_version"] == 1
