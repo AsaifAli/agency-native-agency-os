@@ -97,6 +97,7 @@ def upgrade() -> None:
         op.execute("REVOKE ALL ON TABLE public.qa_issues FROM agency_os_worker")
         op.execute("GRANT SELECT, INSERT ON TABLE public.qa_issues TO agency_os_app")
         op.execute("REVOKE UPDATE, DELETE ON TABLE public.qa_issues FROM agency_os_app")
+        op.execute("REVOKE DELETE ON TABLE public.qa_issues FROM agency_os_app")
         op.execute("""
             GRANT UPDATE (
                 status, retest_evaluation_run_id, retest_evidence_trust,
