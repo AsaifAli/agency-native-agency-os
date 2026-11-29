@@ -1025,6 +1025,8 @@ def test_recovery_respects_limit(worker_context):
 def mock_worker_context(ctx):
     """Create a valid execution, then route it to the local mock runtime."""
     execution = create_worker_execution(ctx)
+    # create_execution leaves transaction ownership to its caller.
+    ctx["db"].commit()
 
     session_factory = sessionmaker(
         bind=ctx["db"].get_bind(),
@@ -2389,8 +2391,10 @@ def test_failed_managed_agent_attempt_usage_is_reconciled(worker_context):
 def test_processor_links_retried_attempt_to_existing_managed_agent_session(worker_context, monkeypatch):
     ctx = worker_context
     db = ctx["db"]
+    agent = db.get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    db.commit()
     execution = create_worker_execution(ctx, max_attempts=2)
-    execution.runtime = "claude_managed_agents"
     execution.attempt_count = 1
     execution.status = ExecutionStatus.queued
     previous_usage = {
@@ -2560,6 +2564,8 @@ def test_worker_uses_execution_pinned_agent_version_after_new_version_activates(
 
 
 def test_worker_stops_queued_execution_when_capability_is_revoked(worker_context, monkeypatch):
+    from app.workforce_models import WorkforceMember, WorkforceCapability
+
     ctx = worker_context
     db = ctx["db"]
     member = WorkforceMember(

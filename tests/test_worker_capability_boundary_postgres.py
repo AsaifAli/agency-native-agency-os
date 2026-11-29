@@ -95,7 +95,6 @@ def test_forged_workspace_gucs_do_not_authorize_worker_reads():
         # This CI database is disposable and each fixture uses a unique suffix.
         with Admin() as db:
             db.execute(text("DELETE FROM public.tasks WHERE org_id = :org"), {"org": org.id})
-            db.execute(text("DELETE FROM public.agents WHERE org_id = :org"), {"org": org.id})
             db.commit()
         worker_engine.dispose()
         admin_engine.dispose()
@@ -518,7 +517,7 @@ def test_worker_processor_completes_execution_end_to_end_with_capability(monkeyp
 def test_worker_public_table_grants_are_least_privilege():
     """Worker role has only the table operations required by its runtime paths."""
     expected_select = {
-        "agent_sessions", "agents", "delegations", "execution_attempts",
+        "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
         "executions", "lead_research_drafts", "machine_identities",
         "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",

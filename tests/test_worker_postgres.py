@@ -278,21 +278,9 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
                     cleanup.query(Task).filter(Task.id == task_id).delete(
                         synchronize_session=False
                     )
-                if agent_id:
-                    cleanup.query(Agent).filter(Agent.id == agent_id).delete(
-                        synchronize_session=False
-                    )
-                if workspace_id:
-                    cleanup.query(Workspace).filter(
-                        Workspace.id == workspace_id
-                    ).delete(synchronize_session=False)
-                if user_id:
-                    cleanup.query(User).filter(User.id == user_id).delete(
-                        synchronize_session=False
-                    )
-                cleanup.query(Organization).filter(
-                    Organization.id == org_id
-                ).delete(synchronize_session=False)
+                # Agent configuration versions are immutable and deliberately
+                # RESTRICT agent deletion. Keep the isolated org/workspace/agent
+                # fixture rows; the CI database is ephemeral and IDs are unique.
                 cleanup.commit()
             except Exception:
                 cleanup.rollback()

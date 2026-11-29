@@ -24,6 +24,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # the original migration remains an immutable historical baseline.
     expected.pop("workspace_grants")
     expected.pop("artifacts", None)  # introduced by the additive artifact metadata migration
+    expected.pop("agent_versions", None)  # introduced with its own scoped RLS policy
     # Outcome tables were introduced by a later additive migration; keep the
     # original tenant-RLS revision immutable.
     expected.pop("project_outcomes", None)

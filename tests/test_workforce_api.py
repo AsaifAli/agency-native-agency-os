@@ -12,7 +12,7 @@ from app.models import Approval, ApprovalStatus, Membership, Organization, Role,
 from app.action_policy import workforce_capability_resource_id, workforce_member_activation_resource_id, agent_version_resource_id
 from app.workforce_routes import router
 from app.workforce_service import initialize_workforce
-from app.agent_registry_service import ensure_initial_agent_version
+from app.agent_registry_service import ensure_initial_agent_version, create_agent_version, activate_agent_version
 from app.config import settings
 import app.domain_models  # noqa: F401 — register Revenue/Delivery tables before metadata.create_all
 import app.workforce_models  # noqa: F401
@@ -391,8 +391,33 @@ def test_founder_can_enable_capability_activate_execute_and_pause_member(app_cli
             department_key="ai_engineering_development",
         ).one()
         agent = db.get(Agent, member.agent_id)
-        agent.runtime = "mock"
-        agent.data_class = DataClass.synthetic
+        db.add(FounderAuthority(
+            org_id=i["org"].id, user_id=i["user"].id,
+            active=True, grant_source="test_fixture",
+        ))
+        db.flush()
+        mock_version = create_agent_version(
+            db,
+            org_id=i["org"].id,
+            workspace_id=i["workspace"].id,
+            agent_id=agent.id,
+            name=agent.name,
+            department=agent.department,
+            instructions=agent.instructions or "",
+            runtime="mock",
+            data_class=DataClass.synthetic,
+            runtime_config={},
+            change_reason="Use deterministic mock runtime in the test fixture",
+            created_by=i["user"].id,
+        )
+        activate_agent_version(
+            db,
+            org_id=i["org"].id,
+            workspace_id=i["workspace"].id,
+            agent_id=agent.id,
+            version_id=mock_version.id,
+            actor_user_id=i["user"].id,
+        )
         task = Task(
             org_id=i["org"].id, workspace_id=i["workspace"].id,
             title="Execute internal research", description="Synthetic-only",
@@ -1336,6 +1361,12 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
 
     db = client.factory()
     try:
+        db.add(FounderAuthority(
+            org_id=identity["org"].id,
+            user_id=identity["user"].id,
+            active=True,
+            grant_source="test_fixture",
+        ))
         agent = Agent(
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,
