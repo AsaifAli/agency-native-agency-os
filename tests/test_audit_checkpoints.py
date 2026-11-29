@@ -400,3 +400,29 @@ def test_database_checkpoint_verification_rejects_bad_signature_before_database_
     )
     assert result.status == "invalid_signature"
     assert result.checkpoint_matches is False
+
+
+def test_store_rejects_new_checkpoint_below_latest_org_sequence():
+    from app.audit_checkpoints import CheckpointMonotonicityError, sign_checkpoint
+
+    store = MemoryCheckpointStore()
+    latest_payload = payload(chain_sequence=50)
+    latest_signature = sign_checkpoint(latest_payload, FakeSigner(b"unit-test-only-secret"))
+    latest = SignedAuditCheckpoint(
+        payload=latest_payload,
+        signature=base64.urlsafe_b64encode(latest_signature).rstrip(b"=").decode("ascii"),
+    )
+    persist_checkpoint_idempotently(
+        store, latest, FakeVerifier(b"unit-test-only-secret")
+    )
+
+    stale_payload = payload(chain_sequence=49)
+    stale_signature = sign_checkpoint(stale_payload, FakeSigner(b"unit-test-only-secret"))
+    stale = SignedAuditCheckpoint(
+        payload=stale_payload,
+        signature=base64.urlsafe_b64encode(stale_signature).rstrip(b"=").decode("ascii"),
+    )
+    with pytest.raises(CheckpointMonotonicityError):
+        persist_checkpoint_idempotently(
+            store, stale, FakeVerifier(b"unit-test-only-secret")
+        )
