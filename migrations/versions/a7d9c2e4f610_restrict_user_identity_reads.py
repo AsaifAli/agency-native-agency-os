@@ -1,7 +1,7 @@
 """Restrict API identity reads to exact, narrow security-definer lookups.
 
 Revision ID: a7d9c2e4f610
-Revises: z6f1b3d8a2c5
+Revises: aa1b2c3d4e5f
 """
 from alembic import op
 
