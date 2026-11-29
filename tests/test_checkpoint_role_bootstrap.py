@@ -8,6 +8,7 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     bootstrap = (ROOT / "docker/postgres/01-roles.sh").read_text()
     compose = (ROOT / "docker-compose.yml").read_text()
     env_example = (ROOT / ".env.example").read_text()
+    test_init = (ROOT / "docker/postgres/test-init.sql").read_text()
 
     assert "POSTGRES_CHECKPOINT_PASSWORD" in bootstrap
     assert "agency_os_checkpoint_worker" in bootstrap
@@ -19,6 +20,9 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     assert "POSTGRES_CHECKPOINT_PASSWORD: ${POSTGRES_CHECKPOINT_PASSWORD:-}" in compose
     assert ': "${POSTGRES_CHECKPOINT_PASSWORD:?POSTGRES_CHECKPOINT_PASSWORD is required}"' in bootstrap
     assert "POSTGRES_CHECKPOINT_PASSWORD=" in env_example
+    assert "agency_os_checkpoint_worker" in test_init
+    assert "NOBYPASSRLS" in test_init
+    assert "NOINHERIT" in test_init
     assert "agency_os_checkpoint_worker" not in compose
 
 
