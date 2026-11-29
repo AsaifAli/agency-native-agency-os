@@ -2055,3 +2055,17 @@ def test_onboarding_rejection_frontend_sends_workspace_scope():
     source = (Path(__file__).parents[1] / "frontend/app/onboardings/page.tsx").read_text()
     assert "reject-activation?workspace_id=${encodeURIComponent(workspace)}" in source
 
+
+def test_onboarding_models_declare_composite_parent_scope_constraints():
+    onboarding_constraints = {constraint.name for constraint in ClientOnboarding.__table__.constraints}
+    assert "uq_client_onboardings_scope_id" in onboarding_constraints
+    assert "fk_onboardings_client_scope" in onboarding_constraints
+    assert "fk_onboardings_contract_scope" in onboarding_constraints
+    assert "fk_onboardings_project_scope" in onboarding_constraints
+    assert "fk_onboardings_approval_scope" in onboarding_constraints
+
+    checklist_constraints = {constraint.name for constraint in OnboardingChecklistItem.__table__.constraints}
+    assert "uq_onboarding_checklist_scope_id" in checklist_constraints
+    assert "fk_onboarding_checklist_parent_scope" in checklist_constraints
+
+
