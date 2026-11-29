@@ -2,14 +2,19 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "a1b2c3d4e5f6"
+revision = "b1c2d3e4f5a6"
 down_revision = ("z6f1b3d8a2c5", "b7d4c9a2e6f1")
 branch_labels = None
 depends_on = None
 
 
 def upgrade() -> None:
-    op.create_table(
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    table_exists = inspector.has_table("learning_candidates")
+
+    if not table_exists:
+        op.create_table(
         "learning_candidates",
         sa.Column("id", sa.String(36), primary_key=True),
         sa.Column("org_id", sa.String(36), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False),
@@ -33,10 +38,11 @@ def upgrade() -> None:
         sa.CheckConstraint("data_class IN ('synthetic','public','internal')", name="ck_learning_candidate_data_class"),
         sa.CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_learning_candidate_confidence"),
     )
-    op.create_index("ix_learning_candidates_org_id", "learning_candidates", ["org_id"])
-    op.create_index("ix_learning_candidates_workspace_id", "learning_candidates", ["workspace_id"])
-    op.create_index("ix_learning_candidate_scope_status", "learning_candidates", ["org_id", "workspace_id", "status", "created_at"])
-    if op.get_bind().dialect.name == "postgresql":
+        op.create_index("ix_learning_candidates_org_id", "learning_candidates", ["org_id"])
+        op.create_index("ix_learning_candidates_workspace_id", "learning_candidates", ["workspace_id"])
+        op.create_index("ix_learning_candidate_scope_status", "learning_candidates", ["org_id", "workspace_id", "status", "created_at"])
+
+    if bind.dialect.name == "postgresql":
         op.execute("ALTER TABLE public.learning_candidates ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.learning_candidates FORCE ROW LEVEL SECURITY")
         policy = """(
@@ -57,6 +63,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().dialect.name == "postgresql":
-        op.execute("DROP POLICY IF EXISTS tenant_isolation ON public.learning_candidates")
-    op.drop_table("learning_candidates")
+    raise RuntimeError(
+        "Unsafe downgrade refused: this compatibility migration may be adopting "
+        "a learning_candidates table created under the former duplicate revision ID."
+    )
