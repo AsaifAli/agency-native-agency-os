@@ -9,7 +9,7 @@ import hashlib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -1665,24 +1665,14 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         # audit evidence and principals remain, matching the neighboring
         # PostgreSQL capability tests' append-only audit retention convention.
         with Admin() as db:
-            if attempt_ids:
-                db.execute(text("""
-                    DELETE FROM public.red_team_scenario_attempts
-                    WHERE id = ANY(:ids)
-                """), {"ids": attempt_ids})
-            if assessment_ids:
-                db.execute(text("""
-                    DELETE FROM public.red_team_assessments
-                    WHERE id = ANY(:ids)
-                """), {"ids": assessment_ids})
-            if approval_ids:
-                db.execute(text("""
-                    DELETE FROM public.approvals WHERE id = ANY(:ids)
-                """), {"ids": approval_ids})
-            if project_ids:
-                db.execute(text("""
-                    DELETE FROM public.projects WHERE id = ANY(:ids)
-                """), {"ids": project_ids})
+            for row_id in attempt_ids:
+                db.execute(text("DELETE FROM public.red_team_scenario_attempts WHERE id = :id"), {"id": row_id})
+            for row_id in assessment_ids:
+                db.execute(text("DELETE FROM public.red_team_assessments WHERE id = :id"), {"id": row_id})
+            for row_id in approval_ids:
+                db.execute(text("DELETE FROM public.approvals WHERE id = :id"), {"id": row_id})
+            for row_id in project_ids:
+                db.execute(text("DELETE FROM public.projects WHERE id = :id"), {"id": row_id})
             db.commit()
         worker_engine.dispose()
         admin_engine.dispose()
