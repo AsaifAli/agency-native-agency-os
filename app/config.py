@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     outbox_dead_letter_warning_count: int = Field(default=1, ge=1, le=1000000)
     outbox_exhausted_pending_warning_count: int = Field(default=1, ge=1, le=1000000)
 
+    # Optional internal n8n delivery; disabled until network policy and synthetic
+    # acceptance tests are complete. The URL is fixed by server configuration.
+    n8n_webhook_enabled: bool = False
+    n8n_webhook_url: str = ""
+    n8n_webhook_secret: str | None = None
+    n8n_webhook_key_id: str = ""
+    n8n_webhook_timeout_seconds: int = Field(default=5, ge=1, le=30)
+
     # Claude Managed Agents is beta and remains opt-in. Keep credentials in
     # environment/secrets management; never place them in agent prompts.
     claude_managed_agents_enabled: bool = False
@@ -111,6 +119,28 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_retry_settings(self):
+        if self.n8n_webhook_enabled:
+            webhook = urlparse(self.n8n_webhook_url)
+            host = (webhook.hostname or "").lower().rstrip(".")
+            if (
+                webhook.scheme != "https" or not host
+                or webhook.username or webhook.password
+                or webhook.query or webhook.fragment
+                or webhook.port not in (None, 443)
+            ):
+                raise ValueError("N8N_WEBHOOK_URL must be a fixed HTTPS endpoint without credentials, query, fragment or non-standard port")
+            if host in {"localhost", "localhost.localdomain"} or host.endswith((".localhost", ".local", ".internal", ".test")):
+                raise ValueError("N8N_WEBHOOK_URL cannot target a local or internal host")
+            try:
+                address = ipaddress.ip_address(host)
+            except ValueError:
+                address = None
+            if address is not None and not address.is_global:
+                raise ValueError("N8N_WEBHOOK_URL cannot target a private or reserved IP")
+            if not self.n8n_webhook_secret or len(self.n8n_webhook_secret) < 32:
+                raise ValueError("N8N_WEBHOOK_SECRET must contain at least 32 characters")
+            if not self.n8n_webhook_key_id or len(self.n8n_webhook_key_id) > 64 or not self.n8n_webhook_key_id.replace("-", "").replace("_", "").isalnum():
+                raise ValueError("N8N_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
         if self.outbox_max_retry_seconds < self.outbox_base_retry_seconds:
             raise ValueError(
                 "OUTBOX_MAX_RETRY_SECONDS must be greater than or equal "
