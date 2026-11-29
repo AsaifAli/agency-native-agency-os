@@ -260,3 +260,57 @@ def test_attempt_heartbeat_failure_is_reported_to_processor(monkeypatch):
             evidence_storage=InMemoryPrivateObjectStorage(),
         )
     complete.assert_not_called()
+
+
+
+def test_processor_deletes_uncommitted_evidence_when_heartbeat_fails_after_write(monkeypatch):
+    capability = _capability()
+    receipt = SimpleNamespace(
+        artifact_id="00000000-0000-4000-8000-000000000003",
+        object_version="version-1",
+    )
+    storage = Mock()
+    storage.delete_private.return_value = True
+    complete = Mock()
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", Mock(return_value=capability))
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+    monkeypatch.setattr(red_team_processor, "write_red_team_evidence", Mock(return_value=receipt))
+
+    class FailingAfterEvidenceHeartbeat:
+        def __init__(self, **kwargs):
+            self.checks = 0
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def raise_if_failed(self):
+            self.checks += 1
+            if self.checks == 2:
+                raise RuntimeError("Red Team attempt lease heartbeat failed")
+
+    monkeypatch.setattr(
+        red_team_processor, "_AttemptLeaseHeartbeat",
+        FailingAfterEvidenceHeartbeat,
+    )
+    runners = _runner_registry(lambda context: ScenarioResult(
+        scenario_id=context.scenario.id, outcome="passed", passed=True,
+        evidence={"verified": True},
+    ))
+
+    with pytest.raises(RuntimeError, match="heartbeat"):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(_assessment()),
+            worker_id="worker-1", lease_seconds=30,
+            scenario_runners=runners, evidence_storage=storage,
+        )
+
+    storage.delete_private.assert_called_once_with(
+        org_id=capability.org_id,
+        workspace_id=capability.workspace_id,
+        artifact_id=receipt.artifact_id,
+        object_version=receipt.object_version,
+    )
+    complete.assert_not_called()
