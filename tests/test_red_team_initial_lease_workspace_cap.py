@@ -60,3 +60,45 @@ def test_initial_lease_workspace_cap_migration_is_worker_only_and_no_downgrade()
     migration.op = Operations
     with pytest.raises(RuntimeError, match="Unsafe downgrade refused"):
         migration.downgrade()
+
+
+def test_workspace_cap_restore_migration_executes_postgres_function_replacement():
+    migration_path = (
+        ROOT / "migrations" / "versions"
+        / "a3d5f7b9c1e3_red_team_claim_workspace_cap_restore.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "red_team_claim_workspace_cap_restore", migration_path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    class Dialect:
+        name = "postgresql"
+
+    class Bind:
+        dialect = Dialect()
+
+    class Operations:
+        def __init__(self):
+            self.executed = []
+
+        @staticmethod
+        def get_bind():
+            return Bind()
+
+        def execute(self, statement):
+            self.executed.append(statement)
+
+    operations = Operations()
+    migration.op = operations
+    migration.upgrade()
+
+    sql = "\\n".join(operations.executed)
+    assert "CREATE OR REPLACE FUNCTION agency_os_private.claim_red_team_attempt" in sql
+    assert "lease_deadline := LEAST(" in sql
+    assert "active_context.workspace_expires_at" in sql
+    assert "OWNER TO agency_os_migrator" in sql
+    assert "REVOKE ALL ON FUNCTION" in sql
+    assert "GRANT EXECUTE ON FUNCTION" in sql
+    assert "TO agency_os_worker" in sql
