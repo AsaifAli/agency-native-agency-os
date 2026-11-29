@@ -8,6 +8,7 @@ import base64
 import pytest
 
 from app.audit_checkpoint_worker import (
+    CheckpointLeaseHeartbeat,
     CheckpointLeaseLost,
     process_one_audit_checkpoint,
 )
@@ -244,3 +245,46 @@ def test_checkpoint_heartbeat_marks_a_rejected_renewal_as_lease_loss():
     assert heartbeat.renew_once() is False
     with pytest.raises(CheckpointLeaseLost):
         heartbeat.assert_healthy()
+
+
+def test_checkpoint_worker_rejects_snapshot_when_checkpoint_is_not_latest_verified_head():
+    database = FakeDatabase(snapshot={
+        "org_id": "org-synthetic-1",
+        "checkpoint_sequence": 105,
+        "checkpoint_hash": b"h" * 32,
+        "head_sequence": 106,
+        "head_hash": b"x" * 32,
+        "serialization_version": 1,
+        "chain_valid": True,
+        "event_created_at": datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc),
+    })
+    deps = dependencies(database)
+
+    with pytest.raises(ValueError, match="latest verified head"):
+        process_one_audit_checkpoint(worker_id="checkpoint-worker-1", **deps)
+
+    assert deps["signer"].calls == 0
+    assert deps["store"].records == {}
+    assert database.complete_calls == []
+
+
+def test_checkpoint_worker_rejects_snapshot_when_prefix_and_head_hashes_disagree():
+    database = FakeDatabase(snapshot={
+        "org_id": "org-synthetic-1",
+        "checkpoint_sequence": 105,
+        "checkpoint_hash": b"c" * 32,
+        "head_sequence": 105,
+        "head_hash": b"h" * 32,
+        "serialization_version": 1,
+        "chain_valid": True,
+        "event_created_at": datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc),
+    })
+    deps = dependencies(database)
+
+    with pytest.raises(ValueError, match="latest verified head"):
+        process_one_audit_checkpoint(worker_id="checkpoint-worker-1", **deps)
+
+    assert deps["signer"].calls == 0
+    assert deps["store"].records == {}
+    assert database.complete_calls == []
+
