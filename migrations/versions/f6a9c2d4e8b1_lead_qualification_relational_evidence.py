@@ -169,7 +169,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE TRIGGER lead_research_records_append_only
-        BEFORE UPDATE ON public.lead_research_records
+        BEFORE UPDATE OR DELETE ON public.lead_research_records
         FOR EACH ROW EXECUTE FUNCTION agency_os_private.reject_lead_research_update()
     """)
     op.execute("""
@@ -203,6 +203,23 @@ def upgrade() -> None:
         GRANT SELECT, INSERT ON TABLE public.lead_qualification_evidence
         TO agency_os_app
     """)
+    op.execute("""
+        CREATE OR REPLACE FUNCTION agency_os_private.reject_lead_qualification_evidence_mutation()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, public
+        AS $function$
+        BEGIN
+            RAISE EXCEPTION 'lead qualification evidence is append-only'
+                USING ERRCODE = '23514';
+        END;
+        $function$
+    """)
+    op.execute("""
+        CREATE TRIGGER lead_qualification_evidence_append_only
+        BEFORE UPDATE OR DELETE ON public.lead_qualification_evidence
+        FOR EACH ROW EXECUTE FUNCTION agency_os_private.reject_lead_qualification_evidence_mutation()
+    """)
 
 
 def downgrade() -> None:
@@ -222,6 +239,13 @@ def downgrade() -> None:
         op.execute(
             "DROP TRIGGER IF EXISTS lead_research_records_append_only "
             "ON public.lead_research_records"
+        )
+        op.execute(
+            "DROP TRIGGER IF EXISTS lead_qualification_evidence_append_only "
+            "ON public.lead_qualification_evidence"
+        )
+        op.execute(
+            "DROP FUNCTION IF EXISTS agency_os_private.reject_lead_qualification_evidence_mutation()"
         )
         op.execute(
             "DROP FUNCTION IF EXISTS agency_os_private.reject_lead_research_update()"
