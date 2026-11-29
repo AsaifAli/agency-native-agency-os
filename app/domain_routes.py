@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_principal, has_founder_authority, require_membership, require_role, require_founder_authority, require_workspace_access_from_context, Principal
@@ -446,6 +446,90 @@ def review_outreach_draft(
     db.commit()
     db.refresh(item)
     return item
+
+
+@router.get("/revenue/pipeline-summary")
+def revenue_pipeline_summary(
+    org_id: str,
+    workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    """Workspace-scoped, read-only pipeline metrics; amounts remain separated by currency."""
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+
+    lead_rows = (
+        db.query(Lead.stage, Lead.source, func.count(Lead.id))
+        .filter(Lead.org_id == org_id, Lead.workspace_id == workspace_id)
+        .group_by(Lead.stage, Lead.source)
+        .all()
+    )
+    leads_by_stage = {}
+    leads_by_source = {}
+    total_leads = 0
+    converted_leads = 0
+    for stage, source, count in lead_rows:
+        count = int(count)
+        total_leads += count
+        if stage == "converted":
+            converted_leads += count
+        leads_by_stage[stage] = leads_by_stage.get(stage, 0) + count
+        source_key = source.strip() or "unspecified"
+        leads_by_source[source_key] = leads_by_source.get(source_key, 0) + count
+
+    opportunity_rows = (
+        db.query(
+            Opportunity.currency,
+            Opportunity.stage,
+            func.count(Opportunity.id),
+            func.coalesce(func.sum(Opportunity.amount_minor), 0),
+            func.coalesce(func.sum(Opportunity.amount_minor * Opportunity.probability), 0),
+        )
+        .filter(Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id)
+        .group_by(Opportunity.currency, Opportunity.stage)
+        .all()
+    )
+    by_currency = {}
+    total_opportunities = 0
+    won_opportunities = 0
+    lost_opportunities = 0
+    for currency, stage, count, amount_minor, weighted_numerator in opportunity_rows:
+        count, amount_minor, weighted_numerator = int(count), int(amount_minor), int(weighted_numerator)
+        total_opportunities += count
+        if stage == "won":
+            won_opportunities += count
+        elif stage == "lost":
+            lost_opportunities += count
+        bucket = by_currency.setdefault(currency, {
+            "open_pipeline_minor": 0,
+            "weighted_open_pipeline_minor": 0,
+            "won_amount_minor": 0,
+            "lost_amount_minor": 0,
+        })
+        if stage in {"won", "lost"}:
+            bucket["won_amount_minor" if stage == "won" else "lost_amount_minor"] += amount_minor
+        else:
+            bucket["open_pipeline_minor"] += amount_minor
+            bucket["weighted_open_pipeline_minor"] += weighted_numerator // 100
+
+    closed_opportunities = won_opportunities + lost_opportunities
+    return {
+        "workspace_id": workspace_id,
+        "leads": {
+            "total": total_leads,
+            "converted": converted_leads,
+            "conversion_rate_percent": round(converted_leads * 100 / total_leads, 2) if total_leads else 0.0,
+            "by_stage": leads_by_stage,
+            "by_source": leads_by_source,
+        },
+        "opportunities": {
+            "total": total_opportunities,
+            "won": won_opportunities,
+            "lost": lost_opportunities,
+            "closed_win_rate_percent": round(won_opportunities * 100 / closed_opportunities, 2) if closed_opportunities else 0.0,
+            "by_currency": by_currency,
+        },
+    }
 
 
 @router.get("/opportunities", response_model=list[OpportunityOut])
