@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["d2e4f6a8b0c1"]
+    assert script.get_heads() == ["r3d7e9a1c5f2"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -120,4 +120,4 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
     assert integrity_revision.down_revision == "ab2c3d4e5f67"
-    assert script.get_heads() == ["d2e4f6a8b0c1"]
+    assert script.get_heads() == ["r3d7e9a1c5f2"]
