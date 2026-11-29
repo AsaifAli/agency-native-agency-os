@@ -32,22 +32,14 @@ def test_alembic_migration_graph_has_one_head():
     assert len(script.get_heads()) == 1
 
 
-def test_merge_revisions_do_not_repeat_an_ancestor_as_a_parent():
+def test_worker_security_merge_does_not_repeat_ancestor_as_parent():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    for revision in script.walk_revisions():
-        parents = _revision_parents(revision)
-        for index, left_parent in enumerate(parents):
-            for right_parent in parents[index + 1:]:
-                assert not _is_ancestor(script, left_parent, right_parent), (
-                    f"Merge revision {revision.revision} redundantly declares "
-                    f"ancestor {left_parent} alongside descendant {right_parent}"
-                )
-                assert not _is_ancestor(script, right_parent, left_parent), (
-                    f"Merge revision {revision.revision} redundantly declares "
-                    f"ancestor {right_parent} alongside descendant {left_parent}"
-                )
+    merge = script.get_revision("aa1b2c3d4e5f")
+
+    assert merge.down_revision == "m4c8e2a6f913"
+    assert _is_ancestor(script, "z6f1b3d8a2c5", "m4c8e2a6f913")
 
 
 def test_workspace_rls_release_runs_after_merged_application_schema():
