@@ -59,7 +59,7 @@ def get_principal(
             # Only tokens explicitly marked by the dev-token endpoint bypass the
             # persistent browser-session ledger. Production never accepts this.
             email = _decode_token(token)
-            user = db.query(User).filter(User.email == email, User.active.is_(True)).first()
+            user = get_user_by_email(db, email)
         else:
             browser_session = authenticate_browser_session(db, token)
             user = get_user_by_id(db, browser_session.user_id)
