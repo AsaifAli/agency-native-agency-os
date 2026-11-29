@@ -147,7 +147,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations", "qa_issues", "support_cases", "support_case_messages",
+        "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
