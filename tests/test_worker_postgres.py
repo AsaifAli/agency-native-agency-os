@@ -1430,6 +1430,121 @@ def test_postgres_outbox_heartbeat_renews_lease_during_long_handler():
         engine.dispose()
 
 
+def test_postgres_concurrent_consumer_redelivery_applies_one_side_effect():
+    """Two concurrent deliveries of one event key must persist one consumer effect."""
+    database_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set AGENCY_OS_TEST_DATABASE_URL to run PostgreSQL consumer idempotency test")
+
+    parsed_url = make_url(database_url)
+    assert parsed_url.get_backend_name() == "postgresql"
+    assert parsed_url.database == "agency_os_worker_test", (
+        "Safety check: this test may only use agency_os_worker_test"
+    )
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    suffix = uuid.uuid4().hex[:12]
+    effect_table = f"agency_os_test_outbox_concurrent_effect_{suffix}"
+    org_id = workspace_id = event_id = None
+    idempotency_key = f"outbox-concurrent-consumer-{suffix}"
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                f'CREATE TABLE "{effect_table}" ('
+                "idempotency_key TEXT PRIMARY KEY, effect TEXT NOT NULL)"
+            ))
+
+        setup = Session()
+        try:
+            org = Organization(name=f"Outbox Concurrent Consumer {suffix}")
+            setup.add(org)
+            setup.flush()
+            workspace = Workspace(
+                id=f"outbox-concurrent-{suffix}",
+                org_id=org.id,
+                name="Outbox Concurrent Consumer Workspace",
+            )
+            setup.add(workspace)
+            setup.flush()
+            event = OutboxEvent(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                event_type=f"test.postgres.outbox.concurrent-consumer.{suffix}",
+                schema_version=1,
+                aggregate_type="test",
+                aggregate_id=f"aggregate-{suffix}",
+                idempotency_key=idempotency_key,
+                payload={"synthetic": True},
+            )
+            setup.add(event)
+            setup.flush()
+            org_id, workspace_id, event_id = org.id, workspace.id, event.id
+            setup.commit()
+        finally:
+            setup.close()
+
+        barrier = Barrier(2)
+
+        def apply_consumer_effect(effect: str) -> int:
+            with engine.begin() as connection:
+                barrier.wait(timeout=10)
+                result = connection.execute(
+                    text(
+                        f'INSERT INTO "{effect_table}" '
+                        "(idempotency_key, effect) VALUES (:key, :effect) "
+                        "ON CONFLICT (idempotency_key) DO NOTHING"
+                    ),
+                    {"key": idempotency_key, "effect": effect},
+                )
+                return result.rowcount
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            inserted = list(pool.map(apply_consumer_effect, ("consumer-a", "consumer-b")))
+
+        assert sorted(inserted) == [0, 1]
+        with engine.connect() as connection:
+            receipt = connection.execute(
+                text(
+                    f'SELECT idempotency_key, effect FROM "{effect_table}" '
+                    "WHERE idempotency_key = :key"
+                ),
+                {"key": idempotency_key},
+            ).one()
+            receipt_count = connection.execute(
+                text(f'SELECT count(*) FROM "{effect_table}"')
+            ).scalar_one()
+
+        assert receipt_count == 1
+        assert receipt.idempotency_key == idempotency_key
+        assert receipt.effect in {"consumer-a", "consumer-b"}
+    finally:
+        if org_id is not None:
+            cleanup = Session()
+            try:
+                if event_id:
+                    cleanup.query(OutboxEvent).filter_by(id=event_id).delete(
+                        synchronize_session=False
+                    )
+                if workspace_id:
+                    cleanup.query(Workspace).filter_by(id=workspace_id).delete(
+                        synchronize_session=False
+                    )
+                cleanup.query(Organization).filter_by(id=org_id).delete(
+                    synchronize_session=False
+                )
+                cleanup.commit()
+            except Exception:
+                cleanup.rollback()
+                raise
+            finally:
+                cleanup.close()
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP TABLE IF EXISTS "{effect_table}"'))
+        engine.dispose()
+
+
 def test_postgres_outbox_process_crash_after_claim_before_handler():
     """A committed claim with no handler start is recoverable after process death."""
     database_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
