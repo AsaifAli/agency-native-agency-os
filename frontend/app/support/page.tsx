@@ -11,11 +11,14 @@ type Contract = {
 type SupportCase = {
   id: string; workspace_id: string; client_id: string; contract_id: string;
   project_id: string | null; task_id: string | null; title: string; description: string;
-  category: string; priority: string; status: string; response_sla_hours: number | null;
+  category: string; priority: string; status: string; assigned_to_user_id: string | null;
+  response_sla_hours: number | null;
   response_due_at: string | null; first_response_at: string | null;
   resolved_at: string | null; closed_at: string | null; resolution_note: string;
   created_at: string; updated_at: string;
 };
+type SupportAssignee = { id: string; display_name: string; role: string };
+
 type CaseMessage = {
   id: string; case_id: string; kind: string; body: string;
   delivery_status: string; external_reference: string | null;
@@ -50,6 +53,7 @@ export default function SupportPage() {
   const [workspace, setWorkspace] = useState("");
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [cases, setCases] = useState<SupportCase[]>([]);
+  const [assignees, setAssignees] = useState<SupportAssignee[]>([]);
   const [selected, setSelected] = useState("");
   const [messages, setMessages] = useState<CaseMessage[]>([]);
   const [history, setHistory] = useState<HistoryEvent[]>([]);
@@ -108,6 +112,7 @@ export default function SupportPage() {
     let active = true;
     setCases([]);
     setContracts([]);
+    setAssignees([]);
     setSelected("");
     setMessages([]);
     setLoading(true);
@@ -115,10 +120,12 @@ export default function SupportPage() {
     Promise.all([
       api<Contract[]>(`/v1/orgs/${orgId()}/operations/contracts?workspace_id=${encodeURIComponent(workspace)}&status=executed`),
       api<SupportCase[]>(`/v1/orgs/${orgId()}/operations/support-cases?workspace_id=${encodeURIComponent(workspace)}`),
-    ]).then(([contractRows, caseRows]) => {
+      api<SupportAssignee[]>(`/v1/orgs/${orgId()}/operations/support-cases/assignees?workspace_id=${encodeURIComponent(workspace)}`),
+    ]).then(([contractRows, caseRows, assigneeRows]) => {
       if (!active) return;
       setContracts(contractRows);
       setCases(caseRows);
+      setAssignees(assigneeRows);
       setContractId(contractRows[0]?.id || "");
     }).catch(e => {
       if (active) setError((e as Error).message);
@@ -143,6 +150,19 @@ export default function SupportPage() {
       setTitle(""); setDescription("");
       await loadCases();
       setSelected(item.id);
+    } catch (e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  }
+
+  async function assignCase(assigneeUserId: string) {
+    if (!selected) return;
+    setSaving(true); setError("");
+    try {
+      await api<SupportCase>(`/v1/orgs/${orgId()}/operations/support-cases/${selected}/assignee`, {
+        method: "PATCH",
+        body: JSON.stringify({ workspace_id: workspace, assignee_user_id: assigneeUserId || null }),
+      });
+      await loadCases();
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
@@ -256,7 +276,7 @@ export default function SupportPage() {
                   <span className="activity-dot" />
                   <span style={{ display: "grid", minWidth: 0, flex: 1 }}>
                     <strong>{item.title}</strong>
-                    <span className="activity-meta">{item.category} · {item.priority} · {item.status}</span>
+                    <span className="activity-meta">{item.category} · {item.priority} · {item.status} · {assignees.find(person => person.id === item.assigned_to_user_id)?.display_name || "Unassigned"}</span>
                     <span className="activity-meta">Response due {date(item.response_due_at)} {item.response_sla_hours ? `· ${item.response_sla_hours}h elapsed SLA` : "· No response SLA in contract"}</span>
                   </span>
                   {isOverdue(item) && <span className="status rejected">Overdue</span>}
@@ -274,6 +294,14 @@ export default function SupportPage() {
                 <span className="status">{activeCase.status}</span>
               </div>
               <p>{activeCase.description}</p>
+              <div className="form-grid">
+                <label className="field-label">Assigned owner
+                  <select className="field" value={activeCase.assigned_to_user_id || ""} onChange={e => void assignCase(e.target.value)} disabled={saving}>
+                    <option value="">Unassigned</option>
+                    {assignees.map(person => <option key={person.id} value={person.id}>{person.display_name} · {person.role}</option>)}
+                  </select>
+                </label>
+              </div>
               <div className="two-col">
                 <div><span className="activity-meta">Priority</span><strong>{activeCase.priority}</strong></div>
                 <div><span className="activity-meta">Response SLA</span><strong>{activeCase.response_sla_hours ? `${activeCase.response_sla_hours} elapsed hours` : "Not specified"}</strong></div>
