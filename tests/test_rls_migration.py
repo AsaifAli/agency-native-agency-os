@@ -614,7 +614,10 @@ def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_f
     function_start = source.index(
         "CREATE OR REPLACE FUNCTION agency_os_private.user_has_founder_authority"
     )
-    function_end = source.index("$function$", function_start) + len("$function$")
+    function_open = source.index("$function$", function_start)
+    function_end = source.index(
+        "$function$", function_open + len("$function$")
+    ) + len("$function$")
     definer_function = source[function_start:function_end]
     policy_definitions = source[function_end:]
     assert "public.founder_authorities" in definer_function
