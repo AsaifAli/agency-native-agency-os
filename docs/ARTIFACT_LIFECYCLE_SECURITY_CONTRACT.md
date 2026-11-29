@@ -1,6 +1,6 @@
 # Artifact Lifecycle Security Contract
 
-Status: design contract; not an implementation or production-readiness claim.
+Status: partially implemented contract. The artifact model/database now require exact object-version-bound scan evidence before `available`, and a strict scan-result validator is present. Private object storage, upload transport, scanner integration, extraction, deletion workers and production readiness are not implemented or claimed.
 Scope: workspace-owned files used by Revenue and Delivery workflows. Public website intake remains a separate, signed lead-only integration and does not accept file uploads.
 
 ## 1. Security invariants
@@ -10,7 +10,7 @@ Scope: workspace-owned files used by Revenue and Delivery workflows. Public webs
 3. No bytes are downloadable, extractable, indexable, or visible to an agent until the artifact is in the `available` state and the requesting principal is authorized at request time.
 4. Every operation is bound to a server-resolved organization and workspace. A caller cannot select or override tenant identity.
 5. Thread-scoped artifacts are disabled until an OS-owned thread registry can prove the composite ownership relation (org, workspace, thread). Workspace RLS is not a substitute for thread authorization.
-6. Scanner and extractor outputs are untrusted. Scanner results must identify the exact object digest scanned; extraction output must pass Data Protection Gateway checks before persistence or downstream use.
+6. Scanner and extractor outputs are untrusted. Scanner results must identify the exact object version, SHA-256 digest and byte count scanned; extraction output must pass Data Protection Gateway checks before persistence or downstream use.
 7. Storage and scanner credentials remain server-side, least-privileged, bucket-scoped where supported, and unavailable to browser clients, agents, Cowork, and Claude Code.
 8. No local-disk or public-bucket fallback is permitted.
 9. All asynchronous operations are durable, idempotent, bounded, auditable, recoverable, and workspace-scoped.
@@ -40,7 +40,7 @@ Permitted transitions:
 | initiated | failed | Upload expired, invalid, or irrecoverably failed; no readable object |
 | quarantined | scanning | Worker claims a durable scan operation with a valid lease |
 | quarantined | rejected | Policy rejects file before scan; object remains inaccessible pending cleanup |
-| scanning | available | Scanner returns explicit clean verdict for matching object key, version (if available), size, SHA-256; OS verifies result and records scanner identity/version |
+| scanning | available | Scanner returns explicit clean verdict for the exact object key/version, byte count and SHA-256; OS verifies all values match persisted artifact metadata and records scanner identity/version |
 | scanning | rejected | Malware, unsupported content, parser bomb indicator, or non-clean scanner verdict |
 | scanning | quarantined | Transient scanner/provider failure; retry operation remains durable and bounded |
 | scanning | failed | Retry budget exhausted or integrity cannot be established |
@@ -51,7 +51,7 @@ Permitted transitions:
 
 No transition may be authorized solely by an agent, a scanner callback, or an object-storage event. Provider events are hints; the worker must independently resolve and verify the OS operation.
 
-State transitions should be implemented in a dedicated service with row locking or compare-and-swap version checks. Add an optimistic `version` integer to artifact metadata or equivalent operation sequencing so stale workers cannot overwrite newer state. Enforce critical invariants in PostgreSQL as well as application code.
+State transitions should be implemented in a dedicated service with row locking or compare-and-swap version checks. An optimistic `version` integer and `legal_hold` flag now exist in artifact metadata; transition services must increment/check the version and enforce legal holds before deletion. Enforce critical invariants in PostgreSQL as well as application code.
 
 ## 4. Durable operations and idempotency
 
@@ -87,7 +87,7 @@ Incomplete multipart uploads must have bounded expiry and a scheduled abort/reco
 
 - Scanner receives only a private quarantine object reference through a server-side adapter.
 - Scanner access is read-only and limited to quarantine objects; it cannot read other workspaces or write to the clean area.
-- The scan operation binds artifact ID, object key, object version (if available), SHA-256 and byte count.
+- The scan operation binds artifact ID, object key, exact object version, SHA-256 and byte count. The current database constraint requires a non-null object version for any artifact marked `available`.
 - Persist scanner vendor/name, engine version, signature/database version if exposed, verdict, timestamps, and sanitized failure code.
 - Accept only an explicit clean verdict for the same digest and size. Unknown, malformed, timed-out, unavailable, partial, or mismatched results are not clean.
 - Scanner callback endpoints, if used, require authenticated signatures, replay protection, idempotency, and server-side result lookup. Do not trust callback-supplied tenant IDs.
