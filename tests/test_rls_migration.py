@@ -433,11 +433,11 @@ def test_support_case_escalation_migration_restricts_and_guards_escalation_write
 
 
 def test_artifact_machine_rls_excludes_worker_and_explicitly_revokes_worker_table_access():
-    path = PATH.with_name("f0a1b2c3d4e5_artifact_metadata.py")
+    path = PATH.with_name("f4c0e2a6b8d1_artifact_worker_access_guard.py")
     source = path.read_text()
-
-    # Human access must remain exact-workspace scoped. The machine branch is
-    # separate and must never authorize the dedicated worker login via GUCs.
+    original = PATH.with_name("f0a1b2c3d4e5_artifact_metadata.py").read_text()
+    assert "agency_os_private.user_has_workspace_access" in original
     assert "agency_os_private.user_has_workspace_access" in source
     assert "session_user <> 'agency_os_worker'" in source
-    assert "REVOKE ALL ON TABLE public.artifacts FROM agency_os_worker" in source
+    assert "REVOKE ALL ON TABLE public.artifacts FROM PUBLIC, agency_os_worker" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
