@@ -131,3 +131,16 @@ A requirement revision invalidates any verification claim associated with an ear
 - No production deployment or production migration.
 - No external provider, email, telephony or automation activation.
 - No changes to existing project, task, QA or evaluation lifecycle semantics.
+
+
+## Repository integration notes verified against main (2026-11-29)
+
+- The current migration graph test asserts exactly one Alembic head: `d2e4f6a8b0c1`. A P3.1 migration must use this as its parent only after rechecking the head at implementation time.
+- `migrations/env.py` imports `app.domain_models` and `app.models` before exposing `Base.metadata`; adding a model in a new module requires explicitly importing that module there.
+- `app.db.REQUIRED_RLS_TABLES` is a closed inventory. Any new tenant table must be added there and covered by the model-inventory test.
+- Existing QA route pattern is in `app/qa_routes.py`: `_authorize` enforces membership, role and workspace grant; project/task references are independently loaded with org/workspace filters; user-authored text passes through `sanitize_text`; audit events are written before commit.
+- Existing migration graph regression is `tests/test_migration_graph.py`; model inventory regression is `tests/test_rls_model_inventory.py`; QA API fixture pattern is `tests/test_qa_api.py`; PostgreSQL RLS fixture pattern is `tests/test_outcome_rls_postgres.py`.
+- `EvaluationRun.evidence_trust` currently defaults to `self_reported`; the migration `x4c8d1e6f902` explicitly documents that ordinary API runs are not trusted runner attestations. P3.1 must preserve that boundary.
+- The current main branch has a dedicated artifact-evidence migration whose downgrade intentionally refuses to discard integrity metadata. Requirement revision history should follow the same fail-safe posture rather than silently discarding history.
+
+These are integration findings, not an implementation claim. No P3.1 migration or runtime code is included in this commit.
