@@ -679,15 +679,15 @@ def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payload
         assert "payload" not in snapshot.keys()
         assert "event_type" not in snapshot.keys()
 
-        # Altering the source audit event without updating its immutable chain
-        # entry must make the verification RPC fail closed.
+        # Corrupting the private ledger hash must make the verification
+        # RPC fail closed even when the source audit event is unchanged.
         with admin.begin() as connection:
             connection.execute(text("""
-                UPDATE public.audit_events
-                   SET payload = CAST(:payload AS json)
-                 WHERE id = :audit_id
+                UPDATE agency_os_private.audit_event_chain
+                   SET event_hash = :tampered_hash
+                 WHERE event_id = :audit_id
             """), {
-                "payload": '{"synthetic":false}',
+                "tampered_hash": bytes(32),
                 "audit_id": audit_id,
             })
 
