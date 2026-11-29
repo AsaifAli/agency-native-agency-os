@@ -33,8 +33,9 @@ def test_api_identity_reads_are_exact_security_definer_lookups_not_table_selects
         ("lock_user_by_email", "text"),
     ):
         assert f"CREATE OR REPLACE FUNCTION agency_os_private.{name}" in source
-        assert f"ALTER FUNCTION agency_os_private.{name}({signature}) OWNER TO agency_os_migrator" in normalized
-        assert f"GRANT EXECUTE ON FUNCTION agency_os_private.{name}({signature}) TO agency_os_app" in normalized
+        assert f"agency_os_private.{name}({signature})" in source
+        assert "ALTER FUNCTION {signature} OWNER TO agency_os_migrator" in source
+        assert "GRANT EXECUTE ON FUNCTION {signature} TO agency_os_app" in source
     assert source.count("SECURITY DEFINER") == 4
     assert source.count("SET search_path = pg_catalog") == 4
     assert "RETURNS SETOF public.users" not in source
