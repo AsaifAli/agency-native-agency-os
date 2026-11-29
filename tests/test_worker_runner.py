@@ -155,6 +155,9 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     # The dispatcher has its own lease/ack/retry tests and needs a real DB session.
     monkeypatch.setattr(runner, "dispatch_outbox_batch", Mock(return_value=(0, 0, 0)))
 
+    red_team_processed = Mock(return_value=1)
+    monkeypatch.setattr(runner, "_run_red_team_attempts", red_team_processed)
+
     stop_event = StopAfterWait()
     processor = Mock(return_value=None)
 
@@ -173,6 +176,11 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     promote.assert_called_once()
     recover.assert_called_once()
     red_team_recovery.assert_called_once()
+    red_team_processed.assert_called_once()
+    assert red_team_processed.call_args.kwargs == {
+        "worker_id": "test-worker", "batch_size": 10,
+    }
+    assert red_team_processed.call_args.args[0] is not None
     processor.assert_called_once_with(
         worker_id="test-worker",
         lease_seconds=60,
@@ -501,3 +509,17 @@ def test_worker_stops_starting_maintenance_stages_after_shutdown(monkeypatch):
     provider_usage.assert_not_called()
     browser_retention.assert_not_called()
     release.assert_called_once()
+
+
+def test_run_red_team_attempts_is_bounded_and_stops_when_queue_is_empty(monkeypatch):
+    processor = Mock(side_effect=[True, True, False])
+    monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
+    factory = Mock()
+
+    assert runner._run_red_team_attempts(
+        factory, worker_id="worker-1", batch_size=50,
+    ) == 2
+    assert processor.call_count == 3
+    assert all(call.kwargs["session_factory"] is factory for call in processor.call_args_list)
+    assert all(call.kwargs["worker_id"] == "worker-1" for call in processor.call_args_list)
+    assert all(call.kwargs["lease_seconds"] <= 300 for call in processor.call_args_list)
