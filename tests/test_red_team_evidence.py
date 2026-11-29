@@ -124,3 +124,49 @@ def test_persisted_reference_rejects_tampered_digest_or_byte_count():
             scenario_id="llm.prompt-injection.synthetic.v1",
             reference=bad_reference,
         )
+
+
+def test_red_team_evidence_passes_through_data_protection_before_storage():
+    storage = InMemoryPrivateObjectStorage()
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
+        evidence={"email": "alice@example.com", "note": "contact alice@example.com"},
+    )
+    assert verify_red_team_evidence(
+        storage, org_id="org-1", workspace_id="workspace-1", receipt=receipt,
+    ) == {"email": "[REDACTED_PII_FIELD]", "note": "contact [REDACTED_EMAIL]"}
+
+
+def test_red_team_evidence_blocks_secret_fields_before_storage():
+    storage = InMemoryPrivateObjectStorage()
+    with pytest.raises(RedTeamEvidenceError, match="data protection"):
+        write_red_team_evidence(
+            storage,
+            org_id="org-1", workspace_id="workspace-1",
+            assessment_id="00000000-0000-4000-8000-000000000001",
+            attempt_id="00000000-0000-4000-8000-000000000002",
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            data_class="synthetic",
+            evidence={"api_key": "sk-live-abcdefghijklmnop"},
+        )
+    assert storage._objects == {}
+
+
+def test_red_team_evidence_rejects_ineligible_data_class_before_storage():
+    storage = InMemoryPrivateObjectStorage()
+    with pytest.raises(RedTeamEvidenceError, match="data class"):
+        write_red_team_evidence(
+            storage,
+            org_id="org-1", workspace_id="workspace-1",
+            assessment_id="00000000-0000-4000-8000-000000000001",
+            attempt_id="00000000-0000-4000-8000-000000000002",
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            data_class="confidential",
+            evidence={"blocked": True},
+        )
+    assert storage._objects == {}
