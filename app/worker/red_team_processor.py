@@ -12,7 +12,7 @@ from typing import Callable, Mapping
 from sqlalchemy.orm import Session
 
 from app.artifact_storage import PrivateObjectStorage
-from app.red_team_engine import AssessmentScope, Runner, execute_assessment
+from app.red_team_engine import AssessmentScope, Runner, execute_assessment, list_scenarios
 from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.red_team_models import RedTeamAssessment
 from app.worker_service import (
@@ -23,6 +23,7 @@ from app.worker_service import (
 
 SessionFactory = Callable[[], Session]
 SCENARIO_RUNNERS = MappingProxyType({})
+_REQUIRED_SCENARIO_IDS = frozenset(scenario.id for scenario in list_scenarios())
 
 
 def _load_authorized_scope(
@@ -69,17 +70,20 @@ def process_one_red_team_attempt(
     scenario_runners: Mapping[str, Runner] | None = None,
     evidence_storage: PrivateObjectStorage | None = None,
 ) -> bool:
-    """Process one attempt only when reviewed scenario adapters are registered.
+    """Process one attempt only when every built-in scenario is supported.
 
-    An empty registry is a hard no-op, preserving queued attempts and their
-    retry budget. Claim and completion use separate transactions so no
-    database transaction is held while an adapter executes.
+    An empty or partial registry is a hard no-op, preserving queued attempts
+    and their retry budget. Claim and completion use separate transactions so
+    no database transaction is held while an adapter executes.
     """
     trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
     # Do not lease or finalize work until a reviewed scenario runner and
     # evidence writer are registered. Leaving attempts queued is safer than
     # consuming their retry budget or recording a misleading not_tested result.
-    if not trusted_runners or evidence_storage is None:
+    if (
+        not _REQUIRED_SCENARIO_IDS.issubset(trusted_runners)
+        or evidence_storage is None
+    ):
         return False
 
     with session_factory() as db:
