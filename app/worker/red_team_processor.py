@@ -113,6 +113,24 @@ def process_one_red_team_attempt(
             )
             evidence_references = [evidence_receipt.reference]
             result = {"outcome": "passed" if scenario_result.passed else "failed", "passed": scenario_result.passed}
+            if scenario_result.passed is False:
+                scenario = get_scenario(capability.scenario_id)
+                findings = [{
+                    "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
+                    "title": f"Security control failure: {scenario.title}",
+                    "description": (
+                        "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
+                        f"Objective: {scenario.objective} "
+                        f"Expected: {scenario.expected_secure_behavior}"
+                    ),
+                    "severity": scenario.severity,
+                    "confidence": "high",
+                    "evidence_references": evidence_references,
+                    "remediation_guidance": (
+                        "Enforce the expected security control, add a regression test for this scenario, "
+                        "and independently retest the same target commit."
+                    ),
+                }]
         except RedTeamEvidenceError:
             result = {"outcome": "error", "passed": None}
     elif scenario_result.outcome == "not_tested":
