@@ -74,7 +74,7 @@ They do not establish production readiness or compliance.
   It does not kill and restart a running worker process.
 - Outbox dispatch renews every claimed event lease through one bounded batch-heartbeat thread, including events waiting their turn in the sequential batch. Renewal verifies processing state, current worker ownership, and an unexpired lease before extending it. Acknowledgement and failure transitions independently reject expired owners. SQLite regression coverage passes; PostgreSQL concurrency/crash behavior still requires the dedicated test database.
 - Consumers must implement idempotency using the supplied idempotency key.
-- A founder-only, organization-scoped /outbox-health read endpoint reports status counts, retrying count, oldest pending timestamp and expired leases; alert delivery and metrics export remain unimplemented.
+- The Founder Operations page displays founder-only, workspace-scoped outbox counts for pending, processing, retrying, expired leases, dead letters, published events, and oldest pending age. The API returns aggregate metadata only; alert delivery and metrics export remain unimplemented.
 
 ## Migration rollback policy
 
@@ -97,7 +97,7 @@ rollback procedure.
 1. Perform an actual worker process crash/restart recovery test.
 2. Define handler-specific authorization, idempotency, timeout, and
    failure behavior before registering any external handler.
-3. Add operational visibility for pending events, retries, and dead letters.
+3. Add alert delivery and metrics export for pending age, retries, expired leases, and dead letters.
 4. Verify lease renewal and recovery behavior for long-running handlers against PostgreSQL; SQLite unit coverage alone is not sufficient.
 5. Complete the final code review and commit the Phase 1 changes.
 
@@ -117,4 +117,4 @@ Rows use `max_attempts=8` by default. Change this only through a reviewed schema
 2. Run both PostgreSQL concurrency tests against the dedicated test database.
 3. Register only the event handlers that have a defined consumer and idempotency strategy.
 4. Exercise worker crash/restart and expired outbox lease recovery against PostgreSQL.
-5. Add operational visibility/alerting for pending age, retries, and dead-letter counts.
+5. Add alert delivery/metrics export for pending age, retries, expired leases, and dead-letter counts.

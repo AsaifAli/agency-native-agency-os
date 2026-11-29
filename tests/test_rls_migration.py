@@ -24,6 +24,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # the original migration remains an immutable historical baseline.
     expected.pop("workspace_grants")
     expected.pop("artifacts", None)  # introduced by the additive artifact metadata migration
+    expected.pop("lead_attribution_touchpoints", None)  # added by a later append-only migration
     # Outcome tables were introduced by a later additive migration; keep the
     # original tenant-RLS revision immutable.
     expected.pop("project_outcomes", None)
@@ -103,7 +104,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements", "qa_issues",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts",
-        "support_cases", "support_case_messages",
+        "support_cases", "support_case_messages", "lead_attribution_touchpoints",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -138,7 +139,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "qa_issues",
-        "support_cases", "support_case_messages",
+        "support_cases", "support_case_messages", "lead_attribution_touchpoints",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
