@@ -1,0 +1,73 @@
+# Outbox Operations Runbook
+
+## Scope and safety boundary
+
+The transactional outbox is the durable hand-off between committed OS state and asynchronous consumers. Delivery is at-least-once. A worker crash after an external side effect but before acknowledgement can cause redelivery; exactly-once external effects are not guaranteed.
+
+The handler registry is intentionally empty by default. Do not register a provider-facing handler until its idempotency, timeout, authorization, and reconciliation contract has been reviewed and tested. Generic dead-letter replay is not available and must remain disabled until replay safety is demonstrated.
+
+The founder-only operational API exposes aggregate health and redacted dead-letter metadata. It does not expose event payloads, idempotency keys, aggregate identifiers, provider response bodies, or raw handler errors.
+
+## Health endpoint
+
+For an authorized founder session:
+
+`GET /v1/orgs/{org_id}/workspaces/{workspace_id}/outbox/summary`
+
+The endpoint is scoped to the exact organization and workspace and requires membership, workspace access, and founder authority. It returns counts, oldest eligible pending-event age, expired lease count, exhausted pending count, configured thresholds, and warning names.
+
+The default warning thresholds are initial operational values, not an agreed service-level objective:
+
+| Signal | Default threshold | Meaning |
+|---|---:|---|
+| Eligible pending age | 900 seconds | Oldest pending event whose retry delay has elapsed |
+| Expired leases | 1 | Processing event whose lease expiry is in the past |
+| Dead letters | 1 | At least one event exhausted its delivery attempts |
+| Exhausted pending | 1 | Pending event has reached its configured maximum attempts |
+
+Thresholds are configurable through the corresponding `OUTBOX_*_WARNING_*` settings. Tune them only after defining delivery SLOs and expected event volume.
+
+**Important:** the endpoint reports warning state; it does not itself page, email, or notify anyone. External alert delivery is a separate integration and must use an authenticated, authorized OS action.
+
+## Triage procedure
+
+1. Confirm the organization and workspace in the founder console before investigating. Do not broaden a query to another workspace.
+2. Read the summary and record the timestamp, counts, and warning names in the incident record.
+3. For expired leases, inspect worker health, restart history, database connectivity, and worker logs. Lease recovery is performed by the worker's reconciliation path; do not manually clear leases as a first response.
+4. For aged pending events, verify that a compatible handler is registered for the event type and schema version, and that the worker is running. An unregistered event type is deliberately not claimed.
+5. For dead letters, inspect the redacted dead-letter list:
+   `GET /v1/orgs/{org_id}/workspaces/{workspace_id}/outbox/dead-letters?limit=50`
+   Use event ID and event type to correlate with authorized server-side logs. Do not copy payloads, secrets, or raw provider errors into tickets or chat.
+6. Identify the root cause before changing configuration or code. Check whether the event was already accepted by an external provider before considering any retry or compensation.
+7. Record the diagnosis, approval (if required), remediation, and verification in the audit trail / incident record.
+
+## Recovery rules
+
+- Prefer worker reconciliation and normal bounded retry behavior.
+- Do not update outbox rows directly in production to force delivery, reset attempts, change ownership, or extend leases.
+- Do not replay a dead-letter event through an ad hoc script, SQL statement, UI control, or provider console.
+- Before any future replay capability is approved, require a reviewed idempotency ledger or provider idempotency key, explicit authorization re-checks, workspace scoping, a bounded retry budget, duplicate-side-effect tests, and an audit record linking the original event to the replay.
+- If an external side effect may have succeeded but acknowledgement failed, reconcile against the provider using its stable reference/idempotency key before taking further action.
+- If provider acceptance cannot be determined safely, stop and escalate to the founder; do not guess.
+
+## Release gate for new handlers
+
+A handler may be registered only after tests cover:
+
+- Duplicate delivery and concurrent workers.
+- Worker termination after provider acceptance but before acknowledgement.
+- Provider connect/read/overall timeouts and bounded response size.
+- Provider 429/5xx behavior without nested unbounded retries.
+- Stale approval, revoked membership/consent, suppression, and workspace authorization.
+- Lease loss and claim-generation fencing.
+- Reconciliation, compensation (where applicable), and sanitized failure logging.
+
+Never enforce a handler timeout by abandoning or killing a Python thread. The underlying provider request may continue and cause an external side effect after the worker believes it has timed out. Use provider-native bounded timeouts and safe cancellation semantics.
+
+## Current limitations
+
+- No external alert-notification channel is configured by this runbook.
+- No generic DLQ replay or recovery endpoint is enabled.
+- No provider-facing outbox handler is registered by default.
+- Operational thresholds are defaults and have not been validated against a production SLO.
+- A warning response is observability, not proof that the underlying event can be safely replayed.
