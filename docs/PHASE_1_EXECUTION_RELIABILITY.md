@@ -44,7 +44,7 @@ docker compose run --rm migrate alembic upgrade head
 docker compose run --rm migrate alembic current
 ```
 
-Expected head: `e3f1a9c7b2d4`.
+Revision `e3f1a9c7b2d4` is the original outbox-delivery migration, not the current repository head. The current `main` migration graph is joined by merge revision `c1d2e3f4a5b6`; verify `alembic heads` in the exact checkout before applying migrations, and require one head (`c1d2e3f4a5b6`) for this repository snapshot.
 
 
 ## Verification performed
