@@ -7,6 +7,7 @@ is test-only.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -21,7 +22,7 @@ from app.artifact_storage import PrivateObjectStorage, validate_private_object_r
 
 _MAX_EVIDENCE_BYTES = 64 * 1024
 _SCENARIO_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
-_REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9._-]{1,256})/([a-f0-9]{64})/([1-9][0-9]{0,9})$")
+_REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,9})$")
 
 
 class RedTeamEvidenceError(RuntimeError):
@@ -41,7 +42,33 @@ class RedTeamEvidenceReceipt:
 
     @property
     def reference(self) -> str:
-        return f"evidence://{self.artifact_id}/{self.object_version}/{self.sha256}/{self.byte_size}"
+        return f"evidence://{self.artifact_id}/{_encode_object_version(self.object_version)}/{self.sha256}/{self.byte_size}"
+
+
+
+def _encode_object_version(value: str) -> str:
+    if not isinstance(value, str) or not value or len(value) > 256:
+        raise RedTeamEvidenceError("provider object version is invalid")
+    try:
+        encoded = base64.urlsafe_b64encode(value.encode("utf-8")).rstrip(b"=").decode("ascii")
+    except (UnicodeError, ValueError) as exc:
+        raise RedTeamEvidenceError("provider object version is invalid") from exc
+    if not encoded or len(encoded) > 342:
+        raise RedTeamEvidenceError("provider object version exceeds the reference limit")
+    return encoded
+
+
+def _decode_object_version(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,342}", value):
+        raise RedTeamEvidenceError("encoded provider object version is invalid")
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+    except (UnicodeError, ValueError) as exc:
+        raise RedTeamEvidenceError("encoded provider object version is invalid") from exc
+    if _encode_object_version(decoded) != value:
+        raise RedTeamEvidenceError("encoded provider object version is not canonical")
+    return decoded
 
 
 def _validate_scope_ids(*, org_id: str, workspace_id: str, assessment_id: str, attempt_id: str) -> None:
@@ -201,7 +228,7 @@ def verify_red_team_evidence(
     if (
         match is None
         or match.group(1) != receipt.artifact_id
-        or match.group(2) != receipt.object_version
+        or match.group(2) != _encode_object_version(receipt.object_version)
         or match.group(3) != receipt.sha256
         or match.group(4) != str(receipt.byte_size)
     ):
@@ -271,7 +298,8 @@ def verify_red_team_evidence_reference(
         raise RedTeamEvidenceError("persisted evidence reference is malformed")
     if not isinstance(data_class, str) or data_class not in {"synthetic", "public"}:
         raise RedTeamEvidenceError("evidence data class is not eligible")
-    artifact_id, object_version, digest, size_text = match.groups()
+    artifact_id, encoded_version, digest, size_text = match.groups()
+    object_version = _decode_object_version(encoded_version)
     _validate_scope_ids(
         org_id=org_id, workspace_id=workspace_id,
         assessment_id=assessment_id, attempt_id=attempt_id,
