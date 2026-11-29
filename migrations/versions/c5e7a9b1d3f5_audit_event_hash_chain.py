@@ -36,7 +36,7 @@ def upgrade() -> None:
         )
     """)
     # Bounded lock: inserts cannot slip between backfill and trigger cutover.
-    op.execute("LOCK TABLE public.audit_events IN ACCESS EXCLUSIVE MODE")
+    op.execute("LOCK TABLE public.audit_events IN SHARE ROW EXCLUSIVE MODE")
     op.execute("""
         DO $backfill$
         DECLARE
