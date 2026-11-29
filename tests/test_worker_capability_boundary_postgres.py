@@ -539,6 +539,21 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert workspace_capability.workspace_id == workspace_a_id
             scope_claim_db.commit()
 
+        # The same worker identity must not hold a second active workspace
+        # capability, even if another runner process uses the same worker_id.
+        with Worker() as duplicate_claim_db:
+            duplicate_capability = claim_worker_maintenance_scope(
+                duplicate_claim_db,
+                worker_id=worker_id,
+                after_workspace_id=workspace_a_id[:-1],
+                lease_seconds=120,
+            )
+            assert duplicate_capability is None, (
+                "One worker identity acquired active maintenance capabilities "
+                "for multiple workspaces"
+            )
+            duplicate_claim_db.commit()
+
         workspace_factory = scoped_worker_workspace_session_factory(
             workspace_capability, Worker,
         )
