@@ -249,6 +249,16 @@ class InvoiceRecord(Base):
         UniqueConstraint("org_id", "workspace_id", "invoice_number", name="uq_invoice_number_workspace"),
         UniqueConstraint("org_id", "workspace_id", "external_reference", name="uq_invoice_external_reference"),
         UniqueConstraint("org_id", "workspace_id", "retainer_period_id", name="uq_invoice_retainer_period"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "contract_id", "client_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"],
+            ondelete="RESTRICT", name="fk_invoice_records_contract_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "client_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"],
+            ondelete="RESTRICT", name="fk_invoice_records_project_client_scope",
+        ),
         Index("ix_invoice_records_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('draft','pending_approval','issued','partially_paid','paid','rejected','cancelled')", name="ck_invoice_record_status"),
         CheckConstraint("amount_minor > 0 AND paid_minor >= 0 AND paid_minor <= amount_minor", name="ck_invoice_amount_paid_range"),
@@ -413,8 +423,8 @@ class SupportCase(Base):
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_support_cases_scope_id"),
         ForeignKeyConstraint(["org_id", "workspace_id", "client_id"], ["clients.org_id", "clients.workspace_id", "clients.id"], ondelete="RESTRICT", name="fk_support_cases_client_scope"),
-        ForeignKeyConstraint(["org_id", "workspace_id", "contract_id"], ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id"], ondelete="RESTRICT", name="fk_support_cases_contract_scope"),
-        ForeignKeyConstraint(["org_id", "workspace_id", "project_id"], ["projects.org_id", "projects.workspace_id", "projects.id"], ondelete="RESTRICT", name="fk_support_cases_project_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "contract_id", "client_id"], ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"], ondelete="RESTRICT", name="fk_support_cases_contract_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "project_id", "client_id"], ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"], ondelete="RESTRICT", name="fk_support_cases_project_client_scope"),
         ForeignKeyConstraint(["org_id", "workspace_id", "task_id"], ["tasks.org_id", "tasks.workspace_id", "tasks.id"], ondelete="RESTRICT", name="fk_support_cases_task_scope"),
         Index("ix_support_cases_scope_status_priority", "org_id", "workspace_id", "status", "priority"),
         Index("ix_support_cases_scope_response_due", "org_id", "workspace_id", "response_due_at"),
