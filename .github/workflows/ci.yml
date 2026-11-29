@@ -86,7 +86,15 @@ jobs:
           PGOPTIONS: "-c statement_timeout=600000 -c lock_timeout=30000 -c idle_in_transaction_session_timeout=600000"
         run: |
           set +e
-          timeout --signal=TERM --kill-after=30s 10m alembic upgrade head &
+          timeout --signal=TERM --kill-after=30s 10m python - <<'PY' &
+          import faulthandler
+          import sys
+          import signal
+          faulthandler.register(signal.SIGUSR1, all_threads=True)
+          from alembic.config import main
+          sys.argv = ["alembic", "upgrade", "head"]
+          main()
+          PY
           migration_pid=$!
           poll_count=0
           while [ "$poll_count" -lt 30 ]; do
@@ -94,6 +102,15 @@ jobs:
             case "$process_state" in
               ""|Z*) break ;;
             esac
+            if [ "$poll_count" -eq 4 ]; then
+              migration_child="$(pgrep -P "$migration_pid" | head -n 1)"
+              if [ -n "$migration_child" ]; then
+                echo "::group::Alembic Python stack snapshot"
+                kill -USR1 "$migration_child" || true
+                sleep 1
+                echo "::endgroup::"
+              fi
+            fi
             echo "::group::PostgreSQL migration activity snapshot"
             PGOPTIONS="-c statement_timeout=3000" psql -h localhost -U agency_os -d agency_os_worker_test -X -q -A -t -F ' | ' -c "
               SELECT
