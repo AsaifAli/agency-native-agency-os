@@ -1,6 +1,6 @@
 # AI Red Team and Client Voice Agent — Implementation Contract
 
-**Status:** Red-team skill, bounded scenario engine and evidence-based Evaluation Harness pack are implemented in source. A deterministic voice-session policy guard and its test contract are also implemented. Persistent assessment/finding workflow, trusted runner attestation, real-time voice runtime and live telephony remain unimplemented and disabled.
+**Status:** Red-team skill, bounded synthetic scenario engine, persisted assessment/attempt/finding workflow, private evidence storage and evidence-based Evaluation Harness pack are implemented in source. A worker processor supports injected reviewed runners, evidence persistence and lease heartbeats, but the production runner registry remains empty, so real assessment attempts are not executed. A deterministic voice-session policy guard and its test contract are also implemented. Trusted runner attestation, remediation/retest workflow, real-time voice runtime and live telephony remain unimplemented and disabled. Runtime/test status must be confirmed from CI; no live client scan or call is claimed.
 
 This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
 
@@ -64,16 +64,19 @@ Use CVSS where applicable alongside an agency severity. Critical findings includ
 - Assessment manifests must identify organization, workspace, asset, immutable commit SHA, authorizing reference, authorizing principal, bounded validity window, eligible data class and exact scenario IDs.
 - Production environments, confidential/regulated data, expired or future authorization, invalid commit IDs, unknown scenarios and oversized campaigns are rejected.
 - Scenario runners are injected by trusted application code. The module has no built-in network, shell, filesystem or provider access. Missing runners and runner errors are reported as `not_tested`/`incomplete`, never as a pass; exception details are not exposed.
+- `app/red_team_models.py` and the Red Team migrations persist workspace-scoped assessment manifests, scenario attempts and findings. Attempt claims, lease renewal, expiry recovery and completion are persisted through scoped worker capabilities and database functions.
+- `app/red_team_evidence.py` writes private, versioned evidence objects and verifies exact object version, digest, size and assessment/attempt scope before evidence can support a result.
+- `app/worker/red_team_processor.py` supports injected scenario runners, evidence storage, lease heartbeats and evidence-backed finding creation. The default runner registry is immutable and empty; the production worker currently injects neither a runner registry nor an evidence provider, so queued attempts remain untouched.
 - `app/evaluation/packs/red_team.py` adds the `ai_red_team` evidence evaluation pack to the existing Evaluation Harness. It fails closed on missing scenario coverage/evidence, failed scenarios and unresolved critical/high findings. It evaluates supplied evidence; it does not run attacks.
-- `tests/test_red_team_engine.py` and `tests/test_evaluation_red_team.py` specify authorization, execution, evidence and release-gate behavior. These tests have not yet been executed in this environment.
+- Focused tests exist for persistence, authorization, evidence integrity, worker claim/lease/recovery and finding creation. Test execution status must be read from the current CI run; source presence alone is not a passing test result.
 
 ### Remaining backend work before production use
 
-- Persist assessment manifests, scenario attempts, findings and retests in PostgreSQL with workspace-scoped constraints, migrations, audit and retention.
-- Add a founder-authorized API to create/approve a scope; do not accept a caller-provided authorization boolean. Consume any required approval and assessment creation atomically.
-- Add a worker runner with isolated sandbox, immutable image/tool versions, egress denial by default, bounded leases/timeouts/cost/concurrency and durable attempt recovery.
-- Bind evidence to commit, runner identity, scenario/tool versions and immutable artifact hashes; verify runner attestation before any release gate.
-- Implement remediation tickets and independent retest ownership; persist all transitions and founder risk acceptance.
+- Wire only reviewed, version-pinned scenario adapters and a private evidence provider into a controlled worker deployment; keep the registry disabled until sandboxing, egress denial, resource limits, data policy and authorization checks are independently reviewed.
+- Complete runner identity/attestation and bind evidence to immutable commit, runner identity, scenario/tool versions and artifact hashes before any release gate.
+- Implement remediation tickets, independent retest ownership and persisted retest outcomes; enforce that the implementation author cannot close their own finding.
+- Verify retention/deletion and orphan-evidence reconciliation across database records, object versions, logs and backups.
+- Confirm the founder-authorized scope API and approval consumption remain atomic under concurrency; never accept caller-supplied authorization booleans.
 
 ### Integration points
 
@@ -192,15 +195,18 @@ Before live calls, implement:
 ### Added by this change
 
 - Reviewed, disabled-by-default AI red-team assessment skill and bounded synthetic scenario engine.
+- Workspace-scoped PostgreSQL assessment, attempt and finding persistence with migrations and scoped worker capabilities.
+- Private versioned evidence storage and verification; evidence-backed finding creation on failed synthetic scenarios.
+- Worker attempt lease renewal and expiry recovery support. The production runner registry remains empty and the current worker does not inject a scanner or evidence provider, so attempts are not executed.
 - Evidence-based `ai_red_team` evaluation pack registered in the existing Evaluation Harness.
 - Reviewed, disabled-by-default client voice point-of-contact skill and deterministic voice-session policy guard.
 - Role definitions and implementation/acceptance contract for both capabilities.
 
 ### Not implemented or enabled
 
-- Runtime provisioning/activation of these agents.
-- External scanner adapters (Promptfoo/Garak/PyRIT/Semgrep/Trivy) and persistent findings/remediation workflow.
-- Trusted runner attestation, isolated worker execution, and non-bypassable release gate.
+- Runtime provisioning/activation of these agents and production registration of reviewed scanner adapters.
+- External scanner integrations (Promptfoo/Garak/PyRIT/Semgrep/Trivy), isolated execution environment and trusted runner attestation.
+- Remediation ticket lifecycle, independent retest workflow and non-bypassable release gate.
 - Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification integration, signed webhook adapter or executed human transfer.
 - Client-facing production calls, recording or transcription provider execution.
 
