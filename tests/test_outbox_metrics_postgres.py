@@ -49,7 +49,8 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
         with Admin() as db:
             founder = User(email=f"monitor-rls-{suffix}@test.local")
             org = Organization(name=f"Monitoring RLS {suffix}")
-            db.add_all([founder, org])
+            other_org = Organization(name=f"Monitoring RLS Other {suffix}")
+            db.add_all([founder, org, other_org])
             db.flush()
             workspace = Workspace(
                 id=workspace_id, org_id=org.id, name="Monitoring target",
@@ -114,10 +115,27 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 status="published",
                 attempts=1,
             )
-            db.add_all([target_event, neighbor_event, org_level_event])
+            cross_org_event = OutboxEvent(
+                org_id=other_org.id,
+                workspace_id=None,
+                event_type="monitoring.cross_org.synthetic",
+                schema_version=1,
+                aggregate_type="monitoring_test",
+                aggregate_id=str(uuid.uuid4()),
+                idempotency_key=f"monitor-cross-org-{suffix}",
+                payload={"synthetic": True, "private": "cross-org-payload"},
+                status="dead_letter",
+                attempts=1,
+            )
+            db.add_all([
+                target_event, neighbor_event, org_level_event, cross_org_event,
+            ])
             db.flush()
             org_id = org.id
-            event_ids = [target_event.id, neighbor_event.id, org_level_event.id]
+            event_ids = [
+                target_event.id, neighbor_event.id,
+                org_level_event.id, cross_org_event.id,
+            ]
             org_level_event_id = org_level_event.id
             db.commit()
 
@@ -149,12 +167,10 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
         # application query does not add an org/workspace WHERE clause.
         with App() as db:
             principal = authenticate_machine_token(f"Bearer {token}", db)
-            visible = db.query(OutboxEvent).filter(
-                OutboxEvent.org_id == org_id,
-            ).all()
+            visible = db.query(OutboxEvent).all()
             assert principal.identity.id == identity_id
-            # Organization-level rows are intentionally shared within the
-            # organization; another workspace's non-null rows remain hidden.
+            # Organization-level rows are shared within the identity's org;
+            # other workspace rows and every other organization's rows are hidden.
             assert {row.id for row in visible} == {event_ids[0], org_level_event_id}
             assert all(
                 row.workspace_id in (None, workspace_id) for row in visible
