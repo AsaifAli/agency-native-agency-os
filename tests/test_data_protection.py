@@ -477,6 +477,23 @@ def test_resume_token_exception_is_limited_to_flat_resume_control_metadata():
     assert error.value.code == "INVALID_CONTROL_METADATA"
 
 
+def test_resume_control_token_with_numeric_runs_is_not_misclassified_as_pii():
+    # OS-generated opaque tokens can contain long digit runs by chance. They
+    # are validated as internal IDs only inside the flat, allowlisted resume
+    # control object; the same value in ordinary provider metadata stays blocked.
+    token = "123456789012abcdef12345678901234"
+    safe = _request(request_metadata={
+        "control_request": {"action": "resume", "resume_token": token},
+    })
+    protected, _ = protect_execution_request(safe)
+    assert protected.request_metadata["control_request"]["resume_token"] == token
+
+    unsafe = _request(request_metadata={"provider": {"resume_token": token}})
+    with pytest.raises(DataProtectionBlocked) as error:
+        protect_execution_request(unsafe)
+    assert error.value.code == "SECRET_FIELD_DETECTED"
+
+
 def test_execution_metadata_blocks_structured_credentials_but_allows_resume_control_token():
     unsafe = _request(request_metadata={"provider": {"api_key": "opaque-credential-fixture"}})
     with pytest.raises(DataProtectionBlocked) as error:

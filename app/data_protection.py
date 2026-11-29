@@ -431,7 +431,12 @@ def protect_execution_request(
         if control_request.get("resume_token") is not None:
             if action != "resume":
                 raise DataProtectionBlocked("INVALID_CONTROL_METADATA")
-            _validate_runtime_identifier(control_request["resume_token"])
+            # This token is OS-generated continuation state, not a phone number or user PII.
+            # Validate its opaque identifier syntax here; generic provider text still
+            # goes through PII detection and cannot request this exemption.
+            _validate_runtime_identifier(
+                control_request["resume_token"], internal_scope_id=True,
+            )
         for identifier_key in ("resume_event_id", "interrupt_event_id"):
             identifier = control_request.get(identifier_key)
             if identifier is not None:
