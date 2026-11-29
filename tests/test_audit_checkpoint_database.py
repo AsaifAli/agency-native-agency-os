@@ -7,6 +7,17 @@ import pytest
 from app.audit_checkpoint_database import PostgresCheckpointDatabase
 
 
+@pytest.fixture(autouse=True)
+def mock_role_verification_for_unit_engines(monkeypatch):
+    from app import audit_checkpoint_database
+
+    monkeypatch.setattr(
+        audit_checkpoint_database,
+        "verify_checkpoint_worker_database_role",
+        lambda engine: None,
+    )
+
+
 def _connection_with_result(result):
     connection = Mock()
     execution = Mock()
