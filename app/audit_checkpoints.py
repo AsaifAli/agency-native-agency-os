@@ -206,14 +206,19 @@ def persist_checkpoint_idempotently(
 ) -> str:
     """Conditionally create; retries accept only an exact existing record."""
     checkpoint_id = record.checkpoint_id
-    if store.put_if_absent(checkpoint_id, record):
-        return "created"
+    created = store.put_if_absent(checkpoint_id, record)
 
+    # Read back after both create and retry. A successful provider response is
+    # not sufficient evidence that the exact immutable object is retrievable.
+    # If the write outcome is ambiguous, callers can safely retry this same
+    # deterministic identity and reconcile through this read path.
     existing = store.get(checkpoint_id)
     if existing is None:
-        raise RuntimeError("checkpoint store reported existing record but it is not readable")
+        raise RuntimeError(
+            "checkpoint store write is not readable after conditional create"
+        )
     if existing != record:
         raise CheckpointConflictError(
-            "different checkpoint content already exists for deterministic identity"
+            "different checkpoint content exists for deterministic identity"
         )
-    return "already_present"
+    return "created" if created else "already_present"
