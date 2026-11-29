@@ -4,7 +4,7 @@ This surface intentionally returns aggregate counts and timestamps only. Event
 payloads, idempotency keys, provider errors and workspace identifiers are not
 exposed in the response.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -15,7 +15,7 @@ from app.auth import (
     require_workspace_access,
 )
 from app.db import get_db
-from app.outbox_service import summarize_outbox
+from app.outbox_service import list_dead_letter_events, summarize_outbox
 
 router = APIRouter(tags=["founder-operations"])
 
@@ -31,3 +31,19 @@ def get_outbox_summary(
     require_workspace_access(org_id, workspace_id, principal, db)
     require_founder_authority(db, org_id, principal.user.id)
     return summarize_outbox(db, org_id=org_id, workspace_id=workspace_id)
+
+@router.get("/v1/orgs/{org_id}/workspaces/{workspace_id}/outbox/dead-letters")
+def get_outbox_dead_letters(
+    org_id: str,
+    workspace_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    """Inspect bounded, payload-free dead-letter metadata as the founder."""
+    require_membership(org_id, principal, db)
+    require_workspace_access(org_id, workspace_id, principal, db)
+    require_founder_authority(db, org_id, principal.user.id)
+    return list_dead_letter_events(
+        db, org_id=org_id, workspace_id=workspace_id, limit=limit,
+    )
