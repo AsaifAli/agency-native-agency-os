@@ -1,8 +1,8 @@
 """Workspace-scoped Red Team attempt processor.
 
 The queue processor deliberately has no scenario adapters or evidence writer
-registered. Until those reviewed integrations exist, queued scenarios are
-closed as not_tested rather than reported as successful.
+registered. Until reviewed integrations exist, queued scenarios remain queued
+and are not claimed or finalized by the worker.
 """
 from __future__ import annotations
 
