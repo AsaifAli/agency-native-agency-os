@@ -669,6 +669,31 @@ def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payload
         )
         token, claim = _claim(checkpoint, worker_id=worker_id)
         assert claim is not None
+
+        # The request is deliberately stale: append another audit event after
+        # the claim and require the snapshot RPC to coalesce to the current head.
+        later_audit_id = str(uuid.uuid4())
+        with admin.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO public.audit_events (
+                    id, org_id, workspace_id, actor_user_id, event_type,
+                    resource_type, resource_id, payload, created_at
+                ) VALUES (
+                    :id, :org_id, NULL, NULL, 'test.audit_checkpoint.followup',
+                    'test', :resource_id, CAST(:payload AS json), clock_timestamp()
+                )
+            """), {
+                "id": later_audit_id,
+                "org_id": org_id,
+                "resource_id": later_audit_id,
+                "payload": '{"synthetic":true}',
+            })
+        latest_sequence = admin.connect().execute(text("""
+            SELECT chain_sequence
+              FROM agency_os_private.audit_event_chain
+             WHERE event_id = :event_id
+        """), {"event_id": later_audit_id}).scalar_one()
+
         args = {
             "event_id": event_id,
             "token_hash": hashlib.sha256(token).digest(),
@@ -687,8 +712,10 @@ def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payload
                       )
                 """), args).mappings().one()
         assert snapshot["org_id"] == org_id
-        assert snapshot["checkpoint_sequence"] == chain_sequence
-        assert snapshot["head_sequence"] == chain_sequence
+        assert snapshot["checkpoint_sequence"] == latest_sequence
+        assert snapshot["head_sequence"] == latest_sequence
+        assert snapshot["checkpoint_sequence"] > claim["chain_sequence"]
+        assert snapshot["event_created_at"].tzinfo is not None
         assert snapshot["chain_valid"] is True
         assert len(bytes(snapshot["checkpoint_hash"])) == 32
         assert len(bytes(snapshot["head_hash"])) == 32
