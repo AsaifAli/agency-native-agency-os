@@ -33,6 +33,18 @@ class CheckpointLeaseLost(RuntimeError):
     """The database rejected renewal or completion for the current lease."""
 
 
+class CheckpointChainInvalid(ValueError):
+    """The database could not verify the complete local audit chain."""
+
+
+class CheckpointSnapshotScopeMismatch(ValueError):
+    """The returned checkpoint snapshot is outside the claimed event scope."""
+
+
+class CheckpointSerializationUnsupported(ValueError):
+    """The verified chain uses an unsupported serialization version."""
+
+
 class CheckpointDatabase(Protocol):
     """Dedicated-role RPC boundary; implementations must use short transactions."""
 
@@ -144,17 +156,28 @@ def _validate_snapshot(
     if not isinstance(snapshot, Mapping):
         raise ValueError("checkpoint snapshot response is invalid")
     if snapshot.get("chain_valid") is not True:
-        raise CheckpointChainInvalid("local audit chain is invalid; checkpoint production refused")
+        raise CheckpointChainInvalid(
+            "local audit chain is invalid; checkpoint production refused"
+        )
+
+    checkpoint_sequence = snapshot.get("checkpoint_sequence")
     if (
         snapshot.get("org_id") != claim["org_id"]
-        or snapshot.get("checkpoint_sequence") != claim["chain_sequence"]
+        or isinstance(checkpoint_sequence, bool)
+        or not isinstance(checkpoint_sequence, int)
+        or checkpoint_sequence < claim["chain_sequence"]
     ):
-        raise CheckpointSnapshotScopeMismatch("checkpoint snapshot scope or sequence mismatch")
+        raise CheckpointSnapshotScopeMismatch(
+            "checkpoint snapshot scope or sequence mismatch"
+        )
 
     checkpoint_hash = snapshot.get("checkpoint_hash")
     head_hash = snapshot.get("head_hash")
-    if not isinstance(checkpoint_hash, (bytes, bytearray, memoryview)) or len(checkpoint_hash) != 32:
-        raise ValueError("checkpoint snapshot prefix hash is invalid")
+    if (
+        not isinstance(checkpoint_hash, (bytes, bytearray, memoryview))
+        or len(checkpoint_hash) != 32
+    ):
+        raise ValueError("checkpoint snapshot head hash is invalid")
     if not isinstance(head_hash, (bytes, bytearray, memoryview)) or len(head_hash) != 32:
         raise ValueError("checkpoint snapshot head hash is invalid")
 
@@ -162,13 +185,16 @@ def _validate_snapshot(
     if (
         isinstance(head_sequence, bool)
         or not isinstance(head_sequence, int)
-        or head_sequence < claim["chain_sequence"]
+        or head_sequence != checkpoint_sequence
+        or bytes(head_hash) != bytes(checkpoint_hash)
     ):
-        raise ValueError("checkpoint snapshot head sequence is invalid")
+        raise ValueError("checkpoint snapshot head does not match verified checkpoint")
 
     serialization_version = snapshot.get("serialization_version")
     if serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION:
-        raise CheckpointSerializationUnsupported("checkpoint snapshot serialization version is unsupported")
+        raise CheckpointSerializationUnsupported(
+            "checkpoint snapshot serialization version is unsupported"
+        )
 
     created_at = snapshot.get("event_created_at") or claim.get("event_created_at")
     if (
