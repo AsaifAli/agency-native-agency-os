@@ -18,10 +18,11 @@ from app.auth import (
     require_membership, require_role, require_workspace_access_from_context,
 )
 from app.db import get_db
-from app.models import Role, Workspace, Approval, ApprovalStatus, Execution, ExecutionStatus, Task, Agent
+from app.data_protection import DataProtectionBlocked, sanitize_text
+from app.models import Role, Workspace, Approval, ApprovalStatus, Execution, ExecutionStatus, Task, Agent, AuditEvent
 
-from app.domain_models import Project, Opportunity, Client
-from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod
+from app.domain_models import Project, Opportunity, Client, Milestone
+from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod, SupportCase, SupportCaseMessage
 from app.telephony.models import OutboxEvent
 from app.action_policy import require_approved_action
 from app.audit import record_event
@@ -88,6 +89,76 @@ def _outbox(db, org_id, workspace_id, event_type, aggregate_type, aggregate_id, 
         schema_version=1, aggregate_type=aggregate_type, aggregate_id=aggregate_id,
         idempotency_key=key, payload=payload,
     ))
+
+
+
+
+class SupportCaseCreate(BaseModel):
+    workspace_id: str
+    contract_id: str
+    project_id: str | None = None
+    task_id: str | None = None
+    title: str = Field(min_length=3, max_length=240)
+    description: str = Field(min_length=10, max_length=12000)
+    category: str = Field(pattern="^(incident|request|question|access|billing|other)$")
+    priority: str = Field(default="normal", pattern="^(low|normal|high|urgent)$")
+
+
+class SupportCaseStatusUpdate(BaseModel):
+    workspace_id: str
+    status: str = Field(pattern="^(open|in_progress|waiting_on_client|resolved|closed)$")
+    note: str = Field(default="", max_length=4000)
+
+
+class SupportCaseMessageCreate(BaseModel):
+    workspace_id: str
+    kind: str = Field(pattern="^(internal_note|client_inbound|outbound_draft|outbound_sent)$")
+    body: str = Field(min_length=1, max_length=12000)
+    external_reference: str | None = Field(default=None, max_length=240)
+    sent_at: datetime | None = None
+
+
+class SupportCaseOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    client_id: str
+    contract_id: str
+    project_id: str | None
+    task_id: str | None
+    title: str
+    description: str
+    category: str
+    priority: str
+    status: str
+    response_sla_hours: int | None
+    response_due_at: datetime | None
+    first_response_at: datetime | None
+    resolved_at: datetime | None
+    closed_at: datetime | None
+    resolution_note: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SupportCaseMessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    case_id: str
+    kind: str
+    body: str
+    delivery_status: str
+    external_reference: str | None
+    sent_at: datetime | None
+    created_at: datetime
+
+
+class SupportCaseHistoryOut(BaseModel):
+    id: str
+    event_type: str
+    actor_user_id: str | None
+    payload: dict
+    created_at: datetime
 
 
 class PlaybookCreate(BaseModel):
@@ -2140,3 +2211,244 @@ def create_retainer_invoice_draft(
     db.commit()
     db.refresh(item)
     return item
+
+
+# Client Support: records and workflow only. This API never sends a client message.
+@router.get("/support-cases", response_model=list[SupportCaseOut])
+def list_support_cases(
+    org_id: str, workspace_id: str = Query(min_length=1),
+    status: str | None = None, priority: str | None = None,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _read_or_founder(org_id, workspace_id, p, db, {Role.owner, Role.admin, Role.operator, Role.reviewer})
+    query = db.query(SupportCase).filter_by(org_id=org_id, workspace_id=workspace_id)
+    if status:
+        if status not in {"open", "in_progress", "waiting_on_client", "resolved", "closed"}:
+            raise HTTPException(422, "Unsupported support case status")
+        query = query.filter_by(status=status)
+    if priority:
+        if priority not in {"low", "normal", "high", "urgent"}:
+            raise HTTPException(422, "Unsupported support case priority")
+        query = query.filter_by(priority=priority)
+    return query.order_by(SupportCase.created_at.desc()).limit(500).all()
+
+
+@router.post("/support-cases", response_model=SupportCaseOut, status_code=201)
+def create_support_case(
+    org_id: str, body: SupportCaseCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write(org_id, body.workspace_id, p, db)
+    contract = db.query(ContractRecord).filter_by(
+        id=body.contract_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if contract is None:
+        raise HTTPException(404, "Contract not found in this workspace")
+    if contract.status != "executed":
+        raise HTTPException(409, "Support cases require a recorded executed contract")
+
+    project = None
+    if body.project_id:
+        project = db.query(Project).filter_by(
+            id=body.project_id, org_id=org_id, workspace_id=body.workspace_id,
+            client_id=contract.client_id,
+        ).first()
+        if project is None:
+            raise HTTPException(404, "Project not found for this client and workspace")
+
+    if body.task_id:
+        task = db.query(Task).filter_by(
+            id=body.task_id, org_id=org_id, workspace_id=body.workspace_id,
+        ).first()
+        if task is None:
+            raise HTTPException(404, "Task not found in this workspace")
+        if body.project_id:
+            if not task.milestone_id:
+                raise HTTPException(422, "Task is not linked to a milestone in the selected project")
+            milestone = db.query(Milestone).filter_by(
+                id=task.milestone_id, org_id=org_id,
+                workspace_id=body.workspace_id, project_id=project.id,
+            ).first()
+            if milestone is None:
+                raise HTTPException(422, "Task does not belong to the selected project")
+
+    try:
+        title, _ = sanitize_text(body.title.strip())
+        description, _ = sanitize_text(body.description.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Support case contains a blocked secret or invalid text") from exc
+
+    sla_hours = contract.terms_snapshot.get("support_response_hours")
+    if not isinstance(sla_hours, int) or isinstance(sla_hours, bool) or not 1 <= sla_hours <= 720:
+        sla_hours = None
+    now = datetime.now(timezone.utc)
+    item = SupportCase(
+        org_id=org_id, workspace_id=body.workspace_id, client_id=contract.client_id,
+        contract_id=contract.id, project_id=project.id if project else None,
+        task_id=body.task_id, title=title, description=description,
+        category=body.category, priority=body.priority, status="open",
+        response_sla_hours=sla_hours,
+        response_due_at=now + timedelta(hours=sla_hours) if sla_hours is not None else None,
+        created_by=p.user.id,
+    )
+    db.add(item)
+    db.flush()
+    _event(db, org_id, p.user.id, "support.case_created", "support_case", item.id,
+           body.workspace_id, {
+               "client_id": item.client_id, "contract_id": item.contract_id,
+               "project_id": item.project_id, "priority": item.priority,
+               "response_sla_hours": item.response_sla_hours,
+               "response_clock": "elapsed_hours" if sla_hours is not None else None,
+           })
+    _outbox(db, org_id, body.workspace_id, "support.case_created", "support_case", item.id,
+            {"case_id": item.id, "priority": item.priority})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.patch("/support-cases/{case_id}/status", response_model=SupportCaseOut)
+def update_support_case_status(
+    org_id: str, case_id: str, body: SupportCaseStatusUpdate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    item = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if item is None:
+        raise HTTPException(404, "Support case not found")
+    _write(org_id, body.workspace_id, p, db)
+    allowed = {
+        "open": {"in_progress", "waiting_on_client"},
+        "in_progress": {"waiting_on_client", "resolved"},
+        "waiting_on_client": {"in_progress", "resolved"},
+        "resolved": {"in_progress", "closed"},
+        "closed": set(),
+    }
+    if body.status == item.status:
+        return item
+    if body.status not in allowed[item.status]:
+        raise HTTPException(409, f"Invalid support case transition: {item.status} -> {body.status}")
+    try:
+        note, _ = sanitize_text(body.note.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Support case note contains a blocked secret or invalid text") from exc
+    if body.status == "resolved" and len(note) < 10:
+        raise HTTPException(422, "Resolution requires a meaningful resolution note")
+    now = datetime.now(timezone.utc)
+    previous = item.status
+    item.status = body.status
+    if body.status == "resolved":
+        item.resolved_at = now
+        item.resolution_note = note
+    elif previous == "resolved" and body.status == "in_progress":
+        item.resolved_at = None
+        item.resolution_note = ""
+    if body.status == "closed":
+        if not item.resolved_at or len(item.resolution_note.strip()) < 10:
+            raise HTTPException(409, "Only a resolved case with resolution evidence can be closed")
+        item.closed_at = now
+    _event(db, org_id, p.user.id, "support.case_status_changed", "support_case", item.id,
+           body.workspace_id, {"from": previous, "to": item.status, "note": note})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.get("/support-cases/{case_id}/messages", response_model=list[SupportCaseMessageOut])
+def list_support_case_messages(
+    org_id: str, case_id: str, workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _read_or_founder(org_id, workspace_id, p, db, {Role.owner, Role.admin, Role.operator, Role.reviewer})
+    case = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if case is None:
+        raise HTTPException(404, "Support case not found")
+    return (db.query(SupportCaseMessage)
+            .filter_by(org_id=org_id, workspace_id=workspace_id, case_id=case.id)
+            .order_by(SupportCaseMessage.created_at.asc()).limit(500).all())
+
+
+@router.post("/support-cases/{case_id}/messages", response_model=SupportCaseMessageOut, status_code=201)
+def create_support_case_message(
+    org_id: str, case_id: str, body: SupportCaseMessageCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    case = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if case is None:
+        raise HTTPException(404, "Support case not found")
+    _write(org_id, body.workspace_id, p, db)
+    if case.status == "closed":
+        raise HTTPException(409, "Closed support cases cannot receive new messages")
+    try:
+        safe_body, _ = sanitize_text(body.body.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Support message contains a blocked secret or invalid text") from exc
+    if not safe_body:
+        raise HTTPException(422, "Support message cannot be empty")
+    if body.kind == "outbound_sent":
+        if not body.external_reference or not body.external_reference.strip() or body.sent_at is None:
+            raise HTTPException(422, "Recording a sent response requires external reference and sent timestamp")
+        if body.sent_at.tzinfo is None:
+            raise HTTPException(422, "Sent timestamp must include a timezone")
+        sent_at = body.sent_at.astimezone(timezone.utc)
+        now = datetime.now(timezone.utc)
+        created_at = case.created_at
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        if sent_at < created_at or sent_at > now + timedelta(minutes=5):
+            raise HTTPException(422, "Sent timestamp must be after case creation and cannot be in the future")
+        delivery_status = "recorded"
+    elif body.kind == "outbound_draft":
+        if body.external_reference or body.sent_at:
+            raise HTTPException(422, "Draft messages cannot contain delivery evidence")
+        sent_at = None
+        delivery_status = "draft"
+    else:
+        if body.external_reference or body.sent_at:
+            raise HTTPException(422, "Only recorded outbound messages can include delivery evidence")
+        sent_at = None
+        delivery_status = "recorded"
+
+    message = SupportCaseMessage(
+        org_id=org_id, workspace_id=body.workspace_id, case_id=case.id,
+        kind=body.kind, body=safe_body, delivery_status=delivery_status,
+        external_reference=body.external_reference.strip() if body.external_reference else None,
+        sent_at=sent_at, created_by=p.user.id,
+    )
+    db.add(message)
+    db.flush()
+    if body.kind == "outbound_sent" and sent_at is not None:
+        if case.first_response_at is None or sent_at < case.first_response_at:
+            case.first_response_at = sent_at
+    _event(db, org_id, p.user.id, "support.case_message_recorded", "support_case", case.id,
+           body.workspace_id, {
+               "message_id": message.id, "kind": message.kind,
+               "delivery_status": message.delivery_status,
+           })
+    db.commit()
+    db.refresh(message)
+    return message
+
+
+@router.get("/support-cases/{case_id}/history", response_model=list[SupportCaseHistoryOut])
+def list_support_case_history(
+    org_id: str, case_id: str, workspace_id: str = Query(min_length=1),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _read_or_founder(org_id, workspace_id, p, db, {Role.owner, Role.admin, Role.operator, Role.reviewer})
+    case = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if case is None:
+        raise HTTPException(404, "Support case not found")
+    return (db.query(AuditEvent)
+            .filter_by(org_id=org_id, workspace_id=workspace_id,
+                       resource_type="support_case", resource_id=case.id)
+            .order_by(AuditEvent.created_at.asc()).limit(limit).all())
+
