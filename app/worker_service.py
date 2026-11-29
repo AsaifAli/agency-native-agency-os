@@ -653,33 +653,7 @@ def _record_provider_usage_observation(
     )
     snapshot_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     observed_at = datetime.now(timezone.utc)
-    # The unique constraint is the concurrency authority. A read-before-write
-    # check alone races when two workers observe the same provider snapshot.
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert as pg_insert
-
-        db.execute(
-            pg_insert(ProviderUsageObservation)
-            .values(
-                org_id=execution.org_id,
-                workspace_id=execution.workspace_id,
-                execution_id=execution.id,
-                attempt_id=attempt.id,
-                provider=attempt.runtime,
-                provider_session_id=attempt.external_run_id,
-                source=source,
-                snapshot_sha256=snapshot_hash,
-                usage=normalized,
-                observed_at=observed_at,
-            )
-            .on_conflict_do_nothing(
-                constraint="uq_provider_usage_observation_snapshot"
-            )
-        )
-    else:
-        # Keep lightweight SQLite unit-test support; production uses PostgreSQL's
-        # atomic conflict handling above.
-        observation_values = {
+    observation_values = {
         "org_id": execution.org_id,
         "workspace_id": execution.workspace_id,
         "execution_id": execution.id,
@@ -691,10 +665,13 @@ def _record_provider_usage_observation(
         "usage": normalized,
         "observed_at": observed_at,
     }
-    if db.get_bind().dialect.name == "postgresql":
-        # The unique constraint is the concurrency boundary. A read-then-insert
-        # check is racy: two workers can both observe no row and one then fails
-        # with UniqueViolation. ON CONFLICT makes the ledger append idempotent.
+
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        # Let the database unique constraint arbitrate concurrent duplicate
+        # snapshots. Only the transaction that inserts the ledger row emits
+        # its matching audit event; both writes commit or roll back together.
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
         inserted_id = db.execute(
             pg_insert(ProviderUsageObservation)
             .values(**observation_values)
@@ -704,11 +681,10 @@ def _record_provider_usage_observation(
             .returning(ProviderUsageObservation.id)
         ).scalar_one_or_none()
         if inserted_id is None:
-            # Ledger row and its audit event are committed in the same
-            # transaction, so a conflicting committed row already has its
-            # corresponding audit event.
             return snapshot_hash
     else:
+        # SQLite support for lightweight unit tests. Production PostgreSQL
+        # uses the atomic insert above rather than a read-then-insert check.
         ledger_entry = db.query(ProviderUsageObservation).filter_by(
             org_id=execution.org_id,
             workspace_id=execution.workspace_id,
@@ -718,23 +694,8 @@ def _record_provider_usage_observation(
         ).one_or_none()
         if ledger_entry is None:
             db.add(ProviderUsageObservation(**observation_values))
-    existing_payloads = (
-        db.query(AuditEvent.payload)
-        .filter(
-            AuditEvent.org_id == execution.org_id,
-            AuditEvent.workspace_id == execution.workspace_id,
-            AuditEvent.event_type == "execution.provider_usage_observed",
-            AuditEvent.resource_type == "execution_attempt",
-            AuditEvent.resource_id == attempt.id,
-        )
-        .all()
-    )
-    if any(
-        isinstance(row[0], dict)
-        and row[0].get("snapshot_sha256") == snapshot_hash
-        for row in existing_payloads
-    ):
-        return snapshot_hash
+        else:
+            return snapshot_hash
 
     record_event(
         db,
@@ -756,7 +717,6 @@ def _record_provider_usage_observation(
         },
     )
     return snapshot_hash
-
 
 
 def _aggregate_provider_usage(db: Session, execution_id: str) -> dict | None:
