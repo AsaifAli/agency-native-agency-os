@@ -30,14 +30,25 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'client_onboardings contains a cross-workspace client reference';
             END IF;
             IF EXISTS (
+                SELECT 1 FROM public.contract_records c
+                LEFT JOIN public.clients cl
+                  ON cl.org_id = c.org_id
+                 AND cl.workspace_id = c.workspace_id
+                 AND cl.id = c.client_id
+                WHERE cl.id IS NULL
+            ) THEN
+                RAISE EXCEPTION 'contract_records contains a cross-workspace client reference';
+            END IF;
+            IF EXISTS (
                 SELECT 1 FROM public.client_onboardings o
                 LEFT JOIN public.contract_records c
                   ON c.org_id = o.org_id
                  AND c.workspace_id = o.workspace_id
                  AND c.id = o.contract_id
+                 AND c.client_id = o.client_id
                 WHERE c.id IS NULL
             ) THEN
-                RAISE EXCEPTION 'client_onboardings contains a cross-workspace contract reference';
+                RAISE EXCEPTION 'client_onboardings contains a contract/client mismatch or cross-workspace reference';
             END IF;
             IF EXISTS (
                 SELECT 1 FROM public.client_onboardings o
@@ -74,8 +85,17 @@ def upgrade() -> None:
     """)
 
     op.create_unique_constraint(
+        "uq_contract_records_scope_client", "contract_records",
+        ["org_id", "workspace_id", "id", "client_id"],
+    )
+    op.create_unique_constraint(
         "uq_client_onboardings_scope_id", "client_onboardings",
         ["org_id", "workspace_id", "id"],
+    )
+    op.create_foreign_key(
+        "fk_contract_records_client_scope", "contract_records", "clients",
+        ["org_id", "workspace_id", "client_id"],
+        ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
     )
     op.create_unique_constraint(
         "uq_onboarding_checklist_scope_id", "onboarding_checklist_items",
@@ -87,9 +107,9 @@ def upgrade() -> None:
         ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
     )
     op.create_foreign_key(
-        "fk_onboardings_contract_scope", "client_onboardings", "contract_records",
-        ["org_id", "workspace_id", "contract_id"],
-        ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
+        "fk_onboardings_contract_client_scope", "client_onboardings", "contract_records",
+        ["org_id", "workspace_id", "contract_id", "client_id"],
+        ["org_id", "workspace_id", "id", "client_id"], ondelete="RESTRICT",
     )
     op.create_foreign_key(
         "fk_onboardings_project_scope", "client_onboardings", "projects",
@@ -119,7 +139,9 @@ def downgrade() -> None:
     )
     op.drop_constraint("fk_onboardings_approval_scope", "client_onboardings", type_="foreignkey")
     op.drop_constraint("fk_onboardings_project_scope", "client_onboardings", type_="foreignkey")
-    op.drop_constraint("fk_onboardings_contract_scope", "client_onboardings", type_="foreignkey")
+    op.drop_constraint("fk_onboardings_contract_client_scope", "client_onboardings", type_="foreignkey")
+    op.drop_constraint("fk_contract_records_client_scope", "contract_records", type_="foreignkey")
+    op.drop_constraint("uq_contract_records_scope_client", "contract_records", type_="unique")
     op.drop_constraint("fk_onboardings_client_scope", "client_onboardings", type_="foreignkey")
     op.drop_constraint("uq_onboarding_checklist_scope_id", "onboarding_checklist_items", type_="unique")
     op.drop_constraint("uq_client_onboardings_scope_id", "client_onboardings", type_="unique")
