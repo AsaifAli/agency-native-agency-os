@@ -26,6 +26,7 @@ from app.models import (
     AuditEvent, ProviderUsageObservation,
 )
 from app.security_models import MachineIdentity
+from app.workforce_models import Delegation, OrchestrationPlanDraft, WorkforceMember
 from app.worker.processor import process_one_execution
 from app.db import (
     scoped_worker_capability_session_factory,
@@ -284,6 +285,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 client_a, alert_a,
             ])
             db.flush()
+            workforce_member = WorkforceMember(
+                org_id=org.id, workspace_id=workspace_a.id,
+                agent_id=agent.id, member_type="agent",
+                name=f"Worker member {suffix}", title="Execution agent",
+                department_key="engineering", responsibilities=[],
+                autonomy_level=1, status="active",
+            )
+            db.add(workforce_member)
+            db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Agent identity A {suffix}", subject_type="agent",
@@ -385,6 +395,38 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             )
             db.add(attempt_a_other)
             db.flush()
+            draft_a = OrchestrationPlanDraft(
+                org_id=org.id, workspace_id=workspace_a.id,
+                task_id=task_a.id, execution_id=execution.id,
+                requested_by_user_id=user.id,
+                created_by_member_id=workforce_member.id,
+                idempotency_key=f"draft-a-{suffix}", objective="Synthetic execution draft",
+                plan_title="Execution A draft",
+            )
+            draft_a_other = OrchestrationPlanDraft(
+                org_id=org.id, workspace_id=workspace_a.id,
+                task_id=task_a_other.id, execution_id=execution_a_other.id,
+                requested_by_user_id=user.id,
+                created_by_member_id=workforce_member.id,
+                idempotency_key=f"draft-other-{suffix}", objective="Synthetic other draft",
+                plan_title="Other execution draft",
+            )
+            delegation_a = Delegation(
+                org_id=org.id, workspace_id=workspace_a.id,
+                parent_task_id=task_a_other.id, child_task_id=task_a.id,
+                delegated_by_member_id=workforce_member.id,
+                assigned_to_member_id=workforce_member.id, status="queued",
+            )
+            delegation_a_other = Delegation(
+                org_id=org.id, workspace_id=workspace_a.id,
+                parent_task_id=task_a.id, child_task_id=task_a_other.id,
+                delegated_by_member_id=workforce_member.id,
+                assigned_to_member_id=workforce_member.id, status="queued",
+            )
+            db.add_all([draft_a, draft_a_other, delegation_a, delegation_a_other])
+            db.flush()
+            draft_a_id, draft_a_other_id = draft_a.id, draft_a_other.id
+            delegation_a_id, delegation_a_other_id = delegation_a.id, delegation_a_other.id
             history_observation_id = str(uuid.uuid4())
             other_execution_observation_id = str(uuid.uuid4())
             db.add_all([
@@ -487,6 +529,39 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ).scalars().all()
             assert visible_task_a_other == []
             assert visible_agent_a_other == []
+
+            # Execution workers can update only records bound to their execution.
+            visible_drafts = db.execute(text("""
+                SELECT id FROM public.orchestration_plan_drafts
+                WHERE id IN (:own_id, :other_id)
+            """), {"own_id": draft_a_id, "other_id": draft_a_other_id}).scalars().all()
+            assert visible_drafts == [draft_a_id]
+            visible_delegations = db.execute(text("""
+                SELECT id FROM public.delegations
+                WHERE id IN (:own_id, :other_id)
+            """), {"own_id": delegation_a_id, "other_id": delegation_a_other_id}).scalars().all()
+            assert visible_delegations == [delegation_a_id]
+            db.execute(text("""
+                UPDATE public.orchestration_plan_drafts
+                SET status = 'running' WHERE id = :id
+            """), {"id": draft_a_id})
+            db.execute(text("""
+                UPDATE public.delegations
+                SET status = 'running' WHERE id = :id
+            """), {"id": delegation_a_id})
+            db.commit()
+            with pytest.raises(DBAPIError):
+                db.execute(text("""
+                    UPDATE public.orchestration_plan_drafts
+                    SET status = 'failed' WHERE id = :id
+                """), {"id": draft_a_other_id})
+            db.rollback()
+            with pytest.raises(DBAPIError):
+                db.execute(text("""
+                    UPDATE public.delegations
+                    SET status = 'failed' WHERE id = :id
+                """), {"id": delegation_a_other_id})
+            db.rollback()
 
             # CRM records are workspace-scoped business data, not execution
             # resources. If the worker has table SELECT privilege, RLS must
@@ -772,6 +847,17 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 {"task_a_id": task_a_id, "task_a_other_id": task_a_other_id, "task_b_id": task_b_id},
             ).scalars().all()
             assert set(visible_fixture_tasks) == {task_a_id, task_a_other_id}
+
+            maintenance_drafts = set(db.execute(text("""
+                SELECT id FROM public.orchestration_plan_drafts
+                WHERE id IN (:own_id, :other_id)
+            """), {"own_id": draft_a_id, "other_id": draft_a_other_id}).scalars().all())
+            assert maintenance_drafts == {draft_a_id, draft_a_other_id}
+            maintenance_delegations = set(db.execute(text("""
+                SELECT id FROM public.delegations
+                WHERE id IN (:own_id, :other_id)
+            """), {"own_id": delegation_a_id, "other_id": delegation_a_other_id}).scalars().all())
+            assert maintenance_delegations == {delegation_a_id, delegation_a_other_id}
 
             visible_workspace_agents = set(db.execute(text("""
                 SELECT id FROM public.agents
