@@ -209,10 +209,50 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> None:
             SELECT
                 pg_catalog.has_schema_privilege(session_user, 'public', 'USAGE') AS public_usage,
                 pg_catalog.has_schema_privilege(session_user, 'agency_os_private', 'USAGE') AS private_usage,
-                pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE') AS checkpoint_usage
+                pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE') AS checkpoint_usage,
+                pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'CREATE') AS checkpoint_create
         """)).mappings().one()
-        if schemas["public_usage"] or schemas["private_usage"] or not schemas["checkpoint_usage"]:
+        if (
+            schemas["public_usage"]
+            or schemas["private_usage"]
+            or not schemas["checkpoint_usage"]
+            or schemas["checkpoint_create"]
+        ):
             raise RuntimeError("checkpoint worker schema privileges differ from the reviewed policy")
+
+        direct_table_access = connection.execute(text("""
+            SELECT COALESCE(bool_or(
+                pg_catalog.has_table_privilege(
+                    session_user, relation.oid, privilege.privilege_name
+                )
+            ), false)
+              FROM pg_catalog.pg_class AS relation
+              JOIN pg_catalog.pg_namespace AS namespace
+                ON namespace.oid = relation.relnamespace
+              CROSS JOIN (
+                  VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+                         ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')
+              ) AS privilege(privilege_name)
+             WHERE namespace.nspname = 'agency_os_checkpoint'
+               AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+        """)).scalar_one()
+        direct_sequence_access = connection.execute(text("""
+            SELECT COALESCE(bool_or(
+                pg_catalog.has_sequence_privilege(
+                    session_user, relation.oid, privilege.privilege_name
+                )
+            ), false)
+              FROM pg_catalog.pg_class AS relation
+              JOIN pg_catalog.pg_namespace AS namespace
+                ON namespace.oid = relation.relnamespace
+              CROSS JOIN (
+                  VALUES ('USAGE'), ('SELECT'), ('UPDATE')
+              ) AS privilege(privilege_name)
+             WHERE namespace.nspname = 'agency_os_checkpoint'
+               AND relation.relkind = 'S'
+        """)).scalar_one()
+        if direct_table_access or direct_sequence_access:
+            raise RuntimeError("checkpoint worker must use RPCs without direct table or sequence access")
 
         functions = set(connection.execute(text("""
             SELECT procedure.proname
