@@ -31,8 +31,8 @@ def get_user_by_email(db: Session, email: str, *, for_update: bool = False) -> U
 
 def get_user_by_id(db: Session, user_id: str) -> User | None:
     if db.get_bind().dialect.name == "postgresql":
-        return _lookup(db, "lookup_user_by_id", user_id=user_id)
-    return db.query(User).filter(User.id == user_id).first()
+        return _lookup(db, "lookup_active_user_by_id", user_id=user_id)
+    return db.query(User).filter(User.id == user_id, User.active.is_(True)).first()
 
 
 def get_user_by_oidc_subject(db: Session, issuer: str, subject: str) -> User | None:
