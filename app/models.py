@@ -572,6 +572,10 @@ class ProviderUsageObservation(Base):
             "org_id", "workspace_id", "attempt_id", "snapshot_sha256",
             name="uq_provider_usage_observation_snapshot",
         ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_provider_usage_observation_scope_id",
+        ),
         CheckConstraint("length(snapshot_sha256) = 64", name="ck_provider_usage_snapshot_sha256_length"),
         CheckConstraint("length(provider) BETWEEN 1 AND 80", name="ck_provider_usage_provider_nonempty"),
         CheckConstraint(
