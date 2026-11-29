@@ -34,7 +34,8 @@ def test_execution_bound_workforce_and_delegation_rows_remain_available():
 
     delegations = migration.worker_workspace_predicate("delegations")
     assert "delegations.child_task_id" in delegations
-    assert "e.task_id = delegations.child_task_id" in delegations
+    assert "e.task_id IN (" in delegations
+    assert "delegations.child_task_id" in delegations
 
     drafts = migration.worker_workspace_predicate("orchestration_plan_drafts")
     assert "execution_id" in drafts
@@ -64,6 +65,11 @@ def test_agent_session_insert_has_a_separate_execution_identity_check():
     source = MIGRATION_PATH.read_text()
     assert "check_predicate = predicate.replace(" in source
     assert "GRANT INSERT ON TABLE public.agent_sessions TO agency_os_worker" in source
+    assert "worker_agent_session_insert_guard" in source
+    insert_check = migration.worker_agent_session_insert_predicate()
+    assert "mi.id = agent_sessions.machine_identity_id" in insert_check
+    assert "mi.subject_id = e.agent_id" in insert_check
+    assert "worker_has_workspace_context" not in insert_check
 
 
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
