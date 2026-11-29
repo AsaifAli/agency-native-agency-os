@@ -2402,6 +2402,11 @@ def update_support_case_status(
         item.closed_at = now
     _event(db, org_id, p.user.id, "support.case_status_changed", "support_case", item.id,
            body.workspace_id, {"from": previous, "to": item.status, "note": note})
+    _outbox(
+        db, org_id, body.workspace_id, "support.case_status_changed", "support_case", item.id,
+        {"case_id": item.id, "from": previous, "to": item.status},
+        key_suffix=uuid.uuid4().hex,
+    )
     db.commit()
     db.refresh(item)
     return item
@@ -2569,6 +2574,11 @@ def create_support_case_message(
                "message_id": message.id, "kind": message.kind,
                "delivery_status": message.delivery_status,
            })
+    _outbox(
+        db, org_id, body.workspace_id, "support.case_message_recorded", "support_case", case.id,
+        {"case_id": case.id, "message_id": message.id, "kind": message.kind},
+        key_suffix=message.id,
+    )
     db.commit()
     db.refresh(message)
     return message
