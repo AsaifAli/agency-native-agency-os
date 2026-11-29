@@ -60,6 +60,7 @@ def test_snapshot_uses_repeatable_read_and_closes_transaction_before_return():
         "chain_valid": True,
     }
     engine = Mock()
+    engine.dialect.name = "postgresql"
     connection = _connection_with_result(row)
     connect_context = engine.connect.return_value
     configured_connection = connect_context.execution_options.return_value
@@ -86,6 +87,7 @@ def test_snapshot_uses_repeatable_read_and_closes_transaction_before_return():
 
 def test_expired_or_revoked_snapshot_capability_is_reported_as_lease_loss():
     engine = Mock()
+    engine.dialect.name = "postgresql"
     connection = _connection_with_result(None)
     connect_context = engine.connect.return_value
     configured_connection = connect_context.execution_options.return_value
@@ -109,6 +111,7 @@ def test_expired_or_revoked_snapshot_capability_is_reported_as_lease_loss():
 
 def test_completion_and_failure_are_separate_short_transactions():
     engine = Mock()
+    engine.dialect.name = "postgresql"
     connection = _connection_with_result(True)
     engine.begin.return_value.__enter__.return_value = connection
     database = PostgresCheckpointDatabase(engine)
