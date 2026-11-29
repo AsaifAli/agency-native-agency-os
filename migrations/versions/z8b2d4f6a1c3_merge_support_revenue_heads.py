@@ -1,15 +1,14 @@
-"""Merge support lifecycle and revenue qualification migration histories.
+"""Establish the revenue baseline before downstream support and artifact migrations.
 
-Revision ID: z8b2d4f6a1c3
-Revises: a7c9e1b3d5f7, z7a1c9e3f5b2
+The support integrity chain already descends from the later artifact/security
+line. Making this revision depend on that support head creates a cycle because
+the artifact evidence revision below depends on this revision. Keep the single
+revenue parent; the support chain is applied later through its existing ancestry.
 """
 from typing import Sequence, Union
 
 revision: str = "z8b2d4f6a1c3"
-down_revision: Union[str, Sequence[str], None] = (
-    "a7c9e1b3d5f7",
-    "z7a1c9e3f5b2",
-)
+down_revision: Union[str, Sequence[str], None] = "z7a1c9e3f5b2"
 branch_labels = None
 depends_on = None
 
@@ -20,6 +19,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     raise RuntimeError(
-        "Unsafe downgrade refused: migration histories are merged; use a reviewed "
+        "Unsafe downgrade refused: migration history is linearized; use a reviewed "
         "forward migration rather than reopening divergent schema heads."
     )
