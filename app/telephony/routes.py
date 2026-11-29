@@ -13,7 +13,10 @@ from app.domain_models import Lead, Contact
 from app.audit import record_event
 from app.action_policy import require_approved_action
 from app.telephony.models import CallSession, CallTranscript, OutboxEvent
-from app.telephony.schemas import CallCreate, CallStatusUpdate, CallOut, TranscriptCreate, TranscriptOut
+from app.telephony.schemas import (
+    CallCreate, CallStatusUpdate, CallOut, RecordingConsentUpdate,
+    TranscriptCreate, TranscriptOut,
+)
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/telephony", tags=["telephony"])
 WRITERS = {Role.owner, Role.admin, Role.operator}
@@ -73,7 +76,7 @@ def create_call(org_id: str, body: CallCreate,
         contact_id=body.contact_id, direction=body.direction,
         status="planned" if body.direction == "outbound" else "queued",
         phone_number=body.phone_number.strip(), purpose=body.purpose,
-        recording_consent=body.recording_consent, created_by=p.user.id,
+        recording_consent="not_requested", created_by=p.user.id,
     )
     db.add(item)
     db.flush()
@@ -81,6 +84,47 @@ def create_call(org_id: str, body: CallCreate,
             {"direction": item.direction, "status": item.status, "lead_id": item.lead_id})
     record_event(db, org_id, p.user.id, "telephony.call_created", "call", item.id,
                  body.workspace_id, {"direction": item.direction, "status": item.status})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.post("/calls/{call_id}/recording-consent", response_model=CallOut)
+def record_recording_consent(
+    org_id: str,
+    call_id: str,
+    body: RecordingConsentUpdate,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    item = _call(db, org_id, call_id)
+    _write(db, org_id, item.workspace_id, p)
+    recorded_at = datetime.now(timezone.utc)
+    item.recording_consent = body.status
+    item.recording_consent_source = body.source
+    item.recording_consent_evidence_reference = body.evidence_reference.strip()
+    item.recording_consent_recorded_at = recorded_at
+    item.recording_consent_recorded_by = p.user.id
+    db.flush()
+    _outbox(
+        db, org_id, item.workspace_id, "telephony.recording_consent_changed",
+        item.id,
+        {
+            "status": item.recording_consent,
+            "source": item.recording_consent_source,
+            "evidence_reference": item.recording_consent_evidence_reference,
+        },
+        key_suffix=f"{item.recording_consent}:{recorded_at.isoformat()}",
+    )
+    record_event(
+        db, org_id, p.user.id, "telephony.recording_consent_changed", "call",
+        item.id, item.workspace_id,
+        {
+            "status": item.recording_consent,
+            "source": item.recording_consent_source,
+            "evidence_reference": item.recording_consent_evidence_reference,
+        },
+    )
     db.commit()
     db.refresh(item)
     return item
@@ -172,6 +216,17 @@ def add_transcript(org_id: str, call_id: str, body: TranscriptCreate,
                    db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     item = _call(db, org_id, call_id)
     _write(db, org_id, item.workspace_id, p)
+    if (
+        item.recording_consent != "granted"
+        or not item.recording_consent_source
+        or not item.recording_consent_evidence_reference
+        or item.recording_consent_recorded_at is None
+        or item.recording_consent_recorded_by is None
+    ):
+        raise HTTPException(
+            403,
+            "Transcript ingestion blocked: auditable recording consent is not currently granted",
+        )
     transcript = CallTranscript(
         org_id=org_id, workspace_id=item.workspace_id, call_id=item.id,
         transcript_text=body.transcript_text, language=body.language,
