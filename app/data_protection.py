@@ -411,9 +411,20 @@ def protect_execution_request(
         allowed_control_keys = {
             "action", "resume_token", "resume_event_id",
             "interrupt_event_id", "interrupt_action",
+            # These two fields are OS audit metadata. Validate them here but
+            # never forward them to the provider runtime.
+            "requested_at", "requested_by",
         }
         if set(control_request) - allowed_control_keys:
             raise DataProtectionBlocked("INVALID_CONTROL_METADATA")
+        requested_at = control_request.get("requested_at")
+        if requested_at is not None and (
+            not isinstance(requested_at, str) or not requested_at or len(requested_at) > 64
+        ):
+            raise DataProtectionBlocked("INVALID_CONTROL_METADATA")
+        requested_by = control_request.get("requested_by")
+        if requested_by is not None:
+            _validate_runtime_identifier(requested_by, internal_scope_id=True)
         action = control_request.get("action")
         if not isinstance(action, str) or action not in {"resume", "pause", "cancel"}:
             raise DataProtectionBlocked("INVALID_CONTROL_METADATA")
@@ -469,8 +480,12 @@ def protect_execution_request(
     }
     safe_metadata = _sanitize_value(ordinary_metadata, counts)
     if control_request is not None:
+        provider_control_request = {
+            key: value for key, value in control_request.items()
+            if key not in {"requested_at", "requested_by"}
+        }
         safe_control_request = _sanitize_value(
-            control_request, counts,
+            provider_control_request, counts,
             trusted_internal_id_keys=frozenset({"resume_token"}),
         )
         safe_metadata["control_request"] = safe_control_request
