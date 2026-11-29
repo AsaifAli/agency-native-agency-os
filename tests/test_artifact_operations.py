@@ -235,6 +235,8 @@ def test_delete_request_marks_artifact_unavailable_before_async_work(artifact_co
         request_payload={
             "artifact_id": ctx["artifact_id"],
             "artifact_version": artifact.version,
+            "object_version": artifact.object_version,
+            "sha256": artifact.sha256,
             "operation": "delete",
         },
         resource_id=ctx["artifact_id"],
@@ -509,6 +511,8 @@ def test_delete_operation_requires_exact_workspace_grant_even_with_founder_appro
         request_payload={
             "artifact_id": ctx["artifact_id"],
             "artifact_version": artifact.version,
+            "object_version": artifact.object_version,
+            "sha256": artifact.sha256,
             "operation": "delete",
         },
         resource_id=ctx["artifact_id"],
