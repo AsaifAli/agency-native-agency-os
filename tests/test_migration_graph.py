@@ -43,6 +43,29 @@ def test_operational_alerts_branch_does_not_depend_on_its_descendant():
     assert not _is_ancestor(script, "z9d4f6a8b0c2", "a1b2c3d4e5f6")
 
 
+def test_merge_revisions_do_not_repeat_an_ancestor_as_a_parent():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revisions = {
+        revision.revision: revision
+        for revision in script.revision_map._revision_map.values()
+        if revision is not None and revision.revision is not None
+    }
+    for revision in revisions.values():
+        parents = _revision_parents(revision)
+        for index, left_parent in enumerate(parents):
+            for right_parent in parents[index + 1:]:
+                assert not _is_ancestor(script, left_parent, right_parent), (
+                    f"Merge revision {revision.revision} redundantly declares "
+                    f"ancestor {left_parent} alongside descendant {right_parent}"
+                )
+                assert not _is_ancestor(script, right_parent, left_parent), (
+                    f"Merge revision {revision.revision} redundantly declares "
+                    f"ancestor {right_parent} alongside descendant {left_parent}"
+                )
+
+
 def test_workspace_rls_release_runs_after_merged_application_schema():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
