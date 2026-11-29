@@ -15,13 +15,7 @@ from typing import Any, Mapping
 
 from app.artifact_gateway import build_object_key
 from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
-from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
-from app.artifact_storage import (
-    PrivateObjectReceipt,
-    PrivateObjectStorage,
-    StorageIntegrityError,
-    validate_private_object_receipt,
-)
+from app.artifact_storage import PrivateObjectStorage, validate_private_object_receipt
 
 
 _MAX_EVIDENCE_BYTES = 64 * 1024
