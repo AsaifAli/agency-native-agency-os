@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
-from app.machine_identity import authenticate_machine_token, authorize_tool_session, create_agent_session, expire_due_agent_sessions
+from app.machine_identity import _as_utc, authenticate_machine_token, authorize_tool_session, create_agent_session, expire_due_agent_sessions
 from app.models import Approval, ApprovalStatus, FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant
 from app.action_policy import machine_identity_provision_resource_id, machine_identity_revocation_resource_id
 from app.security_models import AgentSession, MachineIdentity, ToolInvocation
@@ -451,7 +451,8 @@ def test_machine_session_cannot_outlive_its_identity(security_client):
         session = create_agent_session(
             db, principal, purpose="Bounded session", data_class="public", ttl_seconds=3600
         )
-        assert session.expires_at <= principal.identity.expires_at
+        # SQLite drops timezone metadata on round-trip; compare normalized UTC values.
+        assert _as_utc(session.expires_at) <= _as_utc(principal.identity.expires_at)
     finally:
         db.close()
 
