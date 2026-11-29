@@ -169,8 +169,13 @@ def test_environment_factory_builds_only_a_small_checkpoint_role_pool(monkeypatc
     engine = Mock()
     create_engine = Mock(return_value=engine)
     monkeypatch.setattr(audit_checkpoint_database, "create_engine", create_engine)
+    verify_role = Mock()
+    monkeypatch.setattr(
+        audit_checkpoint_database, "verify_checkpoint_worker_database_role", verify_role
+    )
 
     database = PostgresCheckpointDatabase.from_environment()
+    verify_role.assert_called_once_with(engine)
 
     create_engine.assert_called_once_with(
         "postgresql://agency_os_checkpoint_worker:secret@localhost/agency_os",
