@@ -147,7 +147,7 @@ export default function OnboardingPage() {
     if (!onboarding.approval_id) return;
     setBusyId(onboarding.id); setError("");
     try {
-      await api<Onboarding>(`/v1/orgs/${orgId()}/operations/onboardings/${onboarding.id}/reject-activation`, {
+      await api<Onboarding>(`/v1/orgs/${orgId()}/operations/onboardings/${onboarding.id}/reject-activation?workspace_id=${encodeURIComponent(workspace)}`, {
         method: "POST",
         body: JSON.stringify({ approval_id: onboarding.approval_id, note: "Founder requested onboarding readiness revision" }),
       });
