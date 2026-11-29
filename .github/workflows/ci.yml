@@ -77,6 +77,68 @@ jobs:
         run: psql -h localhost -U agency_os -d agency_os_worker_test -v ON_ERROR_STOP=1 -f docker/postgres/test-init.sql
       - name: Validate migration graph
         run: alembic heads
+      - name: Diagnose Alembic revision graph without traversal
+        run: |
+          python - <<'PY'
+          from collections import defaultdict, deque
+
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          script = ScriptDirectory.from_config(Config("alembic.ini"))
+          revisions = {
+              revision.revision: revision
+              for revision in script.revision_map._revision_map.values()
+              if revision is not None and revision.revision is not None
+          }
+          parents = {}
+          children = defaultdict(list)
+          indegree = {revision_id: 0 for revision_id in revisions}
+          missing = set()
+
+          for revision_id, revision in revisions.items():
+              dependencies = set(revision._normalized_down_revisions)
+              dependencies.update(revision._normalized_resolved_dependencies)
+              parents[revision_id] = dependencies
+              for parent_id in dependencies:
+                  if parent_id not in revisions:
+                      missing.add((revision_id, parent_id))
+                      continue
+                  children[parent_id].append(revision_id)
+                  indegree[revision_id] += 1
+
+          ready = deque(
+              revision_id for revision_id, degree in indegree.items()
+              if degree == 0
+          )
+          ordered = []
+          while ready:
+              revision_id = ready.popleft()
+              ordered.append(revision_id)
+              for child_id in children[revision_id]:
+                  indegree[child_id] -= 1
+                  if indegree[child_id] == 0:
+                      ready.append(child_id)
+
+          print(f"Revision count: {len(revisions)}")
+          print(f"Alembic heads: {script.get_heads()}")
+          print(f"Merge revisions: {sum(len(rev._normalized_down_revisions) > 1 for rev in revisions.values())}")
+          print(f"Dependency revisions: {sum(bool(rev._normalized_resolved_dependencies) for rev in revisions.values())}")
+          if missing:
+              print(f"Missing parent references: {sorted(missing)}")
+              raise SystemExit("Alembic graph contains missing parent references")
+          if len(ordered) != len(revisions):
+              remaining = sorted(
+                  revision_id for revision_id, degree in indegree.items()
+                  if degree > 0
+              )
+              print(f"Cycle or unresolved dependency nodes: {remaining}")
+              print("Remaining parent edges:")
+              for revision_id in remaining:
+                  print(f"  {revision_id} <- {sorted(parents[revision_id])}")
+              raise SystemExit("Alembic graph is not a directed acyclic graph")
+          print("Revision dependency graph is acyclic.")
+          PY
       - name: Traverse Alembic revision graph
         env:
           DATABASE_URL: ${{ env.AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL }}
