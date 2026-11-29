@@ -104,6 +104,52 @@ def test_outbound_call_without_contact_is_blocked(client):
     assert blocked.status_code == 403
 
 
+
+def test_outbound_call_requires_founder_approval_bound_to_exact_call(client):
+    created = []
+    for _ in range(2):
+        response = client.post(f"/v1/orgs/{client.org_id}/telephony/calls", headers=headers(), json={
+            "workspace_id": client.ws_id, "direction": "outbound",
+            "phone_number": "+919999999999", "lead_id": client.lead_id,
+            "contact_id": client.contact_id, "purpose": "Requested discovery callback",
+        })
+        assert response.status_code == 201, response.text
+        created.append(response.json())
+
+    missing = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{created[0]['id']}",
+        headers=headers(), json={"status": "queued"},
+    )
+    assert missing.status_code == 403
+
+    approval_id = client.approve_call(created[0])
+    mismatched = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{created[1]['id']}",
+        headers=headers(), json={"status": "queued", "approval_id": approval_id},
+    )
+    assert mismatched.status_code == 403
+
+    accepted = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{created[0]['id']}",
+        headers=headers(), json={"status": "queued", "approval_id": approval_id},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_outbound_call_destination_must_match_consented_contact(client):
+    response = client.post(f"/v1/orgs/{client.org_id}/telephony/calls", headers=headers(), json={
+        "workspace_id": client.ws_id, "direction": "outbound",
+        "phone_number": "+918888888888", "contact_id": client.contact_id,
+    })
+    assert response.status_code == 201, response.text
+    approval_id = client.approve_call(response.json())
+    blocked = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{response.json()['id']}",
+        headers=headers(), json={"status": "queued", "approval_id": approval_id},
+    )
+    assert blocked.status_code == 403
+
+
 def test_cross_workspace_lead_reference_rejected(client):
     r = client.post(f"/v1/orgs/{client.org_id}/telephony/calls", headers=headers(), json={
         "workspace_id": client.ws_id, "direction": "inbound", "phone_number": "+919999999999",
