@@ -309,8 +309,12 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Agent identity A {suffix}", subject_type="agent",
                 subject_id=agent.id, token_hash=hashlib.sha256(f"{suffix}-identity-a".encode()).hexdigest(), token_prefix="aos_mi_a",
-                scopes=["sessions:create", "tools:invoke", "tool:sample"],
-                allowed_data_classes=["synthetic"],
+                scopes=[
+                    "sessions:create", "tools:invoke", "tool:sample",
+                    "tool:workspace.knowledge.search",
+                    "tool:revenue.lead.research.capture",
+                ],
+                allowed_data_classes=["synthetic", "public"],
                 expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
                 created_by_user_id=user.id,
             )
