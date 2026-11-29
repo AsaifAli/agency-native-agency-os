@@ -62,6 +62,12 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
             assert connection.execute(text(
                 "SELECT has_schema_privilege(session_user, 'agency_os_checkpoint', 'CREATE')"
             )).scalar_one() is False
+            assert connection.execute(text(
+                "SELECT has_schema_privilege(session_user, 'public', 'CREATE')"
+            )).scalar_one() is False
+            assert connection.execute(text(
+                "SELECT has_schema_privilege(session_user, 'agency_os_private', 'CREATE')"
+            )).scalar_one() is False
 
             checkpoint_object_privileges = connection.execute(text("""
                 SELECT COALESCE(bool_or(
