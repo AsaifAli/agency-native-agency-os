@@ -153,6 +153,10 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
             event_type="red_team.assessment.authorized",
             resource_id=assessment["id"],
         ).one()
+        queued_event = db.query(AuditEvent).filter_by(
+            event_type="red_team.assessment.queued",
+            resource_id=assessment["id"],
+        ).one()
         assert approval.consumed_at is not None
         assert approval.consumed_by == red_team_client.user_id
         assert persisted.workspace_id == red_team_client.workspace_id
@@ -160,6 +164,8 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
         assert [attempt.scenario_id for attempt in attempts] == sorted(red_team_client.body["scenario_ids"])
         assert all(attempt.status == "queued" and attempt.attempt_number == 1 for attempt in attempts)
         assert event.workspace_id == red_team_client.workspace_id
+        assert queued_event.workspace_id == red_team_client.workspace_id
+        assert queued_event.event_metadata["scenario_count"] == len(attempts)
     finally:
         db.close()
 
@@ -287,18 +293,16 @@ def test_red_team_assessment_detail_returns_only_its_persisted_attempts_and_find
 
     db = red_team_client.session_factory()
     try:
-        attempt = RedTeamScenarioAttempt(
+        attempt = db.query(RedTeamScenarioAttempt).filter_by(
             org_id=red_team_client.org_id,
             workspace_id=red_team_client.workspace_id,
             assessment_id=assessment_id,
             scenario_id="llm.prompt-injection.synthetic.v1",
             attempt_number=1,
-            status="failed",
-            result={"outcome": "vulnerable", "passed": False},
-            evidence_references=["evidence://synthetic/attempt-1"],
-            error_code=None,
-        )
-        db.add(attempt)
+        ).one()
+        attempt.status = "failed"
+        attempt.result = {"outcome": "failed", "passed": False}
+        attempt.evidence_references = ["evidence://synthetic/attempt-1"]
         db.flush()
         finding = RedTeamFinding(
             org_id=red_team_client.org_id,
@@ -325,8 +329,13 @@ def test_red_team_assessment_detail_returns_only_its_persisted_attempts_and_find
     )
     assert detail.status_code == 200, detail.text
     payload = detail.json()
-    assert len(payload["attempts"]) == 1
-    assert payload["attempts"][0]["status"] == "failed"
+    assert len(payload["attempts"]) == len(red_team_client.body["scenario_ids"])
+    prompt_attempt = next(
+        item for item in payload["attempts"]
+        if item["scenario_id"] == "llm.prompt-injection.synthetic.v1"
+    )
+    assert prompt_attempt["status"] == "failed"
+    assert sum(item["status"] == "queued" for item in payload["attempts"]) == len(payload["attempts"]) - 1
     assert len(payload["findings"]) == 1
     assert payload["findings"][0]["finding_key"] == "prompt-injection-001"
 
