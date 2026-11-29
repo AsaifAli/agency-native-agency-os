@@ -72,6 +72,12 @@ def process_one_red_team_attempt(
     never a synthetic pass. Claim and completion use separate transactions so
     no database transaction is held while a scenario adapter might run.
     """
+    # Do not lease or finalize work until a reviewed scenario runner and
+    # evidence writer are registered. Leaving attempts queued is safer than
+    # consuming their retry budget or recording a misleading not_tested result.
+    if not SCENARIO_RUNNERS:
+        return False
+
     with session_factory() as db:
         capability = claim_red_team_attempt(
             db, worker_id=worker_id, lease_seconds=lease_seconds,
