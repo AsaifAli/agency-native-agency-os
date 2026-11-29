@@ -71,5 +71,6 @@ def test_checkpoint_snapshot_rpc_recomputes_full_chain_and_returns_minimal_mater
     assert "audit.payload" not in sql.split("RETURNS TABLE", 1)[0]
     assert "GRANT EXECUTE" in sql
     assert "TO agency_os_checkpoint_worker" in sql
+    assert "FOR UPDATE OF event, capability" not in sql
     assert ":MI" not in sql
     assert ":SS" not in sql
