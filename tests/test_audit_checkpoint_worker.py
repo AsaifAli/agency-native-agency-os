@@ -382,3 +382,37 @@ def test_checkpoint_worker_derives_safe_heartbeat_interval_for_short_leases():
 
     assert len(database.claim_calls) == 1
     assert stop_event.stopped is True
+
+
+def test_checkpoint_worker_recovers_after_ambiguous_store_write_without_resigning():
+    class WriteThenTimeoutStore(FakeStore):
+        def __init__(self):
+            super().__init__()
+            self.first_write = True
+
+        def put_if_absent_monotonic(self, checkpoint_id, record):
+            if self.first_write:
+                self.first_write = False
+                self.records[checkpoint_id] = record
+                raise TimeoutError("synthetic ambiguous provider response")
+            return super().put_if_absent_monotonic(checkpoint_id, record)
+
+    database = FakeDatabase()
+    deps = dependencies(database)
+    store = WriteThenTimeoutStore()
+    deps["store"] = store
+
+    with pytest.raises(TimeoutError):
+        process_one_audit_checkpoint(worker_id="checkpoint-worker-1", **deps)
+
+    assert len(store.records) == 1
+    assert database.fail_calls[0][1] == "TimeoutError"
+    assert database.complete_calls == []
+
+    result = process_one_audit_checkpoint(worker_id="checkpoint-worker-1", **deps)
+
+    assert result["status"] == "completed"
+    assert result["persistence"] == "already_present"
+    assert len(store.records) == 1
+    assert deps["signer"].calls == 1
+    assert len(database.complete_calls) == 1
