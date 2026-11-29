@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Query, sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
@@ -211,3 +211,39 @@ def test_terminal_call_cannot_be_mutated(client):
     assert r.status_code == 200
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "failed"})
     assert r.status_code == 409
+
+
+def test_outbound_queue_locks_consent_and_suppression_records(client, monkeypatch):
+    locked_models = set()
+    original = Query.with_for_update
+
+    def track_lock(query, *args, **kwargs):
+        entity = query.column_descriptions[0].get("entity")
+        if entity is not None:
+            locked_models.add(entity)
+        return original(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", track_lock)
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls",
+        headers=headers(),
+        json={
+            "workspace_id": client.ws_id,
+            "direction": "outbound",
+            "phone_number": "+919999999999",
+            "lead_id": client.lead_id,
+            "contact_id": client.contact_id,
+            "purpose": "Requested discovery callback",
+        },
+    )
+    assert created.status_code == 201, created.text
+    approval_id = client.approve_call(created.json())
+
+    queued = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{created.json()['id']}",
+        headers=headers(),
+        json={"status": "queued", "approval_id": approval_id},
+    )
+    assert queued.status_code == 200, queued.text
+    assert Contact in locked_models
+    assert Lead in locked_models
