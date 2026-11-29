@@ -500,7 +500,14 @@ def update_opportunity_stage(
     org_id: str, opportunity_id: str, body: OpportunityStageUpdate,
     db: Session = Depends(get_db), p: Principal = Depends(get_principal),
 ):
-    item = db.query(Opportunity).filter_by(id=opportunity_id, org_id=org_id).first()
+    # Serialize concurrent stage changes so each transition records the
+    # actual immediately preceding stage, not a stale value from a racing read.
+    item = (
+        db.query(Opportunity)
+        .filter_by(id=opportunity_id, org_id=org_id)
+        .with_for_update()
+        .first()
+    )
     if item is None:
         raise HTTPException(404, "Opportunity not found")
     _write_access(org_id, p, db, item.workspace_id)
