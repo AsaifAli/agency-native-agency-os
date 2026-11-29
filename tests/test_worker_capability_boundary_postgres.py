@@ -399,6 +399,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 {"id": task_b_id},
             ).scalars().all()
             assert visible_execution == [execution_id]
+            visible_other_execution = db.execute(
+                text("SELECT id FROM public.executions WHERE id = :id"),
+                {"id": execution_a_other_id},
+            ).scalars().all()
+            assert visible_other_execution == []
             assert visible_task_a == [task_a_id]
             assert visible_task_b == []
             visible_identities = db.query(MachineIdentity.id).all()
