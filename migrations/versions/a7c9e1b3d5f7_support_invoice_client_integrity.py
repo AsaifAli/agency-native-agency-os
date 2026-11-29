@@ -22,6 +22,16 @@ def upgrade() -> None:
         BEGIN
             IF EXISTS (
                 SELECT 1
+                FROM public.client_onboardings o
+                LEFT JOIN public.projects p
+                  ON p.org_id = o.org_id AND p.workspace_id = o.workspace_id
+                 AND p.id = o.project_id AND p.client_id = o.client_id
+                WHERE o.project_id IS NOT NULL AND p.id IS NULL
+            ) THEN
+                RAISE EXCEPTION 'client_onboardings contains project/client scope mismatches';
+            END IF;
+            IF EXISTS (
+                SELECT 1
                 FROM public.support_cases s
                 LEFT JOIN public.contract_records c
                   ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id
@@ -68,6 +78,12 @@ def upgrade() -> None:
         "uq_projects_scope_client", "projects",
         ["org_id", "workspace_id", "id", "client_id"],
     )
+    op.drop_constraint("fk_onboardings_project_scope", "client_onboardings", type_="foreignkey")
+    op.create_foreign_key(
+        "fk_onboardings_project_client_scope", "client_onboardings", "projects",
+        ["org_id", "workspace_id", "project_id", "client_id"],
+        ["org_id", "workspace_id", "id", "client_id"], ondelete="RESTRICT",
+    )
     op.create_foreign_key(
         "fk_support_cases_contract_client_scope", "support_cases", "contract_records",
         ["org_id", "workspace_id", "contract_id", "client_id"],
@@ -94,6 +110,14 @@ def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
 
+    op.drop_constraint(
+        "fk_onboardings_project_client_scope", "client_onboardings", type_="foreignkey",
+    )
+    op.create_foreign_key(
+        "fk_onboardings_project_scope", "client_onboardings", "projects",
+        ["org_id", "workspace_id", "project_id"],
+        ["org_id", "workspace_id", "id"], ondelete="RESTRICT",
+    )
     op.drop_constraint(
         "fk_invoice_records_project_client_scope", "invoice_records", type_="foreignkey",
     )
