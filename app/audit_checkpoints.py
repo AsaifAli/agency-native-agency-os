@@ -111,9 +111,19 @@ class CheckpointSignatureVerifier(Protocol):
 
 @runtime_checkable
 class ImmutableCheckpointStore(Protocol):
-    """Independent store with atomic conditional create and read-after-write."""
+    """Independent store with atomic conditional create and per-org ordering.
 
-    def put_if_absent(self, checkpoint_id: str, record: SignedAuditCheckpoint) -> bool: ...
+    put_if_absent_monotonic must be one provider-side atomic operation. For a
+    new identity it accepts only a sequence strictly greater than the latest
+    accepted sequence for that organization (gaps are allowed). An exact
+    existing identity/content retry is idempotent. Same-identity different
+    content and lower/equal new identities are rejected. A client-side list or
+    read-then-write check is not a conforming implementation.
+    """
+
+    def put_if_absent_monotonic(
+        self, checkpoint_id: str, record: SignedAuditCheckpoint
+    ) -> bool: ...
 
     def get(self, checkpoint_id: str) -> SignedAuditCheckpoint | None: ...
 
@@ -122,6 +132,10 @@ class ImmutableCheckpointStore(Protocol):
 
 class CheckpointConflictError(RuntimeError):
     """A deterministic checkpoint identity already contains different content."""
+
+
+class CheckpointMonotonicityError(RuntimeError):
+    """A new checkpoint would move an organization's sequence backwards."""
 
 
 class CheckpointVerificationUnavailable(RuntimeError):
@@ -225,7 +239,7 @@ def persist_checkpoint_idempotently(
         )
 
     checkpoint_id = record.checkpoint_id
-    created = store.put_if_absent(checkpoint_id, record)
+    created = store.put_if_absent_monotonic(checkpoint_id, record)
 
     # Read back after both create and retry. A successful provider response is
     # not sufficient evidence that the exact immutable object is retrievable.
