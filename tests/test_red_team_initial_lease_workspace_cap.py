@@ -62,16 +62,33 @@ def test_initial_lease_workspace_cap_migration_is_worker_only_and_no_downgrade()
         migration.downgrade()
 
 
-def test_workspace_cap_restore_migration_executes_postgres_function_replacement():
-    migration_path = (
-        ROOT / "migrations" / "versions"
-        / "a3d5f7b9c1e3_red_team_claim_workspace_cap_restore.py"
-    )
-    spec = importlib.util.spec_from_file_location(
-        "red_team_claim_workspace_cap_restore", migration_path,
-    )
+@pytest.mark.parametrize(
+    "migration_filename,module_name,revision,down_revision",
+    [
+        (
+            "a3d5f7b9c1e3_red_team_claim_workspace_cap_restore.py",
+            "red_team_claim_workspace_cap_restore",
+            "a3d5f7b9c1e3",
+            "a2c4e6f8b0d2",
+        ),
+        (
+            "a4e6f8a0b2d4_red_team_claim_workspace_cap_execute.py",
+            "red_team_claim_workspace_cap_execute",
+            "a4e6f8a0b2d4",
+            "a3d5f7b9c1e3",
+        ),
+    ],
+)
+def test_workspace_cap_migrations_execute_postgres_function_replacement(
+    migration_filename, module_name, revision, down_revision,
+):
+    migration_path = ROOT / "migrations" / "versions" / migration_filename
+    spec = importlib.util.spec_from_file_location(module_name, migration_path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
+
+    assert migration.revision == revision
+    assert migration.down_revision == down_revision
 
     class Dialect:
         name = "postgresql"
