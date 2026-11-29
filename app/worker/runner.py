@@ -404,7 +404,7 @@ def run_worker(
                     "delegated_queued=%s red_team_attempts_recovered=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
                     "tool_payloads_purged=%s browser_sessions_pruned=%s",
-                    totals[0], totals[1], totals[2], totals[10], *totals[3:10], pruned_browser_sessions,
+                    totals[0], totals[1], totals[2], totals[10], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], pruned_browser_sessions,
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 
