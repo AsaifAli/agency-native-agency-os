@@ -121,6 +121,12 @@ class SupportCaseAssigneeUpdate(BaseModel):
     assignee_user_id: str | None = None
 
 
+class SupportCaseEscalationCreate(BaseModel):
+    workspace_id: str
+    level: int = Field(ge=1, le=3)
+    reason: str = Field(min_length=10, max_length=4000)
+
+
 class SupportCaseMessageCreate(BaseModel):
     workspace_id: str
     kind: str = Field(pattern="^(internal_note|client_inbound|outbound_draft|outbound_sent)$")
@@ -143,6 +149,10 @@ class SupportCaseOut(BaseModel):
     priority: str
     status: str
     assigned_to_user_id: str | None
+    escalation_level: int
+    escalation_reason: str
+    escalated_at: datetime | None
+    escalated_by_user_id: str | None
     response_sla_hours: int | None
     response_due_at: datetime | None
     first_response_at: datetime | None
@@ -2392,6 +2402,47 @@ def update_support_case_status(
         item.closed_at = now
     _event(db, org_id, p.user.id, "support.case_status_changed", "support_case", item.id,
            body.workspace_id, {"from": previous, "to": item.status, "note": note})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.post("/support-cases/{case_id}/escalate", response_model=SupportCaseOut)
+def escalate_support_case(
+    org_id: str, case_id: str, body: SupportCaseEscalationCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    item = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if item is None:
+        raise HTTPException(404, "Support case not found")
+    _write(org_id, body.workspace_id, p, db)
+    if item.status == "closed":
+        raise HTTPException(409, "Closed support cases cannot be escalated")
+    if body.level != item.escalation_level + 1:
+        raise HTTPException(409, "Escalations must advance exactly one level")
+    try:
+        reason, _ = sanitize_text(body.reason.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Escalation reason contains a blocked secret or invalid text") from exc
+    if len(reason) < 10:
+        raise HTTPException(422, "Escalation reason must contain at least 10 characters")
+    now = datetime.now(timezone.utc)
+    previous_level = item.escalation_level
+    item.escalation_level = body.level
+    item.escalation_reason = reason
+    item.escalated_at = now
+    item.escalated_by_user_id = p.user.id
+    _event(
+        db, org_id, p.user.id, "support.case_escalated", "support_case", item.id,
+        body.workspace_id,
+        {"from_level": previous_level, "to_level": body.level, "reason": reason},
+    )
+    _outbox(
+        db, org_id, body.workspace_id, "support.case_escalated", "support_case", item.id,
+        {"case_id": item.id, "level": body.level}, key_suffix=str(body.level),
+    )
     db.commit()
     db.refresh(item)
     return item
