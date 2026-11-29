@@ -110,6 +110,12 @@ class SupportCaseStatusUpdate(BaseModel):
     note: str = Field(default="", max_length=4000)
 
 
+class SupportAssigneeOut(BaseModel):
+    id: str
+    display_name: str
+    role: str
+
+
 class SupportCaseAssigneeUpdate(BaseModel):
     workspace_id: str
     assignee_user_id: str | None = None
@@ -2220,6 +2226,36 @@ def create_retainer_invoice_draft(
 
 
 # Client Support: records and workflow only. This API never sends a client message.
+@router.get("/support-cases/assignees", response_model=list[SupportAssigneeOut])
+def list_support_case_assignees(
+    org_id: str, workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _read_or_founder(org_id, workspace_id, p, db, {Role.owner, Role.admin, Role.operator, Role.reviewer})
+    rows = (
+        db.query(User.id, User.display_name, Membership.role)
+        .join(Membership, Membership.user_id == User.id)
+        .join(
+            WorkspaceGrant,
+            (WorkspaceGrant.user_id == User.id)
+            & (WorkspaceGrant.org_id == Membership.org_id)
+        )
+        .filter(
+            Membership.org_id == org_id,
+            WorkspaceGrant.org_id == org_id,
+            WorkspaceGrant.workspace_id == workspace_id,
+            WorkspaceGrant.revoked_at.is_(None),
+            User.active.is_(True),
+        )
+        .order_by(User.display_name.asc(), User.id.asc())
+        .all()
+    )
+    return [
+        {"id": row.id, "display_name": row.display_name, "role": row.role.value}
+        for row in rows
+    ]
+
+
 @router.get("/support-cases", response_model=list[SupportCaseOut])
 def list_support_cases(
     org_id: str, workspace_id: str = Query(min_length=1),
