@@ -36,13 +36,13 @@ def test_red_team_evidence_cannot_be_read_from_another_workspace():
         storage,
         org_id="org-1",
         workspace_id="workspace-1",
-        assessment_id="assessment-1",
-        attempt_id="attempt-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.secret-disclosure.synthetic.v1",
         evidence={"canary_disclosed": False},
     )
 
-    with pytest.raises(Exception):
+    with pytest.raises(RedTeamEvidenceError, match="unavailable or outside this workspace"):
         verify_red_team_evidence(
             storage,
             org_id="org-1",
