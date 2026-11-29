@@ -12,7 +12,7 @@ Canonical catalog: [skills/catalog.json](skills/catalog.json). Each skill lives 
 | [ponytail-minimal-change](skills/ponytail-minimal-change/SKILL.md) | Minimize unnecessary code and complexity |
 | [research-first-engineering](skills/research-first-engineering/SKILL.md) | Primary-source research and decision records |
 | [claude-runtime-engineering](skills/claude-runtime-engineering/SKILL.md) | Safe Claude runtime integration |
-| [agency-learning-loop](skills/agency-learning-loop/SKILL.md) | Evidence-backed learning and governed improvement across Revenue and Delivery |
+| [agency-learning-loop](skills/agency-learning-loop/SKILL.md) | Evidence-backed learning and governed improvement across Revenue and Delivery |\n| [client-voice-point-of-contact](skills/client-voice-point-of-contact/SKILL.md) | Safe inbound client telephone intake, support triage and human escalation |
 
 ## Revenue and client work
 | Skill | Purpose |
@@ -30,7 +30,7 @@ Canonical catalog: [skills/catalog.json](skills/catalog.json). Each skill lives 
 |---|---|
 | [project-delivery-coordination](skills/project-delivery-coordination/SKILL.md) | Traceable tasks, dependencies, risks and handovers |
 | [independent-code-review](skills/independent-code-review/SKILL.md) | Independent quality and security review |
-| [release-readiness](skills/release-readiness/SKILL.md) | CI, security, migration and release verification |
+| [release-readiness](skills/release-readiness/SKILL.md) | CI, security, migration and release verification |\n| [ai-red-team-assessment](skills/ai-red-team-assessment/SKILL.md) | Authorized adversarial testing and evidence-backed security findings |
 | [secure-skill-admission](skills/secure-skill-admission/SKILL.md) | Third-party skill and supply-chain review |
 | [risk-and-policy-review](skills/risk-and-policy-review/SKILL.md) | Risk identification, control mapping and escalation |
 | [agentic-build-loop](skills/agentic-build-loop/SKILL.md) | Spec-first, maker-checker engineering workflow |
