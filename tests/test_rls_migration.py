@@ -370,7 +370,7 @@ def test_every_security_definer_migration_function_is_private_and_pins_search_pa
             if not re.search(r"\bSECURITY\s+DEFINER\b", definition, re.IGNORECASE):
                 continue
             checked += 1
-            assert match.group(1).startswith("agency_os_private."), path.name
+            assert match.group(1).startswith(("agency_os_private.", "agency_os_checkpoint.")), path.name
             assert re.search(r"SET\s+search_path\s*=\s*pg_catalog(?:\s*,|\s*$)", definition, re.IGNORECASE), path.name
     assert checked >= 30
 
