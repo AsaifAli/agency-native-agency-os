@@ -11,6 +11,7 @@ from app.execution_service import create_execution
 from app.models import (
     Agent,
     AuditEvent,
+    ProviderUsageObservation,
     DataClass,
     Execution,
     ExecutionAttempt,
@@ -2498,6 +2499,18 @@ def test_provider_usage_snapshot_is_preserved_in_append_only_audit(worker_contex
     assert event.payload["source"] == "runtime_result"
     assert event.payload["usage"] == usage
     assert len(event.payload["snapshot_sha256"]) == 64
+
+    observation = db.query(ProviderUsageObservation).filter_by(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        attempt_id=attempt.id,
+    ).one()
+    assert observation.execution_id == execution.id
+    assert observation.provider == "claude_managed_agents"
+    assert observation.provider_session_id == "sesn_usage_audit"
+    assert observation.source == "runtime_result"
+    assert observation.snapshot_sha256 == event.payload["snapshot_sha256"]
+    assert observation.usage == usage
 
 
 
