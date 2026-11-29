@@ -484,10 +484,18 @@ def test_execution_metadata_blocks_structured_credentials_but_allows_resume_cont
     assert error.value.code == "SECRET_FIELD_DETECTED"
 
     safe = _request(request_metadata={
-        "control_request": {"action": "resume", "resume_token": "resume-token-123"},
+        "control_request": {
+            "action": "resume",
+            "resume_token": "resume-token-123",
+            "requested_at": "2026-11-29T09:00:00+00:00",
+            "requested_by": "user-123",
+        },
     })
     protected, _ = protect_execution_request(safe)
-    assert protected.request_metadata["control_request"]["resume_token"] == "resume-token-123"
+    control = protected.request_metadata["control_request"]
+    assert control["resume_token"] == "resume-token-123"
+    assert "requested_at" not in control
+    assert "requested_by" not in control
 
 
 def test_trusted_internal_metadata_keys_are_case_sensitive():
