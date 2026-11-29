@@ -116,7 +116,7 @@ REQUIRED_RLS_TABLES = frozenset({
     "communication_blocks", "communication_consents", "contact_activities",
     "contacts", "contract_records", "delegations", "evaluation_runs",
     "executions", "founder_authorities", "invoice_records",
-    "lead_research_drafts", "lead_research_records", "leads",
+    "lead_research_drafts", "lead_research_records", "lead_qualification_assessments", "leads",
     "machine_identities", "machine_session_credentials", "memberships", "milestones",
     "onboarding_checklist_items", "opportunities", "orchestration_plan_drafts",
     "orchestration_plan_delegations", "orchestration_plans", "outbound_message_events", "outbound_messages",
