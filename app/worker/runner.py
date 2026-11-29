@@ -29,6 +29,7 @@ from app.worker_service import (
     claim_worker_maintenance_scope,
     recover_expired_red_team_attempts,
 )
+from app.worker.red_team_processor import process_one_red_team_attempt
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +83,25 @@ def _run_red_team_recovery(
         )
         db.commit()
     return recovered
+
+
+def _run_red_team_attempts(
+    session_factory: SessionFactory,
+    *,
+    worker_id: str,
+    batch_size: int,
+) -> int:
+    """Process a bounded number of queued attempts inside the leased workspace."""
+    processed = 0
+    for _ in range(min(batch_size, 10)):
+        if not process_one_red_team_attempt(
+            session_factory=session_factory,
+            worker_id=worker_id,
+            lease_seconds=min(settings.worker_lease_seconds, 300),
+        ):
+            break
+        processed += 1
+    return processed
 
 
 def _run_provider_usage_reconciliation(
@@ -292,7 +312,7 @@ def run_worker(
 
         if now >= next_maintenance_at:
             cursor_workspace_id = None
-            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
             while not stop_event.is_set():
                 # The database chooses exactly one workspace. The worker never
                 # receives an unscoped tenant inventory or chooses a tenant ID.
@@ -326,6 +346,7 @@ def run_worker(
                     published = retried = dead = requeued = 0
                     usage_reconciled = 0
                     red_team_recovered = 0
+                    red_team_processed = 0
 
                     if not stop_event.is_set():
                         promoted, recovered, queued = _run_maintenance(
@@ -334,6 +355,11 @@ def run_worker(
                     if not stop_event.is_set():
                         red_team_recovered = _run_red_team_recovery(
                             scoped_factory, maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        red_team_processed = _run_red_team_attempts(
+                            scoped_factory, worker_id=worker_id,
+                            batch_size=maintenance_batch_size,
                         )
                     if not stop_event.is_set():
                         expired_sessions = _run_session_maintenance(
@@ -382,11 +408,12 @@ def run_worker(
                 totals[8] += retention["tool_payloads_purged"]
                 totals[9] += usage_reconciled
                 totals[10] += red_team_recovered
+                totals[11] += red_team_processed
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
                     promoted, recovered, queued, expired_sessions,
                     published, retried, dead, requeued, usage_reconciled,
-                    red_team_recovered,
+                    red_team_recovered, red_team_processed,
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
                 ))
 
@@ -401,10 +428,10 @@ def run_worker(
             if any(totals) or pruned_browser_sessions:
                 logger.info(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
-                    "delegated_queued=%s red_team_attempts_recovered=%s sessions_expired=%s outbox_published=%s "
+                    "delegated_queued=%s red_team_attempts_recovered=%s red_team_attempts_processed=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
                     "tool_payloads_purged=%s browser_sessions_pruned=%s",
-                    totals[0], totals[1], totals[2], totals[10], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], pruned_browser_sessions,
+                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], pruned_browser_sessions,
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 
