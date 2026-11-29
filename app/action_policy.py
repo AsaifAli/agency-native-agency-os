@@ -24,6 +24,7 @@ MANDATORY_APPROVAL_ACTIONS = {
     "security.permission.change",
     "security.assessment.execute",
     "scope.change.accept",
+    "telephony.outbound_call",
 }
 
 
