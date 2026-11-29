@@ -28,6 +28,8 @@ def test_red_team_claim_rpc_is_worker_only_and_lease_fenced():
     assert "assessment_row.expires_at > clock_timestamp()" in source
     assert "assessment_row.environment IN ('local', 'development', 'staging')" in source
     assert "assessment_row.data_class IN ('public', 'synthetic')" in source
+    assert "json_array_elements_text(assessment_row.scenario_ids)" in source
+    assert "allowed.value = attempt_row.scenario_id" in source
     assert "attempt_row.attempt_number BETWEEN 1 AND 3" in source
     assert "lease_generation = next_generation" in source
     assert "lease_expires_at = lease_deadline" in source

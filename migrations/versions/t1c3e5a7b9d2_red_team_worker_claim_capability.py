@@ -115,6 +115,11 @@ def upgrade() -> None:
               AND assessment_row.expires_at > clock_timestamp()
               AND assessment_row.environment IN ('local', 'development', 'staging')
               AND assessment_row.data_class IN ('public', 'synthetic')
+              AND EXISTS (
+                  SELECT 1
+                  FROM json_array_elements_text(assessment_row.scenario_ids) AS allowed(value)
+                  WHERE allowed.value = attempt_row.scenario_id
+              )
             ORDER BY attempt_row.created_at, attempt_row.id
             LIMIT 1
             FOR UPDATE OF attempt_row SKIP LOCKED;
