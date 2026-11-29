@@ -583,4 +583,4 @@ def format_outbox_metrics(summary: dict) -> str:
         f"agency_os_outbox_exhausted_pending {exhausted}",
         "",
     ])
-    return "\\n".join(lines)
+    return "\n".join(lines)
