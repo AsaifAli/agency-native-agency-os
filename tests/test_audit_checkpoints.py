@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import base64
 import hashlib
 import hmac
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
