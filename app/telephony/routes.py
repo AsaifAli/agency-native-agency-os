@@ -11,6 +11,7 @@ from app.db import get_db
 from app.models import Role
 from app.domain_models import Lead, Contact
 from app.audit import record_event
+from app.action_policy import require_approved_action
 from app.telephony.models import CallSession, CallTranscript, OutboxEvent
 from app.telephony.schemas import CallCreate, CallStatusUpdate, CallOut, TranscriptCreate, TranscriptOut
 
@@ -29,7 +30,7 @@ def _write(db: Session, org_id: str, workspace_id: str, principal: Principal):
 
 
 def _call(db: Session, org_id: str, call_id: str):
-    item = db.query(CallSession).filter_by(id=call_id, org_id=org_id).first()
+    item = db.query(CallSession).filter_by(id=call_id, org_id=org_id).with_for_update().first()
     if item is None:
         raise HTTPException(404, "Call not found")
     return item
@@ -112,6 +113,29 @@ def update_call(org_id: str, call_id: str, body: CallStatusUpdate,
             lead = db.query(Lead).filter_by(id=item.lead_id, org_id=org_id, workspace_id=item.workspace_id).first()
             if lead is None or lead.stage == "suppressed" or lead.suppression_reason:
                 raise HTTPException(403, "Outbound call blocked: lead is suppressed or unavailable")
+        # Consent is bound to the exact CRM phone number, not merely to a contact.
+        normalized_destination = "".join(ch for ch in item.phone_number if ch.isdigit())
+        normalized_contact_phone = "".join(ch for ch in (contact.phone or "") if ch.isdigit())
+        if not normalized_destination or normalized_destination != normalized_contact_phone:
+            raise HTTPException(403, "Outbound call blocked: destination does not match the consented contact number")
+        if not body.approval_id:
+            raise HTTPException(403, "Founder approval is required before queueing an outbound call")
+        require_approved_action(
+            db,
+            approval_id=body.approval_id,
+            org_id=org_id,
+            workspace_id=item.workspace_id,
+            action_type="telephony.outbound_call",
+            resource_id=item.id,
+            actor_user_id=p.user.id,
+            expected_request_payload={
+                "call_id": item.id,
+                "phone_number": item.phone_number,
+                "contact_id": item.contact_id,
+                "lead_id": item.lead_id,
+                "purpose": item.purpose,
+            },
+        )
     if body.provider_call_id and not body.provider:
         raise HTTPException(422, "Provider name is required with provider_call_id")
     if body.provider_call_id and body.provider and db.query(CallSession.id).filter(
