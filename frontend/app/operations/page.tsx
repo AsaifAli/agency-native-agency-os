@@ -11,6 +11,16 @@ type ExceptionItem = {
   action_type?: string; error_code?: string | null;
   error_message?: string | null; attempt_count?: number; max_attempts?: number;
 };
+type DeadLetterItem = {
+  id: string;
+  event_type: string;
+  schema_version: number;
+  aggregate_type: string;
+  attempts: number;
+  max_attempts: number;
+  created_at: string;
+  error_type: string;
+};
 type AgentMetric = {
   agent_id: string; name: string; department: string;
   executions: number; succeeded: number; failed: number; active: number; attempts: number;
@@ -32,6 +42,8 @@ export default function OperationsPage() {
   const [exceptions, setExceptions] = useState<ExceptionItem[]>([]);
   const [agents, setAgents] = useState<AgentMetric[]>([]);
   const [outbox, setOutbox] = useState<OutboxHealth | null>(null);
+  const [deadLetters, setDeadLetters] = useState<DeadLetterItem[]>([]);
+  const [deadLetterError, setDeadLetterError] = useState("");
   const [outboxError, setOutboxError] = useState("");
   const [outboxLoading, setOutboxLoading] = useState(false);
   const [outboxRefresh, setOutboxRefresh] = useState(0);
@@ -82,13 +94,24 @@ export default function OperationsPage() {
       setOutboxLoading(true);
       setOutboxError("");
       try {
-        const summary = await api<OutboxHealth>(
-          `/v1/orgs/${orgId()}/operations/outbox-health?workspace_id=${encodeURIComponent(workspace)}`,
-        );
-        if (!cancelled) setOutbox(summary);
+        const [summary, deadLetterRows] = await Promise.all([
+          api<OutboxHealth>(
+            `/v1/orgs/${orgId()}/operations/outbox-health?workspace_id=${encodeURIComponent(workspace)}`,
+          ),
+          api<DeadLetterItem[]>(
+            `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/outbox/dead-letters?limit=50`,
+          ),
+        ]);
+        if (!cancelled) {
+          setOutbox(summary);
+          setDeadLetters(deadLetterRows);
+          setDeadLetterError("");
+        }
       } catch (e) {
         if (!cancelled) {
           setOutbox(null);
+          setDeadLetters([]);
+          setDeadLetterError((e as Error).message);
           setOutboxError((e as Error).message);
         }
       } finally {
@@ -173,6 +196,30 @@ export default function OperationsPage() {
               </div>
             </div>
             <div className="activity-meta">Observed {new Date(outbox.observed_at).toLocaleString()}. This view is read-only; recovery and replay controls are not enabled.</div>
+            <div style={{height:18}}/>
+            <div className="panel-head">
+              <div>
+                <div className="panel-title">Dead-letter events</div>
+                <div className="activity-meta">Founder-only, workspace-scoped metadata. Payloads, identifiers and raw error text are never displayed.</div>
+              </div>
+              <span className="panel-note">{deadLetters.length} shown · maximum 50</span>
+            </div>
+            {deadLetterError ? <div className="error">{deadLetterError}</div> : deadLetters.length ? (
+              <div className="activity">
+                {deadLetters.map(item => (
+                  <div className="activity-row" key={item.id}>
+                    <span className="activity-dot"/>
+                    <div>
+                      <div className="activity-title">{item.event_type}</div>
+                      <div className="activity-meta">
+                        {item.aggregate_type} · schema v{item.schema_version} · {item.attempts}/{item.max_attempts} attempts · {item.error_type} · {new Date(item.created_at).toLocaleString()}
+                      </div>
+                    </div>
+                    <span className="status blocked">Dead letter</span>
+                  </div>
+                ))}
+              </div>
+            ) : <div className="empty">No dead-letter events in this workspace.</div>}
           </> : <div className="empty">Select a workspace to view outbox health.</div>}
       </section>
     </Page>
