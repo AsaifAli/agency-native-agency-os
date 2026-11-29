@@ -667,7 +667,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             # The worker may create a session only for the active execution's
             # agent identity; a different same-workspace session stays hidden.
             execution_row = db.query(Execution).filter_by(id=execution_id).one()
-            execution_row.status = ExecutionStatus.RUNNING
+            execution_row.status = ExecutionStatus.running
             db.flush()
             current_session = AgentSession(
                 org_id=capability.org_id, workspace_id=capability.workspace_id,
@@ -1511,8 +1511,8 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
     worker_b = f"red-team-worker-b-{suffix}"
     user = User(email=f"red-team-claim-{suffix}@example.test")
     org = Organization(name=f"Red Team claim boundary {suffix}")
-    workspace_a_id = f"00000000-0000-4000-8000-{suffix}"
-    workspace_b_id = f"00000000-0000-4000-8001-{suffix}"
+    workspace_a_id = f"fffffff0-0000-4000-8000-{suffix}"
+    workspace_b_id = f"fffffff1-0000-4000-8000-{suffix}"
     scenario_id = "llm.prompt-injection.synthetic.v1"
     assessment_ids = []
     attempt_ids = []
