@@ -46,6 +46,9 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
         with Admin() as db:
             db.add_all([org, founder, org_owner_without_founder_grant])
             db.flush()
+            org_id = org.id
+            founder_id = founder.id
+            owner_id = org_owner_without_founder_grant.id
             granted_workspace = Workspace(
                 org_id=org.id, name="Granted qualification workspace",
                 created_by=founder.id,
@@ -165,7 +168,7 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
             granted_workspace_id = granted_workspace.id
 
         with App() as db:
-            set_rls_context(db, user_id=founder.id)
+            set_rls_context(db, user_id=founder_id)
             visible = db.query(LeadQualificationAssessment).all()
             assert [row.id for row in visible] == [granted_assessment_id]
             assert db.query(LeadQualificationAssessment).filter_by(
@@ -177,11 +180,11 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
 
             # A valid lead in another workspace must still fail the RLS WITH CHECK.
             db.add(LeadQualificationAssessment(
-                org_id=org.id, workspace_id=hidden_workspace_id,
+                org_id=org_id, workspace_id=hidden_workspace_id,
                 lead_id=hidden_lead_id, score=60, confidence_score=60,
                 recommendation="review_required",
                 score_components={"fit": 60, "confidence": 60},
-                created_by=founder.id,
+                created_by=founder_id,
             ))
             with pytest.raises(DBAPIError):
                 db.flush()
@@ -191,13 +194,13 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
         # has workspace access and UPDATE column grants, but the trigger rejects
         # a decision unless the authenticated actor has an explicit founder grant.
         with App() as db:
-            set_rls_context(db, user_id=org_owner_without_founder_grant.id)
+            set_rls_context(db, user_id=owner_id)
             row = db.query(LeadQualificationAssessment).filter_by(
                 id=granted_assessment_id
             ).one()
             row.decision = "accepted"
             row.rationale = "Owner role alone is insufficient."
-            row.decided_by_user_id = org_owner_without_founder_grant.id
+            row.decided_by_user_id = owner_id
             row.decided_at = datetime.now(timezone.utc)
             with pytest.raises(DBAPIError):
                 db.flush()
@@ -205,18 +208,18 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
 
         # Explicit founder authority permits exactly one decision transition.
         with App() as db:
-            set_rls_context(db, user_id=founder.id)
+            set_rls_context(db, user_id=founder_id)
             row = db.query(LeadQualificationAssessment).filter_by(
                 id=granted_assessment_id
             ).one()
             row.decision = "accepted"
             row.rationale = "Reviewed against the cited research evidence."
-            row.decided_by_user_id = founder.id
+            row.decided_by_user_id = founder_id
             row.decided_at = datetime.now(timezone.utc)
             db.commit()
 
         with App() as db:
-            set_rls_context(db, user_id=founder.id)
+            set_rls_context(db, user_id=founder_id)
             row = db.query(LeadQualificationAssessment).filter_by(
                 id=granted_assessment_id
             ).one()
@@ -228,7 +231,7 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
             db.rollback()
 
             # The application role has no DELETE privilege on this table.
-            set_rls_context(db, user_id=founder.id)
+            set_rls_context(db, user_id=founder_id)
             row = db.query(LeadQualificationAssessment).filter_by(
                 id=granted_assessment_id
             ).one()
