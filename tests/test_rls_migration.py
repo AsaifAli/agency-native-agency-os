@@ -33,6 +33,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
     expected.pop("learning_candidates", None)
+    # Provider usage observations use a dedicated additive RLS migration.
+    expected.pop("provider_usage_observations", None)
     # Session credentials are protected by a dedicated execution-bound insert policy
     # and a SECURITY DEFINER authentication function, not the general tenant policy.
     expected.pop("machine_session_credentials", None)
@@ -101,6 +103,8 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
+        "provider_usage_observations",
+        "provider_usage_observations",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
