@@ -18,12 +18,10 @@ def _migration():
     return module
 
 
-def test_unbound_business_tables_are_maintenance_only():
+def test_unbound_business_tables_fail_closed():
     migration = _migration()
     for table in ("clients", "proposals", "projects", "invoice_records"):
-        predicate = migration.worker_workspace_predicate(table)
-        assert "worker_has_workspace_context" in predicate
-        assert "worker_has_execution_context" not in predicate
+        assert migration.worker_workspace_predicate(table) == "FALSE"
 
 
 def test_execution_bound_workforce_and_delegation_rows_remain_available():
