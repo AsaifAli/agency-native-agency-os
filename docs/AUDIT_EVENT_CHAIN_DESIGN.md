@@ -19,7 +19,7 @@ The design does not claim to prevent a superuser from changing the live database
 
 Maintain one independent monotonically increasing sequence per organization in a companion ledger under `agency_os_private`, keyed to the immutable `audit_events.id`. Do **not** add or backfill hash columns on `audit_events`: its existing append-only trigger intentionally rejects UPDATE even from the non-superuser table owner, so rewriting historical audit rows would weaken an established invariant. The private chain-entry row stores:
 
-- `event_id` (unique FK to `public.audit_events.id`, with deletion restricted)
+- `event_id` (unique event identifier; deliberately no foreign key to `public.audit_events`, so a privileged deletion leaves an orphaned chain entry that the verifier can report)
 - `org_id`
 - `chain_sequence BIGINT NOT NULL`
 - `previous_hash BYTEA NOT NULL` (32 bytes; genesis uses a fixed all-zero value)
@@ -73,7 +73,7 @@ No cloud storage provider, KMS, key, or immutable-retention capability is assume
 
 - Use a forward-only migration; do not drop, update, or rewrite existing audit events.
 - Create the private companion tables, backfill chain entries for historical events in deterministic per-organization order (created_at, then event ID), and record the backfill boundary.
-- Prevent concurrent audit inserts during the backfill/trigger cutover with an explicit, bounded table lock in the migration transaction; validate expected lock duration and table size before production rollout.
+- Prevent concurrent audit inserts during the backfill/trigger cutover with an explicit, bounded `SHARE ROW EXCLUSIVE` table lock in the migration transaction. This blocks writes while allowing ordinary reads; validate expected lock duration and table size before production rollout.
 - Install the INSERT-chain trigger only after historical backfill completes. If backfill cannot complete safely within the migration window, stop and design a resumable, dual-write cutover rather than weakening append-only protection.
 - Preserve the current append-only trigger and strengthen it; do not create an UPDATE/DELETE path for application or worker roles.
 - Ensure chain metadata cannot be modified by app/worker roles, including direct SQL attempts.
