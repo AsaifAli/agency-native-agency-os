@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert len(script.get_heads()) == 1
+    assert script.get_heads() == ["d2e4f6a8b0c1"]
 
 
 def test_operational_alerts_branch_does_not_depend_on_its_descendant():
@@ -41,6 +41,26 @@ def test_operational_alerts_branch_does_not_depend_on_its_descendant():
     assert operational_alerts.down_revision == "z8b2d4f6a1c3"
     assert not _is_ancestor(script, "a1b2c3d4e5f6", "z9d4f6a8b0c2")
     assert not _is_ancestor(script, "z9d4f6a8b0c2", "a1b2c3d4e5f6")
+
+
+def test_qa_merge_preserves_both_independent_heads():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    qa_merge = script.get_revision("q1a2b3c4d5e6")
+    assert set(_revision_parents(qa_merge)) == {
+        "b7e1c3d5f902", "d1e3f5a7b9c2",
+    }
+
+
+def test_final_merge_joins_support_and_application_heads():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    final_merge = script.get_revision("d2e4f6a8b0c1")
+    assert set(_revision_parents(final_merge)) == {
+        "a7c9e1b3d5f7", "c9e2a4b6d810",
+    }
 
 
 def test_merge_revisions_do_not_repeat_an_ancestor_as_a_parent():
@@ -90,4 +110,4 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
     assert integrity_revision.down_revision == "ab2c3d4e5f67"
-    assert script.get_heads() == ["c9e2a4b6d810"]
+    assert script.get_heads() == ["d2e4f6a8b0c1"]
