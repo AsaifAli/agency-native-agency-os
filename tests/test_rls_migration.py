@@ -469,6 +469,8 @@ def test_support_and_invoice_bind_contract_and_project_to_the_same_client():
     assert "fk_support_cases_project_client_scope" in support_fks
     assert "fk_invoice_records_contract_client_scope" in invoice_fks
     assert "fk_invoice_records_project_client_scope" in invoice_fks
+    onboarding = Base.metadata.tables["client_onboardings"]
+    assert "fk_onboardings_project_client_scope" in {fk.name for fk in onboarding.foreign_key_constraints}
     assert "uq_projects_scope_client" in project_uniques
 
 
@@ -480,4 +482,5 @@ def test_support_invoice_client_integrity_migration_preflights_and_adds_composit
     assert "fk_support_cases_project_client_scope" in source
     assert "fk_invoice_records_contract_client_scope" in source
     assert "fk_invoice_records_project_client_scope" in source
+    assert "fk_onboardings_project_client_scope" in source
     assert "RAISE EXCEPTION" in source
