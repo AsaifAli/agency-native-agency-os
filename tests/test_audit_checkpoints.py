@@ -773,3 +773,32 @@ def test_persistence_rejects_registry_fingerprint_change_after_write():
 
     assert registry.calls == 2
     assert len(store.records) == 1
+
+
+def test_persistence_recovers_ambiguous_write_by_retrying_same_identity():
+    class AmbiguousWriteStore(MemoryCheckpointStore):
+        def __init__(self):
+            super().__init__()
+            self.fail_after_first_write = True
+
+        def put_if_absent_monotonic(self, checkpoint_id, record):
+            created = super().put_if_absent_monotonic(checkpoint_id, record)
+            if created and self.fail_after_first_write:
+                self.fail_after_first_write = False
+                raise TimeoutError("synthetic response lost after durable write")
+            return created
+
+    store = AmbiguousWriteStore()
+    record = signed_record()
+    verifier = FakeVerifier(b"unit-test-only-secret")
+
+    with pytest.raises(TimeoutError):
+        persist_checkpoint_idempotently(
+            store, record, verifier, key_registry=TestKeyRegistry()
+        )
+
+    assert len(store.records) == 1
+    assert persist_checkpoint_idempotently(
+        store, record, verifier, key_registry=TestKeyRegistry()
+    ) == "already_present"
+    assert len(store.records) == 1
