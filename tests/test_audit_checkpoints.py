@@ -844,3 +844,116 @@ def test_database_checkpoint_verification_fails_closed_on_registry_outage_before
             FakeVerifier(b"unit-test-only-secret"),
             key_registry=UnavailableRegistry(),
         )
+
+
+def test_database_checkpoint_producer_signs_and_persists_only_verified_stable_head(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import create_checkpoint_from_database
+
+    head_hash = "a" * 64
+    local_chain = {
+        "valid": True, "head_sequence": 42, "head_hash": head_hash, "failures": [],
+    }
+    snapshot = {
+        "status": "snapshot_verified",
+        "org_id": "org-synthetic-001",
+        "database_head_sequence": 42,
+        "database_head_hash": head_hash,
+        "database_hash_at_checkpoint": head_hash,
+        "database_serialization_version": 1,
+        "failures": [],
+    }
+    monkeypatch.setattr(audit_chain, "verify_audit_chain", lambda _connection, _org: local_chain)
+    monkeypatch.setattr(
+        audit_chain, "read_audit_chain_checkpoint_snapshot",
+        lambda _connection, _org, *, checkpoint_sequence: (
+            snapshot if checkpoint_sequence == 42 else pytest.fail("wrong checkpoint sequence")
+        ),
+    )
+
+    store = MemoryCheckpointStore()
+    record, persistence = create_checkpoint_from_database(
+        object(),
+        "org-synthetic-001",
+        signer=FakeSigner(b"unit-test-only-secret"),
+        signing_key_id="test-key-v1",
+        verifier=FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
+        store=store,
+        created_at=datetime(2026, 11, 29, 10, 30, 0, 123456, tzinfo=timezone.utc),
+    )
+
+    assert persistence == "created"
+    assert record.payload.chain_sequence == 42
+    assert record.payload.chain_head_hash == head_hash
+    assert store.get(record.checkpoint_id) == record
+
+
+def test_database_checkpoint_producer_refuses_invalid_or_unstable_chain(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import create_checkpoint_from_database
+
+    monkeypatch.setattr(
+        audit_chain, "verify_audit_chain",
+        lambda _connection, _org: {
+            "valid": False, "head_sequence": 42, "head_hash": "a" * 64,
+            "failures": [{"code": "EVENT_HASH_MISMATCH"}],
+        },
+    )
+    signer = Mock(side_effect=AssertionError("invalid chain must not be signed"))
+    with pytest.raises(ValueError, match="local audit chain"):
+        create_checkpoint_from_database(
+            object(),
+            "org-synthetic-001",
+            signer=signer,
+            signing_key_id="test-key-v1",
+            verifier=FakeVerifier(b"unit-test-only-secret"),
+            key_registry=TestKeyRegistry(),
+            store=MemoryCheckpointStore(),
+            created_at=datetime(2026, 11, 29, 10, 30, tzinfo=timezone.utc),
+        )
+    signer.assert_not_called()
+
+
+def test_database_checkpoint_producer_reuses_existing_checkpoint_for_same_head(monkeypatch):
+    from app import audit_chain
+    from app.audit_checkpoints import create_checkpoint_from_database
+
+    existing = signed_record()
+    head_hash = existing.payload.chain_head_hash
+    monkeypatch.setattr(
+        audit_chain, "verify_audit_chain",
+        lambda _connection, _org: {
+            "valid": True, "head_sequence": 42, "head_hash": head_hash, "failures": [],
+        },
+    )
+    monkeypatch.setattr(
+        audit_chain, "read_audit_chain_checkpoint_snapshot",
+        lambda _connection, _org, *, checkpoint_sequence: {
+            "status": "snapshot_verified", "org_id": "org-synthetic-001",
+            "database_head_sequence": 42, "database_head_hash": head_hash,
+            "database_hash_at_checkpoint": head_hash,
+            "database_serialization_version": 1, "failures": [],
+        },
+    )
+
+    class ExistingStore(MemoryCheckpointStore):
+        def __init__(self, record):
+            super().__init__()
+            self.records[record.checkpoint_id] = record
+
+    signer = Mock(side_effect=AssertionError("existing checkpoint must be reused"))
+    record, persistence = create_checkpoint_from_database(
+        object(),
+        "org-synthetic-001",
+        signer=signer,
+        signing_key_id="test-key-v1",
+        verifier=FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
+        store=ExistingStore(existing),
+        created_at=datetime(2026, 11, 29, 11, 30, tzinfo=timezone.utc),
+    )
+
+    assert record == existing
+    assert persistence == "already_present"
+    signer.assert_not_called()
