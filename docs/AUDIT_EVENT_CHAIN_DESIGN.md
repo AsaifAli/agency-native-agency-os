@@ -187,3 +187,18 @@ A checkpoint operation is successful only after the exact stored record has been
 ### Additional acceptance cases
 
 Add automated tests for: same-identity identical retry; same-identity conflicting payload/signature; lower-sequence rejection; monotonic higher-sequence acceptance with gaps; ambiguous write reconciliation; read-after-write mismatch; checkpoint signature verification before database comparison; database rollback below checkpoint; exact-sequence hash mismatch; valid historical checkpoint with a newer local suffix; stale-checkpoint freshness reporting; wrong-organization substitution; unknown/revoked key handling; and routine key retirement preserving historical verification.
+
+
+## Atomic monotonic checkpoint-store contract
+
+Any future independent checkpoint store adapter must implement the provider-neutral ImmutableCheckpointStore.put_if_absent_monotonic contract. The operation must be atomic at the provider boundary; an application-side list_for_org followed by put_if_absent is not sufficient because concurrent writers can both pass a preflight check.
+
+For each organization, the adapter must enforce:
+
+- A new checkpoint identity is accepted only when its sequence is strictly greater than the latest accepted sequence for that organization. Sequence gaps are permitted.
+- A retry of the exact same deterministic identity and exact same signed record is idempotent; the subsequent read-after-write check still compares the complete record.
+- Reuse of an identity with different content is rejected by the subsequent exact read-back comparison.
+- A lower or equal sequence under a new identity is rejected with CheckpointMonotonicityError.
+- The ordering decision and conditional object creation must be one atomic provider operation or transaction, protected against concurrent writers.
+
+The current repository defines this contract and exercises it with a synthetic in-memory test double. It does not yet include a production adapter, so atomic ordering against concurrent independent writers is not implemented or proven. Do not enable checkpoint production until a selected provider can demonstrate these semantics with concurrency and failure-injection tests.
