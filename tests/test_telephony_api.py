@@ -66,7 +66,8 @@ def test_outbound_call_transcript_and_transactional_events(client):
     assert r.status_code == 201, r.text
     call = r.json(); assert call["status"] == "planned"
     call_id = call["id"]
-    r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "queued"})
+    approval_id = client.approve_call(call)
+    r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "queued", "approval_id": approval_id})
     assert r.status_code == 200, r.text
     r = client.patch(f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}", headers=headers(), json={"status": "ringing", "provider": "test-provider", "provider_call_id": "call-123"})
     assert r.status_code == 200, r.text
