@@ -85,29 +85,65 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "Claude Managed Agents returned an invalid response."
             ) from exc
 
-    def _validate_mcp_environment(self, client: httpx.Client) -> None:
+    def _validate_provider_environment(self, client: httpx.Client) -> None:
+        """Fail closed unless the configured cloud sandbox has an exact egress allowlist."""
         environment = self._request(
             client, "GET", f"/v1/environments/{self.config.claude_managed_environment_id}"
         )
-        if not isinstance(environment, dict) or environment.get("archived_at") is not None:
-            raise RuntimeNotConfiguredError("Claude MCP requires an active cloud environment.")
+        if (
+            not isinstance(environment, dict)
+            or environment.get("id") != self.config.claude_managed_environment_id
+            or environment.get("archived_at") is not None
+        ):
+            raise RuntimeNotConfiguredError("Claude Managed Agents requires the configured active environment.")
+
         environment_config = environment.get("config")
         if not isinstance(environment_config, dict) or environment_config.get("type") != "cloud":
-            raise RuntimeNotConfiguredError("Claude MCP is supported only in a managed cloud environment.")
+            raise RuntimeNotConfiguredError("Claude Managed Agents requires a managed cloud environment.")
+
         networking = environment_config.get("networking")
-        host = urlparse(self.config.claude_managed_mcp_public_base_url).hostname
-        allowed_hosts = networking.get("allowed_hosts") if isinstance(networking, dict) else None
-        if (
-            not isinstance(networking, dict)
-            or networking.get("type") != "limited"
-            or networking.get("allow_mcp_servers") is True
-            or not isinstance(allowed_hosts, list)
-            or host not in allowed_hosts
-        ):
+        if not isinstance(networking, dict) or networking.get("type") != "limited":
             raise RuntimeNotConfiguredError(
-                "Claude MCP requires limited environment networking, an exact MCP host allowlist entry, "
-                "and allow_mcp_servers=false."
+                "Claude Managed Agents requires limited networking; unrestricted egress is not permitted."
             )
+        if networking.get("allow_package_managers") is True or networking.get("allow_mcp_servers") is True:
+            raise RuntimeNotConfiguredError(
+                "Claude Managed Agents environment enables an unapproved broad egress capability."
+            )
+
+        raw_allowed_hosts = networking.get("allowed_hosts")
+        allowed_hosts = [] if raw_allowed_hosts is None else raw_allowed_hosts
+        if (
+            not isinstance(allowed_hosts, list)
+            or any(
+                not isinstance(host, str)
+                or not host
+                or host != host.strip()
+                or "://" in host
+                or "/" in host
+                or ":" in host
+                or "*" in host
+                for host in allowed_hosts
+            )
+            or len(allowed_hosts) != len(set(allowed_hosts))
+        ):
+            raise RuntimeNotConfiguredError("Claude Managed Agents environment egress allowlist is invalid.")
+
+        expected_hosts: set[str] = set()
+        if self.config.claude_managed_mcp_enabled:
+            host = urlparse(self.config.claude_managed_mcp_public_base_url).hostname
+            if not isinstance(host, str) or not host:
+                raise RuntimeNotConfiguredError("Claude MCP requires a valid public service hostname.")
+            expected_hosts.add(host.lower())
+
+        if {host.lower() for host in allowed_hosts} != expected_hosts:
+            raise RuntimeNotConfiguredError(
+                "Claude Managed Agents environment must allow only the exact OS-approved egress hosts."
+            )
+
+    def _validate_mcp_environment(self, client: httpx.Client) -> None:
+        """Backward-compatible alias for the shared provider sandbox policy."""
+        self._validate_provider_environment(client)
 
     def _mcp_session_url(self, os_session_id: str) -> str:
         origin = self.config.claude_managed_mcp_public_base_url.rstrip("/")
@@ -776,6 +812,9 @@ class ManagedAgentsRuntime(AgentRuntime):
             # Validate the provider Agent on every attempt, including recovery of a
             # persisted session. Provider-side configuration can change between retries.
             enabled_tools = self._validate_provider_agent(client, request)
+            # Validate the sandbox on every attempt, including retries: provider-side
+            # environment configuration may have changed since the last session.
+            self._validate_provider_environment(client)
             resuming_existing_session = bool(request.external_run_id)
             session_id = request.external_run_id
             mcp_state: dict | None = None
@@ -794,7 +833,6 @@ class ManagedAgentsRuntime(AgentRuntime):
                 mcp_state = None
 
             if self.config.claude_managed_mcp_enabled:
-                self._validate_mcp_environment(client)
                 if resuming_existing_session:
                     if request.get_mcp_provider_credential is None:
                         raise RuntimeManualReviewRequired(
