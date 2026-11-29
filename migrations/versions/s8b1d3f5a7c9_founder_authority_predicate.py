@@ -54,6 +54,35 @@ def upgrade() -> None:
         "agency_os_private.user_has_founder_authority(text, text) TO agency_os_app"
     )
 
+    # These policies previously queried founder_authorities directly. The
+    # application role no longer has SELECT on that table, so route the
+    # authorization check through the same narrowly scoped predicate.
+    op.execute("DROP POLICY IF EXISTS workspace_update ON public.workspaces")
+    op.execute("""
+        CREATE POLICY workspace_update ON public.workspaces
+        FOR UPDATE
+        USING (
+            agency_os_private.user_has_founder_authority(
+                org_id, nullif(current_setting('agency_os.user_id', true), '')
+            )
+        )
+        WITH CHECK (
+            agency_os_private.user_has_founder_authority(
+                org_id, nullif(current_setting('agency_os.user_id', true), '')
+            )
+        )
+    """)
+    op.execute("DROP POLICY IF EXISTS workspace_delete ON public.workspaces")
+    op.execute("""
+        CREATE POLICY workspace_delete ON public.workspaces
+        FOR DELETE
+        USING (
+            agency_os_private.user_has_founder_authority(
+                org_id, nullif(current_setting('agency_os.user_id', true), '')
+            )
+        )
+    """)
+
 
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
