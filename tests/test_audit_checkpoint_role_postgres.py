@@ -99,22 +99,30 @@ def test_checkpoint_login_has_no_direct_table_privileges():
     try:
         with engine.connect() as connection:
             for table_name in PROTECTED_TABLES:
-                table = connection.execute(
-                    text("SELECT pg_catalog.to_regclass(:table_name)"),
-                    {"table_name": table_name},
-                ).scalar_one()
-                assert table is not None, f"Required protected table is missing: {table_name}"
+                schema_name, relation_name = table_name.split(".", 1)
+                table_oid = connection.execute(text("""
+                    SELECT relation.oid
+                    FROM pg_catalog.pg_class AS relation
+                    JOIN pg_catalog.pg_namespace AS schema
+                      ON schema.oid = relation.relnamespace
+                    WHERE schema.nspname = :schema_name
+                      AND relation.relname = :relation_name
+                """), {
+                    "schema_name": schema_name,
+                    "relation_name": relation_name,
+                }).scalar_one_or_none()
+                assert table_oid is not None, f"Required protected table is missing: {table_name}"
 
                 privileges = connection.execute(text("""
                     SELECT
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'SELECT') AS can_select,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'INSERT') AS can_insert,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'UPDATE') AS can_update,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'DELETE') AS can_delete,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'TRUNCATE') AS can_truncate,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'REFERENCES') AS can_reference,
-                        pg_catalog.has_table_privilege(current_user, :table_name, 'TRIGGER') AS can_trigger
-                """), {"table_name": table_name}).mappings().one()
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'SELECT') AS can_select,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'INSERT') AS can_insert,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'UPDATE') AS can_update,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'DELETE') AS can_delete,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'TRUNCATE') AS can_truncate,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'REFERENCES') AS can_reference,
+                        pg_catalog.has_table_privilege(current_user, :table_oid, 'TRIGGER') AS can_trigger
+                """), {"table_oid": table_oid}).mappings().one()
 
                 assert not any(privileges.values()), (
                     f"Checkpoint login has unexpected direct privilege on {table_name}: "
@@ -139,13 +147,20 @@ def test_checkpoint_login_cannot_execute_the_request_producer_trigger_function()
     engine = _engine()
     try:
         with engine.connect() as connection:
+            function_oid = connection.execute(text("""
+                SELECT procedure.oid
+                FROM pg_catalog.pg_proc AS procedure
+                JOIN pg_catalog.pg_namespace AS schema
+                  ON schema.oid = procedure.pronamespace
+                WHERE schema.nspname = 'agency_os_private'
+                  AND procedure.proname = 'enqueue_audit_checkpoint_request'
+                  AND procedure.pronargs = 0
+            """)).scalar_one()
             allowed = connection.execute(text("""
                 SELECT pg_catalog.has_function_privilege(
-                    current_user,
-                    'agency_os_private.enqueue_audit_checkpoint_request()',
-                    'EXECUTE'
+                    current_user, :function_oid, 'EXECUTE'
                 )
-            """)).scalar_one()
+            """), {"function_oid": function_oid}).scalar_one()
             assert allowed is False
     finally:
         engine.dispose()
