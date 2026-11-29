@@ -1289,6 +1289,53 @@ def test_managed_agents_rejects_unrestricted_environment_without_mcp():
     assert ("POST", "/v1/sessions") not in calls
 
 
+def test_managed_agents_revalidates_environment_before_resuming_existing_session():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test",
+                "archived_at": None,
+                "tools": [],
+                "mcp_servers": [],
+                "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            # Simulate provider-side drift after the original session was created.
+            return httpx.Response(200, json={
+                "id": "env_test",
+                "archived_at": None,
+                "config": {
+                    "type": "cloud",
+                    "networking": {"type": "unrestricted"},
+                },
+            })
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeNotConfiguredError, match="limited networking"):
+        runtime.start(request(
+            external_run_id="sesn_existing",
+            attempt_number=2,
+        ))
+
+    assert calls == [
+        ("GET", "/v1/agents/agent_test"),
+        ("GET", "/v1/environments/env_test"),
+    ]
+
+
 def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_start():
     calls = []
 
