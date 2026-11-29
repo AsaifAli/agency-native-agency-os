@@ -29,6 +29,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     # original tenant-RLS revision immutable.
     expected.pop("project_outcomes", None)
     expected.pop("outcome_measurements", None)
+    expected.pop("qa_issues", None)
     expected.pop("orchestration_plan_delegations", None)
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
@@ -103,7 +104,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations",
+        "provider_usage_observations", "qa_issues",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
