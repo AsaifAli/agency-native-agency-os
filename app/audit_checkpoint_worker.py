@@ -188,7 +188,7 @@ def _validate_snapshot(
         or head_sequence != checkpoint_sequence
         or bytes(head_hash) != bytes(checkpoint_hash)
     ):
-        raise ValueError("checkpoint snapshot head does not match verified checkpoint")
+        raise ValueError("checkpoint snapshot does not match latest verified head")
 
     serialization_version = snapshot.get("serialization_version")
     if serialization_version != SUPPORTED_CHAIN_SERIALIZATION_VERSION:
