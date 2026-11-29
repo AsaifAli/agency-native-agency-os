@@ -17,8 +17,8 @@ from sqlalchemy.orm import sessionmaker
 from app.execution_service import create_execution
 from app.config import settings
 from app.models import (
-    Execution, ExecutionAttempt, ExecutionAttemptStatus, AuditEvent,
-    ProviderUsageObservation,
+    Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
+    AuditEvent, ProviderUsageObservation,
 )
 from app.security_models import MachineIdentity
 from app.worker.processor import process_one_execution
@@ -283,13 +283,62 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
             # Simulate legacy/recovered state where the persisted attempt history
             # is ahead of the denormalized execution counter.
-            db.add(ExecutionAttempt(
+            attempt_a_history = ExecutionAttempt(
                 execution_id=execution.id,
                 attempt_number=1,
                 runtime="mock",
                 status=ExecutionAttemptStatus.abandoned,
                 finished_at=datetime.now(timezone.utc),
-            ))
+            )
+            db.add(attempt_a_history)
+
+            # A second execution in the same workspace must not become visible
+            # to a worker holding only execution's lease. Its abandoned Managed
+            # Agents attempt is eligible only for the separate workspace
+            # reconciliation capability.
+            execution_a_other = create_execution(
+                db, org_id=org.id, workspace_id=workspace_a.id,
+                task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
+                idempotency_key=f"worker-capability-same-workspace-{suffix}",
+            )
+            execution_a_other.runtime = "claude_managed_agents"
+            execution_a_other.status = ExecutionStatus.retry_wait
+            execution_a_other.attempt_count = 1
+            managed_session_id = f"managed-session-{suffix}"
+            attempt_a_other = ExecutionAttempt(
+                execution_id=execution_a_other.id,
+                attempt_number=1,
+                runtime="claude_managed_agents",
+                status=ExecutionAttemptStatus.abandoned,
+                external_run_id=managed_session_id,
+                finished_at=datetime.now(timezone.utc),
+            )
+            db.add(attempt_a_other)
+            db.flush()
+            history_observation_id = str(uuid.uuid4())
+            other_execution_observation_id = str(uuid.uuid4())
+            db.add_all([
+                ProviderUsageObservation(
+                    id=history_observation_id,
+                    org_id=org.id, workspace_id=workspace_a.id,
+                    execution_id=execution.id, attempt_id=attempt_a_history.id,
+                    provider="mock", provider_session_id=None,
+                    source="runtime_result", snapshot_sha256="d" * 64,
+                    usage={"input_tokens": 2, "output_tokens": 1},
+                    observed_at=datetime.now(timezone.utc),
+                ),
+                ProviderUsageObservation(
+                    id=other_execution_observation_id,
+                    org_id=org.id, workspace_id=workspace_a.id,
+                    execution_id=execution_a_other.id, attempt_id=attempt_a_other.id,
+                    provider="claude_managed_agents",
+                    provider_session_id=managed_session_id,
+                    source="provider_session_reconciliation",
+                    snapshot_sha256="e" * 64,
+                    usage={"input_tokens": 7, "output_tokens": 2},
+                    observed_at=datetime.now(timezone.utc),
+                ),
+            ])
             execution_b = create_execution(
                 db, org_id=org.id, workspace_id=workspace_b.id,
                 task_id=task_b.id, agent_id=agent_b.id, requested_by=user.id,
@@ -309,6 +358,9 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 observed_at=datetime.now(timezone.utc),
             ))
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
+            execution_a_other_id = execution_a_other.id
+            attempt_a_history_id = attempt_a_history.id
+            attempt_a_other_id = attempt_a_other.id
             workspace_a_id, workspace_b_id = workspace_a.id, workspace_b.id
             db.commit()
 
@@ -368,11 +420,14 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 "usage": '{"input_tokens": 11, "output_tokens": 3}',
             })
             visible_usage = db.execute(text("""
-                SELECT id, workspace_id
+                SELECT id, workspace_id, execution_id, attempt_id
                 FROM public.provider_usage_observations
                 ORDER BY id
             """)).all()
-            assert visible_usage == [(observation_a_id, workspace_a_id)]
+            assert set(visible_usage) == {
+                (history_observation_id, workspace_a_id, execution_id, attempt_a_history_id),
+                (observation_a_id, workspace_a_id, execution_id, capability.attempt_id),
+            }
             usage_write_privileges = db.execute(text("""
                 SELECT
                     has_table_privilege(current_user, 'public.provider_usage_observations', 'UPDATE'),
@@ -396,6 +451,33 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 WHERE id = :identity_id
             """), {"identity_id": identity_a_id})
             db.commit()
+
+        for denied_execution_id, denied_attempt_id, denied_provider in (
+            (execution_id, attempt_a_history_id, "mock"),
+            (execution_a_other_id, attempt_a_other_id, "claude_managed_agents"),
+        ):
+            with scoped_factory() as db:
+                with pytest.raises(DBAPIError):
+                    db.execute(text("""
+                        INSERT INTO public.provider_usage_observations (
+                            id, org_id, workspace_id, execution_id, attempt_id,
+                            provider, provider_session_id, source, snapshot_sha256,
+                            usage, observed_at, created_at
+                        ) VALUES (
+                            :id, :org_id, :workspace_id, :execution_id, :attempt_id,
+                            :provider, NULL, 'runtime_result', :snapshot_sha256,
+                            CAST(:usage AS json), clock_timestamp(), clock_timestamp()
+                        )
+                    """), {
+                        "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                        "workspace_id": capability.workspace_id,
+                        "execution_id": denied_execution_id,
+                        "attempt_id": denied_attempt_id,
+                        "provider": denied_provider,
+                        "snapshot_sha256": uuid.uuid4().hex + uuid.uuid4().hex,
+                        "usage": '{"input_tokens": 19, "output_tokens": 4}',
+                    })
+                db.rollback()
 
         with scoped_factory() as db:
             with pytest.raises(DBAPIError):
@@ -450,13 +532,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
         # access only the database-selected workspace and is explicitly released.
         with Worker() as scope_claim_db:
             workspace_capability = claim_worker_maintenance_scope(
-                scope_claim_db, worker_id=worker_id, lease_seconds=120,
+                scope_claim_db, worker_id=worker_id,
+                after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
             )
             assert workspace_capability is not None
-            # Maintenance claims are global and ordered across every workspace
-            # in the disposable database, not scoped to this test's organization.
-            # Assert the returned capability is the sole visible workspace rather
-            # than assuming this fixture is the first workspace in the database.
+            assert workspace_capability.workspace_id == workspace_a_id
             scope_claim_db.commit()
 
         workspace_factory = scoped_worker_workspace_session_factory(
@@ -476,12 +556,59 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 """),
                 {"task_a_id": task_a_id, "task_b_id": task_b_id},
             ).scalars().all()
-            expected_fixture_tasks = (
-                [task_a_id] if workspace_capability.workspace_id == workspace_a_id
-                else [task_b_id] if workspace_capability.workspace_id == workspace_b_id
-                else []
-            )
-            assert visible_fixture_tasks == expected_fixture_tasks
+            assert visible_fixture_tasks == [task_a_id]
+            visible_usage_ids = set(db.execute(text(
+                "SELECT id FROM public.provider_usage_observations"
+            )).scalars().all())
+            assert visible_usage_ids == {
+                history_observation_id, other_execution_observation_id,
+                observation_a_id,
+            }
+
+            # Workspace maintenance may reconcile only abandoned/failed Managed
+            # Agents attempts; it cannot forge ordinary runtime-result evidence.
+            with pytest.raises(DBAPIError):
+                db.execute(text("""
+                    INSERT INTO public.provider_usage_observations (
+                        id, org_id, workspace_id, execution_id, attempt_id,
+                        provider, provider_session_id, source, snapshot_sha256,
+                        usage, observed_at, created_at
+                    ) VALUES (
+                        :id, :org_id, :workspace_id, :execution_id, :attempt_id,
+                        'claude_managed_agents', :provider_session_id,
+                        'runtime_result', :snapshot_sha256,
+                        CAST(:usage AS json), clock_timestamp(), clock_timestamp()
+                    )
+                """), {
+                    "id": str(uuid.uuid4()), "org_id": org.id,
+                    "workspace_id": workspace_a_id,
+                    "execution_id": execution_a_other_id,
+                    "attempt_id": attempt_a_other_id,
+                    "provider_session_id": managed_session_id,
+                    "snapshot_sha256": "f" * 64,
+                    "usage": '{"input_tokens": 23, "output_tokens": 5}',
+                })
+            db.rollback()
+            db.execute(text("""
+                INSERT INTO public.provider_usage_observations (
+                    id, org_id, workspace_id, execution_id, attempt_id,
+                    provider, provider_session_id, source, snapshot_sha256,
+                    usage, observed_at, created_at
+                ) VALUES (
+                    :id, :org_id, :workspace_id, :execution_id, :attempt_id,
+                    'claude_managed_agents', :provider_session_id,
+                    'provider_session_reconciliation', :snapshot_sha256,
+                    CAST(:usage AS json), clock_timestamp(), clock_timestamp()
+                )
+            """), {
+                "id": str(uuid.uuid4()), "org_id": org.id,
+                "workspace_id": workspace_a_id,
+                "execution_id": execution_a_other_id,
+                "attempt_id": attempt_a_other_id,
+                "provider_session_id": managed_session_id,
+                "snapshot_sha256": "f" * 64,
+                "usage": '{"input_tokens": 23, "output_tokens": 5}',
+            })
 
             # Workspace maintenance cannot inspect machine identities; that
             # access is reserved for an execution capability bound to its agent.

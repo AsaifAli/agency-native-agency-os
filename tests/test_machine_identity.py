@@ -345,6 +345,31 @@ def test_machine_session_is_workspace_scoped_and_data_class_bounded(security_cli
         db.close()
 
 
+def test_machine_session_lock_preserves_last_used_at_after_authoritative_refresh(security_client):
+    issued = _create_identity(security_client)
+    db = security_client.factory()
+    try:
+        previous_use = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.query(MachineIdentity).filter_by(id=issued["id"]).update(
+            {MachineIdentity.last_used_at: previous_use},
+            synchronize_session=False,
+        )
+        db.commit()
+
+        principal = authenticate_machine_token("Bearer " + issued["token"], db)
+        create_agent_session(
+            db, principal, purpose="Last-used refresh regression",
+            data_class="public", ttl_seconds=600,
+        )
+        db.commit()
+        db.expire_all()
+        stored_identity = db.get(MachineIdentity, issued["id"])
+        assert stored_identity is not None
+        assert _as_utc(stored_identity.last_used_at) > previous_use
+    finally:
+        db.close()
+
+
 def test_tool_authorization_requires_identity_scope_and_active_session(security_client):
     issued = _create_identity(security_client)
     db = security_client.factory()
