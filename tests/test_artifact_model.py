@@ -225,3 +225,12 @@ def test_artifact_evidence_migration_rejects_null_scanner_evidence():
     assert "scanner_sha256 = sha256" in constraint
     assert "scanner_byte_size = byte_size" in constraint
     assert "Unsafe downgrade refused" in migration
+
+def test_base_metadata_registers_task_milestone_target_when_models_are_imported():
+    assert "milestones" in Base.metadata.tables
+    assert "tasks" in Base.metadata.tables
+    assert "fk_tasks_milestone_scope" in {
+        constraint.name
+        for constraint in Base.metadata.tables["tasks"].foreign_key_constraints
+    }
+

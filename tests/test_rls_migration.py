@@ -437,3 +437,93 @@ def test_revenue_qualification_and_attribution_migration_is_workspace_scoped_and
     assert "founder_authorities" in source
     assert "uq_lead_research_scope_lead_id" in source
     assert "fk_lead_qualification_evidence_research_scope" in source
+
+
+def test_artifact_machine_rls_excludes_worker_and_explicitly_revokes_worker_table_access():
+    path = PATH.with_name("f4c0e2a6b8d1_artifact_worker_access_guard.py")
+    source = path.read_text()
+    original = PATH.with_name("f0a1b2c3d4e5_artifact_metadata.py").read_text()
+    assert "agency_os_private.user_has_workspace_access" in original
+    assert "agency_os_private.user_has_workspace_access" in source
+    assert "session_user <> 'agency_os_worker'" in source
+    assert "REVOKE ALL ON TABLE public.artifacts FROM PUBLIC, agency_os_worker" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+
+
+def test_onboarding_workspace_integrity_migration_preflights_and_adds_composite_foreign_keys():
+    source = (PATH.parent / "a6b8c0d2e4f6_onboarding_workspace_integrity.py").read_text()
+    assert 'down_revision = "f4c0e2a6b8d1"' in source
+    assert "uq_client_onboardings_scope_id" in source
+    assert "fk_onboardings_client_scope" in source
+    assert "fk_onboardings_contract_client_scope" in source
+    assert "fk_contract_records_client_scope" in source
+    assert "uq_contract_records_scope_client" in source
+    assert "fk_onboardings_project_scope" in source
+    assert "fk_onboardings_approval_scope" in source
+    assert "uq_onboarding_checklist_scope_id" in source
+    assert "fk_onboarding_checklist_parent_scope" in source
+    assert "RAISE EXCEPTION" in source
+
+
+def test_support_invoice_client_integrity_migration_preflights_and_adds_composite_fks():
+    source = (PATH.parent / "a7c9e1b3d5f7_support_invoice_client_integrity.py").read_text()
+    assert 'down_revision = "a6b8c0d2e4f6"' in source
+    assert "uq_projects_scope_client" in source
+    assert "fk_support_cases_contract_client_scope" in source
+    assert "fk_support_cases_project_client_scope" in source
+    assert "fk_invoice_records_contract_client_scope" in source
+    assert "fk_invoice_records_project_client_scope" in source
+    assert "fk_onboardings_project_client_scope" in source
+    assert "RAISE EXCEPTION" in source
+
+
+def test_support_case_escalation_migration_restricts_and_guards_escalation_writes():
+    source = (PATH.parent / "f3b9d1e7a205_support_case_escalation.py").read_text()
+    assert 'down_revision = "f2a8c6d9e410"' in source
+    assert "escalation_level" in source
+    assert "escalation_reason" in source
+    assert "escalated_at" in source
+    assert "escalated_by_user_id" in source
+    assert "GRANT UPDATE (" in source and "escalated_by_user_id" in source
+    assert "enforce_support_case_escalation" in source
+    assert "support_case_escalation_guard" in source
+    assert "REVOKE ALL ON FUNCTION" in source
+    assert "agency_os_worker" in source
+
+
+def test_support_and_invoice_bind_contract_and_project_to_the_same_client():
+    support = Base.metadata.tables["support_cases"]
+    invoices = Base.metadata.tables["invoice_records"]
+    projects = Base.metadata.tables["projects"]
+    support_fks = {fk.name for fk in support.foreign_key_constraints}
+    invoice_fks = {fk.name for fk in invoices.foreign_key_constraints}
+    project_uniques = {c.name for c in projects.constraints if c.__class__.__name__ == "UniqueConstraint"}
+    assert "fk_support_cases_contract_client_scope" in support_fks
+    assert "fk_support_cases_project_client_scope" in support_fks
+    assert "fk_invoice_records_contract_client_scope" in invoice_fks
+    assert "fk_invoice_records_project_client_scope" in invoice_fks
+    onboarding = Base.metadata.tables["client_onboardings"]
+    assert "fk_onboardings_project_client_scope" in {fk.name for fk in onboarding.foreign_key_constraints}
+    assert "uq_projects_scope_client" in project_uniques
+
+
+def test_lead_qualification_evidence_is_relational_and_same_lead_scoped():
+    from app.db import REQUIRED_RLS_TABLES
+    research = Base.metadata.tables["lead_research_records"]
+    assessment = Base.metadata.tables["lead_qualification_assessments"]
+    evidence = Base.metadata.tables["lead_qualification_evidence"]
+    research_constraints = {c.name for c in research.constraints}
+    assessment_constraints = {c.name for c in assessment.constraints}
+    evidence_constraints = {c.name for c in evidence.constraints}
+    assert "uq_lead_research_scope_lead_id" in research_constraints
+    assert "fk_lead_research_lead_scope" in research_constraints
+    assert "uq_lead_qualification_scope_lead_id" in assessment_constraints
+    assert "fk_lead_qualification_evidence_assessment_scope" in evidence_constraints
+    assert "fk_lead_qualification_evidence_research_scope" in evidence_constraints
+    assert "uq_lead_qualification_evidence_position" in evidence_constraints
+    assert "lead_qualification_evidence" in REQUIRED_RLS_TABLES
+    source = (PATH.parent / "z7a1c9e3f5b2_revenue_qualification_attribution.py").read_text()
+    assert "lead_qualification_evidence" in source
+    assert "lead_research_records_append_only" in source
+    assert "lead_qualification_evidence_append_only" in source
+    assert "Unsafe downgrade refused" in source
