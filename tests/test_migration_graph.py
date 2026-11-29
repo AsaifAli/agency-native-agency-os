@@ -29,7 +29,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["s1a2b3c4d5e6"]
+    assert script.get_heads() == ["s5e7a9c1d3f6"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -128,6 +128,18 @@ def test_agent_session_security_fix_follows_current_release_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("s1a2b3c4d5e6")
+    revision = script.get_revision("s5e7a9c1d3f6")
     assert revision.down_revision == "r3d7e9a1c5f2"
-    assert script.get_heads() == ["s1a2b3c4d5e6"]
+    assert script.get_heads() == ["s5e7a9c1d3f6"]
+
+
+
+def test_security_runtime_merge_preserves_both_forward_fixes():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    merge = script.get_revision("s5e7a9c1d3f6")
+    assert set(_revision_parents(merge)) == {
+        "s1a2b3c4d5e6", "s4e6f8a0b2c4",
+    }
+    assert script.get_heads() == ["s5e7a9c1d3f6"]
