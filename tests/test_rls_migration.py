@@ -455,3 +455,29 @@ def test_onboarding_workspace_integrity_migration_preflights_and_adds_composite_
     assert "uq_onboarding_checklist_scope_id" in source
     assert "fk_onboarding_checklist_parent_scope" in source
     assert "RAISE EXCEPTION" in source or "RuntimeError" in source
+
+
+def test_support_and_invoice_bind_contract_and_project_to_the_same_client():
+    support = Base.metadata.tables["support_cases"]
+    invoices = Base.metadata.tables["invoice_records"]
+    projects = Base.metadata.tables["projects"]
+    support_fks = {fk.name for fk in support.foreign_key_constraints}
+    invoice_fks = {fk.name for fk in invoices.foreign_key_constraints}
+    project_uniques = {c.name for c in projects.constraints if c.__class__.__name__ == "UniqueConstraint"}
+
+    assert "fk_support_cases_contract_client_scope" in support_fks
+    assert "fk_support_cases_project_client_scope" in support_fks
+    assert "fk_invoice_records_contract_client_scope" in invoice_fks
+    assert "fk_invoice_records_project_client_scope" in invoice_fks
+    assert "uq_projects_scope_client" in project_uniques
+
+
+def test_support_invoice_client_integrity_migration_preflights_and_adds_composite_fks():
+    source = (PATH.parent / "a7c9e1b3d5f7_support_invoice_client_integrity.py").read_text()
+    assert 'down_revision = "a6b8c0d2e4f6"' in source
+    assert "uq_projects_scope_client" in source
+    assert "fk_support_cases_contract_client_scope" in source
+    assert "fk_support_cases_project_client_scope" in source
+    assert "fk_invoice_records_contract_client_scope" in source
+    assert "fk_invoice_records_project_client_scope" in source
+    assert "RAISE EXCEPTION" in source
