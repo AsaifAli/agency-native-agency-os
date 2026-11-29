@@ -25,3 +25,11 @@ def test_workspace_rls_release_runs_after_merged_application_schema():
     assert set(schema_merge.down_revision) == {
         "b0c1d2e3f4a5", "b1c2d3e4f5a6", "d0a1b2c3d4e5",
     }
+
+def test_tool_invocation_identity_session_constraint_follows_current_schema_head():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    integrity_revision = script.get_revision("c9e2a4b6d810")
+    assert integrity_revision.down_revision == "z9d4f6a8b0c2"
+    assert script.get_heads() == ["c9e2a4b6d810"]
