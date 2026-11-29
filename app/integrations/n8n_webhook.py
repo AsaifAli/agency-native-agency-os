@@ -110,8 +110,11 @@ def create_n8n_webhook_handler(
             "Idempotency-Key": message.idempotency_key,
         }
         with client_factory(timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
-            response = client.post(destination, content=body, headers=headers)
-        if not 200 <= response.status_code < 300:
-            raise RuntimeError(f"n8n webhook returned HTTP {response.status_code}")
+            # Stream the response and inspect only its status. The receiver's
+            # response body is untrusted and must never be buffered or logged.
+            with client.stream("POST", destination, content=body, headers=headers) as response:
+                status_code = response.status_code
+        if not 200 <= status_code < 300:
+            raise RuntimeError(f"n8n webhook returned HTTP {status_code}")
 
     return deliver
