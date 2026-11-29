@@ -609,6 +609,52 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 {"id": alert_a_id},
             ).scalars().all()
             assert visible_alert_ids == []
+
+            # The execution may append events only for its own execution or
+            # directly linked resources; it cannot forge peer or CRM audit rows.
+            db.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, :workspace_id, NULL, 'test.worker.execution_audit',
+                     'execution', :resource_id, CAST(:payload AS json), now())
+            """), {
+                "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id, "resource_id": execution_id,
+                "payload": '{"synthetic": true}',
+            })
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.audit_events
+                            (id, org_id, workspace_id, actor_user_id, event_type,
+                             resource_type, resource_id, payload, created_at)
+                        VALUES
+                            (:id, :org_id, :workspace_id, NULL, 'test.worker.peer_audit',
+                             'execution', :resource_id, CAST(:payload AS json), now())
+                    """), {
+                        "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                        "workspace_id": capability.workspace_id,
+                        "resource_id": execution_a_other_id,
+                        "payload": '{"synthetic": true}',
+                    })
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.audit_events
+                            (id, org_id, workspace_id, actor_user_id, event_type,
+                             resource_type, resource_id, payload, created_at)
+                        VALUES
+                            (:id, :org_id, :workspace_id, NULL, 'test.worker.fake_client_audit',
+                             'client', :resource_id, CAST(:payload AS json), now())
+                    """), {
+                        "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                        "workspace_id": capability.workspace_id,
+                        "resource_id": client_a_id,
+                        "payload": '{"synthetic": true}',
+                    })
+
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
 
