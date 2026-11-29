@@ -1922,3 +1922,69 @@ def test_support_case_escalation_is_manual_sequential_and_audited(client):
     assert len(escalation_events) == 2
     assert escalation_events[0]["payload"]["to_level"] == 1
     assert escalation_events[1]["payload"]["to_level"] == 2
+
+
+def test_support_mutations_persist_outbox_events_with_business_changes(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-OUTBOX")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Outbox coverage", "description": "Verify all support changes emit durable events.",
+              "category": "incident", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    transitioned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Investigation has started."},
+    )
+    assert transitioned.status_code == 200, transitioned.text
+
+    db = client.session_factory()
+    try:
+        assignee = User(email="outbox-assignee@example.test", display_name="Outbox Assignee")
+        db.add(assignee)
+        db.flush()
+        db.add(Membership(org_id=org, user_id=assignee.id, role=Role.operator))
+        db.add(WorkspaceGrant(org_id=org, workspace_id=ws, user_id=assignee.id, granted_by=client.user_id))
+        db.commit()
+        assignee_id = assignee.id
+    finally:
+        db.close()
+
+    assigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": assignee_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    message = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "internal_note", "body": "Engineering owner has been notified internally."},
+    )
+    assert message.status_code == 201, message.text
+
+    db = client.session_factory()
+    try:
+        events = db.query(OutboxEvent).filter(
+            OutboxEvent.org_id == org,
+            OutboxEvent.workspace_id == ws,
+            OutboxEvent.aggregate_type == "support_case",
+            OutboxEvent.aggregate_id == case_id,
+        ).all()
+        by_type = {event.event_type: event for event in events}
+        assert {
+            "support.case_created",
+            "support.case_status_changed",
+            "support.case_assignee_changed",
+            "support.case_message_recorded",
+        }.issubset(by_type)
+        assert all(event.status == "pending" for event in events)
+        assert all(event.idempotency_key for event in events)
+    finally:
+        db.close()
