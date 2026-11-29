@@ -1,6 +1,7 @@
 """Unit tests for the isolated audit checkpoint worker coordinator."""
 
 from datetime import datetime, timezone
+from threading import Event
 import hashlib
 import hmac
 
@@ -198,6 +199,40 @@ def test_checkpoint_worker_does_not_complete_when_lease_fence_rejects():
 
     assert len(deps["store"].records) == 1
     assert database.complete_calls
+    assert database.fail_calls == []
+
+
+def test_checkpoint_worker_does_not_acknowledge_after_lease_loss_during_store_write():
+    class RenewFailingDatabase(FakeDatabase):
+        def __init__(self):
+            super().__init__(renew=False)
+            self.renew_attempted = Event()
+
+        def renew(self, claim, *, lease_seconds):
+            self.renew_calls += 1
+            self.renew_attempted.set()
+            return False
+
+    class WaitForLeaseLossSigner(FakeSigner):
+        def sign(self, message, *, key_id):
+            assert database.renew_attempted.wait(timeout=3)
+            return super().sign(message, key_id=key_id)
+
+    database = RenewFailingDatabase()
+    deps = dependencies(database)
+    signer = WaitForLeaseLossSigner()
+    deps["signer"] = signer
+    deps["verifier"] = FakeVerifier(signer)
+    deps["heartbeat_interval_seconds"] = 1
+
+    with pytest.raises(CheckpointLeaseLost):
+        process_one_audit_checkpoint(worker_id="checkpoint-worker-1", **deps)
+
+    # The provider write may have succeeded before the lease loss was observed.
+    # It must remain idempotently recoverable, but the stale worker cannot ack.
+    assert len(deps["store"].records) == 1
+    assert database.renew_calls >= 1
+    assert database.complete_calls == []
     assert database.fail_calls == []
 
 
