@@ -27,12 +27,10 @@ class CallSession(Base):
             name="ck_call_recording_consent_status",
         ),
         CheckConstraint(
-            "(recording_consent = 'not_requested' AND recording_consent_source IS NULL "
-            "AND recording_consent_evidence_reference IS NULL AND recording_consent_recorded_at IS NULL "
-            "AND recording_consent_recorded_by IS NULL) OR "
-            "(recording_consent IN ('granted','declined','withdrawn') AND recording_consent_source IS NOT NULL "
-            "AND recording_consent_evidence_reference IS NOT NULL AND recording_consent_recorded_at IS NOT NULL "
-            "AND recording_consent_recorded_by IS NOT NULL)",
+            "(recording_consent_source IS NULL AND recording_consent_evidence_reference IS NULL "
+            "AND recording_consent_recorded_at IS NULL AND recording_consent_recorded_by IS NULL) OR "
+            "(recording_consent_source IS NOT NULL AND recording_consent_evidence_reference IS NOT NULL "
+            "AND recording_consent_recorded_at IS NOT NULL AND recording_consent_recorded_by IS NOT NULL)",
             name="ck_call_recording_consent_evidence",
         ),
         UniqueConstraint("provider", "provider_call_id", name="uq_call_provider_call_id"),
