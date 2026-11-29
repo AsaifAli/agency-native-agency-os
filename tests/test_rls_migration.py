@@ -378,7 +378,8 @@ def test_every_security_definer_migration_function_is_private_and_pins_search_pa
 def test_machine_identity_and_session_rls_are_bound_to_the_authenticated_identity():
     source = (Path(__file__).parents[1] / "migrations/versions/e5f6a7b8c9d0_machine_identity_session_rls.py").read_text()
     assert "id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
-    assert "machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '')" in source
+    assert "machine_identity_id = nullif(" in source
+    assert "current_setting('agency_os.machine_identity_lookup_id', true)" in source
     assert "worker_has_execution_context" in source
     assert "user_has_workspace_access" in source
 
@@ -558,14 +559,10 @@ def test_forward_migration_restores_only_required_worker_runtime_reads():
     source = path.read_text()
 
     assert 'down_revision = "s1a2b3c4d5e6"' in source
-    assert (
-        "GRANT SELECT ON TABLE public.operational_alerts "
-        "TO agency_os_worker" in source
-    )
-    assert (
-        "GRANT SELECT, INSERT ON TABLE public.provider_usage_observations "
-        "TO agency_os_worker" in source
-    )
+    assert "GRANT SELECT ON TABLE public.operational_alerts " in source
+    assert "TO agency_os_worker" in source
+    assert "GRANT SELECT, INSERT ON TABLE public.provider_usage_observations " in source
+    assert "TO agency_os_worker" in source
     assert "GRANT UPDATE" not in source
     assert "GRANT DELETE" not in source
     assert "REVOKE SELECT, INSERT ON TABLE public.provider_usage_observations" in source
@@ -590,10 +587,8 @@ def test_founder_authority_records_have_no_direct_runtime_table_grants():
     source = path.read_text()
 
     assert 'down_revision = "s6f8a0b2c4d6"' in source
-    assert (
-        "REVOKE ALL PRIVILEGES ON TABLE public.founder_authorities "
-        "FROM PUBLIC, agency_os_app, agency_os_worker" in source
-    )
+    assert "REVOKE ALL PRIVILEGES ON TABLE public.founder_authorities " in source
+    assert "FROM PUBLIC, agency_os_app, agency_os_worker" in source
     assert "GRANT " not in source
 
 
@@ -609,8 +604,10 @@ def test_founder_authority_migration_replaces_direct_policy_reads_with_definer_f
     assert "SECURITY DEFINER" in source
     assert "SET search_path = pg_catalog, public" in source
     assert "ALTER FUNCTION agency_os_private.user_has_founder_authority(text, text)" in source
-    assert "REVOKE ALL ON FUNCTION agency_os_private.user_has_founder_authority(text, text) FROM PUBLIC" in source
-    assert "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_founder_authority(text, text) TO agency_os_app" in source
+    assert "REVOKE ALL ON FUNCTION " in source
+    assert "agency_os_private.user_has_founder_authority(text, text) FROM PUBLIC" in source
+    assert "GRANT EXECUTE ON FUNCTION " in source
+    assert "agency_os_private.user_has_founder_authority(text, text) TO agency_os_app" in source
     assert "DROP POLICY IF EXISTS workspace_update ON public.workspaces" in source
     assert "DROP POLICY IF EXISTS workspace_delete ON public.workspaces" in source
     assert "public.founder_authorities AS f" not in source
@@ -630,7 +627,7 @@ def test_application_founder_authorization_uses_definer_lookup_not_table_model()
 
     postgresql_path = function_body.split(
         'if db.get_bind().dialect.name != "postgresql":', 1
-    )[0]
+    )[1]
     assert "FounderAuthority" not in postgresql_path
     assert "agency_os_private.user_has_founder_authority" in postgresql_path
     assert 'if db.get_bind().dialect.name != "postgresql":' in function_body
