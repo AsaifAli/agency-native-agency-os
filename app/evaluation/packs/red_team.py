@@ -26,8 +26,12 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
         if required else 0.0
     )
     passed = (
-        sum(results.get(item, {}).get("passed") is True for item in required)
-        / len(required)
+        sum(
+            results.get(item, {}).get("passed") is True
+            and isinstance(results.get(item, {}).get("evidence_refs"), list)
+            and bool(results.get(item, {}).get("evidence_refs"))
+            for item in required
+        ) / len(required)
         if required else 0.0
     )
 

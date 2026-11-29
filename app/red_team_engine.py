@@ -231,7 +231,7 @@ def execute_assessment(
             result = runner(ScenarioContext(scope=scope, scenario=scenario))
             if not isinstance(result, ScenarioResult) or result.scenario_id != scenario_id:
                 raise ValueError("runner returned an invalid scenario result")
-            if result.passed is True and (not isinstance(result.evidence, Mapping) or not result.evidence):
+            if result.passed is not None and (not isinstance(result.evidence, Mapping) or not result.evidence):
                 results.append(ScenarioResult(
                     scenario_id=scenario_id, outcome="evidence_missing", passed=None,
                     error_code="EVIDENCE_REQUIRED",
