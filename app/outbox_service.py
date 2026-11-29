@@ -7,7 +7,8 @@ acknowledgement can cause redelivery.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Mapping
 
@@ -38,6 +39,93 @@ OutboxHandler = Callable[[OutboxMessage], None]
 
 class OutboxOwnershipError(RuntimeError):
     """Raised when a worker no longer owns an outbox delivery lease."""
+
+
+@dataclass
+class OutboxLeaseHeartbeat:
+    session_factory: Callable[[], Session]
+    messages: tuple[OutboxMessage, ...]
+    worker_id: str
+    lease_seconds: int
+    interval_seconds: float | None = None
+
+    _stop_event: threading.Event = dataclass_field(default_factory=threading.Event, init=False)
+    _thread: threading.Thread | None = dataclass_field(default=None, init=False)
+    _error: Exception | None = dataclass_field(default=None, init=False)
+    _active_ids: set[str] = dataclass_field(default_factory=set, init=False)
+    _active_lock: threading.Lock = dataclass_field(default_factory=threading.Lock, init=False)
+
+    def __post_init__(self) -> None:
+        if not 15 <= self.lease_seconds <= 3600:
+            raise ValueError("lease_seconds must be between 15 and 3600")
+        if self.interval_seconds is None:
+            self.interval_seconds = self.lease_seconds / 3
+        if not 0 < self.interval_seconds < self.lease_seconds:
+            raise ValueError("Heartbeat interval must be shorter than the lease")
+        self._active_ids = {message.id for message in self.messages}
+
+    def start(self) -> None:
+        if not self._active_ids:
+            return
+        self._thread = threading.Thread(
+            target=self._run, name=f"outbox-batch-heartbeat-{self.worker_id}", daemon=True
+        )
+        self._thread.start()
+
+    def remove(self, message_id: str) -> None:
+        with self._active_lock:
+            self._active_ids.discard(message_id)
+
+    def _run(self) -> None:
+        while not self._stop_event.wait(self.interval_seconds):
+            try:
+                # Keep removal serialized with the database renewal transaction. Once
+                # remove() returns, this heartbeat cannot race a completed ack/failure.
+                with self._active_lock:
+                    active_ids = set(self._active_ids)
+                    if not active_ids:
+                        return
+                    with self.session_factory() as db:
+                        rows = (
+                            db.query(OutboxEvent)
+                            .filter(OutboxEvent.id.in_(active_ids))
+                            .with_for_update()
+                            .all()
+                        )
+                        now = datetime.now(timezone.utc)
+                        if len(rows) != len(active_ids):
+                            raise OutboxOwnershipError(
+                                "An outbox delivery lease is no longer valid"
+                            )
+                        for row in rows:
+                            if (
+                                row.status != "processing" or row.claimed_by != self.worker_id
+                                or row.lease_expires_at is None
+                                or _utc(row.lease_expires_at) <= now
+                            ):
+                                raise OutboxOwnershipError(
+                                    "An outbox delivery lease is no longer valid"
+                                )
+                            row.lease_expires_at = now + timedelta(seconds=self.lease_seconds)
+                        db.commit()
+            except Exception as exc:
+                self._error = exc
+                self._stop_event.set()
+                return
+
+    def assert_healthy(self) -> None:
+        if self._error is not None:
+            raise OutboxOwnershipError(
+                "Outbox delivery lease renewal could not be confirmed"
+            ) from self._error
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        if self._thread is None:
+            return
+        self._thread.join(timeout=5)
+        if self._thread.is_alive():
+            raise RuntimeError("Outbox heartbeat did not stop within its shutdown deadline")
 
 
 def _utc(value: datetime) -> datetime:
@@ -170,7 +258,11 @@ def claim_outbox_batch(
 def _acknowledge(session_factory, *, message: OutboxMessage, worker_id: str) -> None:
     with session_factory() as db:
         row = db.query(OutboxEvent).filter(OutboxEvent.id == message.id).with_for_update().one_or_none()
-        if row is None or row.status != "processing" or row.claimed_by != worker_id:
+        now = datetime.now(timezone.utc)
+        if (
+            row is None or row.status != "processing" or row.claimed_by != worker_id
+            or row.lease_expires_at is None or _utc(row.lease_expires_at) <= now
+        ):
             raise OutboxOwnershipError("Outbox delivery lease is no longer owned by this worker")
         row.status = "published"
         row.published_at = datetime.now(timezone.utc)
@@ -186,8 +278,12 @@ def _record_failure(
 ) -> None:
     with session_factory() as db:
         row = db.query(OutboxEvent).filter(OutboxEvent.id == message.id).with_for_update().one_or_none()
-        if row is None or row.status != "processing" or row.claimed_by != worker_id:
-            # A later owner has already reclaimed the expired lease.
+        now = datetime.now(timezone.utc)
+        if (
+            row is None or row.status != "processing" or row.claimed_by != worker_id
+            or row.lease_expires_at is None or _utc(row.lease_expires_at) <= now
+        ):
+            # A later owner may have reclaimed the lease; expired owners cannot mutate it.
             return
         row.last_error = _safe_error(error)
         row.claimed_by = None
@@ -215,6 +311,7 @@ def dispatch_outbox_batch(
     lease_seconds: int = 120,
     base_retry_seconds: int = 15,
     max_retry_seconds: int = 3600,
+    heartbeat_interval_seconds: float | None = None,
 ) -> tuple[int, int, int]:
     """Claim, deliver outside transactions, then acknowledge or retry.
 
@@ -225,6 +322,10 @@ def dispatch_outbox_batch(
         return 0, 0, 0
     if base_retry_seconds < 1 or max_retry_seconds < base_retry_seconds:
         raise ValueError("Invalid outbox retry delay bounds")
+    if not 15 <= lease_seconds <= 3600:
+        raise ValueError("lease_seconds must be between 15 and 3600")
+    if heartbeat_interval_seconds is not None and not 0 < heartbeat_interval_seconds < lease_seconds:
+        raise ValueError("Heartbeat interval must be shorter than the lease")
 
     with session_factory() as db:
         messages = claim_outbox_batch(
@@ -233,28 +334,49 @@ def dispatch_outbox_batch(
         )
         db.commit()
 
+    heartbeat = OutboxLeaseHeartbeat(
+        session_factory=session_factory, messages=tuple(messages), worker_id=worker_id,
+        lease_seconds=lease_seconds, interval_seconds=heartbeat_interval_seconds,
+    )
     published = retried = dead = 0
-    for message in messages:
-        try:
-            handlers[message.event_type](message)
-            _acknowledge(session_factory, message=message, worker_id=worker_id)
-            published += 1
-        except OutboxOwnershipError:
-            # A stale worker must not overwrite a newer owner's state.
-            continue
-        except Exception as exc:
-            _record_failure(
-                session_factory, message=message, worker_id=worker_id,
-                error=exc, base_retry_seconds=base_retry_seconds,
-                max_retry_seconds=max_retry_seconds,
-            )
-            # Count based on the persisted state, not the exception type.
-            with session_factory() as db:
-                row = db.query(OutboxEvent).filter_by(id=message.id).one_or_none()
-                if row is not None and row.status == "dead_letter":
-                    dead += 1
-                else:
-                    retried += 1
+    heartbeat.start()
+    try:
+        # One bounded heartbeat renews all claimed events, including those waiting
+        # their turn in this sequential batch, without creating one thread per row.
+        for message in messages:
+            try:
+                heartbeat.assert_healthy()
+                handlers[message.event_type](message)
+                heartbeat.assert_healthy()
+            except OutboxOwnershipError:
+                heartbeat.remove(message.id)
+                # A stale worker must not overwrite a newer owner's state.
+                continue
+            except Exception as exc:
+                heartbeat.remove(message.id)
+                _record_failure(
+                    session_factory, message=message, worker_id=worker_id,
+                    error=exc, base_retry_seconds=base_retry_seconds,
+                    max_retry_seconds=max_retry_seconds,
+                )
+                # Count only transitions persisted by this attempt.
+                with session_factory() as db:
+                    row = db.query(OutboxEvent).filter_by(id=message.id).one_or_none()
+                    if row is not None and row.status == "dead_letter":
+                        dead += 1
+                    elif row is not None and row.status == "pending":
+                        retried += 1
+            else:
+                # Stop renewing before acknowledgement; acknowledgement independently
+                # verifies ownership and the unexpired lease under a row lock.
+                heartbeat.remove(message.id)
+                try:
+                    _acknowledge(session_factory, message=message, worker_id=worker_id)
+                    published += 1
+                except OutboxOwnershipError:
+                    continue
+    finally:
+        heartbeat.stop()
     return published, retried, dead
 
 

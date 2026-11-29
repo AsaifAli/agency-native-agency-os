@@ -72,7 +72,7 @@ They do not establish production readiness or compliance.
 - No external event side effects are enabled.
 - The recovery integration test simulates an expired lease in PostgreSQL.
   It does not kill and restart a running worker process.
-- Outbox handlers do not currently renew leases while running.
+- Outbox dispatch renews every claimed event lease through one bounded batch-heartbeat thread, including events waiting their turn in the sequential batch. Renewal verifies processing state, current worker ownership, and an unexpired lease before extending it. Acknowledgement and failure transitions independently reject expired owners. SQLite regression coverage passes; PostgreSQL concurrency/crash behavior still requires the dedicated test database.
 - Consumers must implement idempotency using the supplied idempotency key.
 - A founder-only, organization-scoped /outbox-health read endpoint reports status counts, retrying count, oldest pending timestamp and expired leases; alert delivery and metrics export remain unimplemented.
 
@@ -98,7 +98,7 @@ rollback procedure.
 2. Define handler-specific authorization, idempotency, timeout, and
    failure behavior before registering any external handler.
 3. Add operational visibility for pending events, retries, and dead letters.
-4. Review lease duration and recovery behavior for long-running handlers.
+4. Verify lease renewal and recovery behavior for long-running handlers against PostgreSQL; SQLite unit coverage alone is not sufficient.
 5. Complete the final code review and commit the Phase 1 changes.
 
 The prior version of this document also stated that PostgreSQL tests had not run, contradicting the validation record above. That stale statement has been removed. The CI result is reproducible evidence for this commit and its disposable PostgreSQL test database; it does not establish migration safety against the user's existing database or production readiness. No production event handlers are enabled.
