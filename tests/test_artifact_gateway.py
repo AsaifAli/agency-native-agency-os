@@ -182,3 +182,108 @@ def test_exact_clean_scan_rejects_missing_or_malformed_evidence():
             expected_sha256="not-a-digest",
             expected_byte_size=128,
         )
+
+
+
+def test_private_storage_adapter_contract_is_version_bound_and_tenant_scoped():
+    from app.artifact_storage import InMemoryPrivateObjectStorage
+
+    storage = InMemoryPrivateObjectStorage()
+    payload = b"%PDF-1.7\nsynthetic artifact"
+    digest = hashlib.sha256(payload).hexdigest()
+    first = storage.put_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        content=payload, sha256=digest, byte_size=len(payload),
+    )
+    assert first.object_key == "org-1/workspace-1/artifact-1"
+    assert first.sha256 == digest
+    assert first.byte_size == len(payload)
+    assert first.object_version
+    assert storage.read_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=first.object_version,
+    ) == payload
+    assert storage.head_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=first.object_version,
+    ) == first
+
+
+def test_private_storage_adapter_rejects_cross_workspace_and_wrong_object_version():
+    from app.artifact_storage import InMemoryPrivateObjectStorage, ObjectNotFound
+
+    storage = InMemoryPrivateObjectStorage()
+    payload = b"%PDF-1.7\nsynthetic artifact"
+    receipt = storage.put_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        content=payload, sha256=hashlib.sha256(payload).hexdigest(),
+        byte_size=len(payload),
+    )
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id="org-1", workspace_id="workspace-2", artifact_id="artifact-1",
+            object_version=receipt.object_version,
+        )
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+            object_version="another-generation",
+        )
+
+
+def test_private_storage_adapter_is_immutable_versioned_and_exact_delete():
+    from app.artifact_storage import InMemoryPrivateObjectStorage, ObjectNotFound
+
+    storage = InMemoryPrivateObjectStorage()
+    first_bytes = b"%PDF-1.7\nversion one"
+    second_bytes = b"%PDF-1.7\nversion two"
+    first = storage.put_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        content=first_bytes, sha256=hashlib.sha256(first_bytes).hexdigest(),
+        byte_size=len(first_bytes),
+    )
+    second = storage.put_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        content=second_bytes, sha256=hashlib.sha256(second_bytes).hexdigest(),
+        byte_size=len(second_bytes),
+    )
+    assert first.object_version != second.object_version
+    assert storage.read_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=first.object_version,
+    ) == first_bytes
+    assert storage.read_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=second.object_version,
+    ) == second_bytes
+    assert storage.delete_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=first.object_version,
+    ) is True
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+            object_version=first.object_version,
+        )
+    assert storage.read_private(
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+        object_version=second.object_version,
+    ) == second_bytes
+
+
+def test_private_storage_adapter_validates_content_receipt_and_identifiers():
+    from app.artifact_storage import InMemoryPrivateObjectStorage, StorageIntegrityError
+
+    storage = InMemoryPrivateObjectStorage()
+    payload = b"%PDF-1.7\nsynthetic artifact"
+    with pytest.raises(StorageIntegrityError):
+        storage.put_private(
+            org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+            content=payload, sha256="0" * 64, byte_size=len(payload),
+        )
+    with pytest.raises(ValueError):
+        storage.put_private(
+            org_id="../org", workspace_id="workspace-1", artifact_id="artifact-1",
+            content=payload, sha256=hashlib.sha256(payload).hexdigest(),
+            byte_size=len(payload),
+        )
