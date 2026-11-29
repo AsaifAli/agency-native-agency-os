@@ -1,7 +1,7 @@
 """Bind tool invocations to the identity that owns their session.
 
 Revision ID: c9e2a4b6d810
-Revises: z9d4f6a8b0c2
+Revises: ab2c3d4e5f67
 """
 from typing import Sequence, Union
 
@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "c9e2a4b6d810"
-down_revision: Union[str, Sequence[str], None] = "z9d4f6a8b0c2"
+down_revision: Union[str, Sequence[str], None] = "ab2c3d4e5f67"
 branch_labels = None
 depends_on = None
 
