@@ -161,7 +161,7 @@ def upgrade() -> None:
 
             IF selected_event.idempotency_key <>
                 'audit-checkpoint:v1:' || selected_event.org_id || ':' ||
-                requested_sequence::text || ':1'
+                requested_sequence::text || chr(58) || '1'
                OR NOT EXISTS (
                     SELECT 1
                       FROM agency_os_private.audit_event_chain AS chain
