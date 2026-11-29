@@ -78,19 +78,35 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
     engine = create_engine(CHECKPOINT_URL, pool_pre_ping=True)
     try:
         with engine.connect() as connection:
+            table_oids = connection.execute(text("""
+                SELECT
+                    (SELECT relation.oid FROM pg_catalog.pg_class relation
+                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
+                     WHERE schema.nspname = 'public' AND relation.relname = 'outbox_events') AS outbox_oid,
+                    (SELECT relation.oid FROM pg_catalog.pg_class relation
+                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
+                     WHERE schema.nspname = 'public' AND relation.relname = 'audit_events') AS audit_oid,
+                    (SELECT relation.oid FROM pg_catalog.pg_class relation
+                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
+                     WHERE schema.nspname = 'agency_os_private' AND relation.relname = 'audit_event_chain') AS chain_oid,
+                    (SELECT relation.oid FROM pg_catalog.pg_class relation
+                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
+                     WHERE schema.nspname = 'agency_os_private' AND relation.relname = 'audit_event_chain_heads') AS heads_oid,
+                    (SELECT procedure.oid FROM pg_catalog.pg_proc procedure
+                     JOIN pg_catalog.pg_namespace schema ON schema.oid = procedure.pronamespace
+                     WHERE schema.nspname = 'agency_os_private'
+                       AND procedure.proname = 'enqueue_audit_checkpoint_request'
+                       AND procedure.pronargs = 0) AS producer_oid
+            """)).mappings().one()
             privileges = connection.execute(text("""
                 SELECT
-                    has_table_privilege(session_user, 'public.outbox_events', 'SELECT') AS outbox_select,
-                    has_table_privilege(session_user, 'public.outbox_events', 'INSERT') AS outbox_insert,
-                    has_table_privilege(session_user, 'public.audit_events', 'SELECT') AS audit_select,
-                    has_table_privilege(session_user, 'agency_os_private.audit_event_chain', 'SELECT') AS chain_select,
-                    has_table_privilege(session_user, 'agency_os_private.audit_event_chain_heads', 'SELECT') AS heads_select,
-                    has_function_privilege(
-                        session_user,
-                        'agency_os_private.enqueue_audit_checkpoint_request()',
-                        'EXECUTE'
-                    ) AS producer_execute
-            """)).mappings().one()
+                    pg_catalog.has_table_privilege(session_user, :outbox_oid, 'SELECT') AS outbox_select,
+                    pg_catalog.has_table_privilege(session_user, :outbox_oid, 'INSERT') AS outbox_insert,
+                    pg_catalog.has_table_privilege(session_user, :audit_oid, 'SELECT') AS audit_select,
+                    pg_catalog.has_table_privilege(session_user, :chain_oid, 'SELECT') AS chain_select,
+                    pg_catalog.has_table_privilege(session_user, :heads_oid, 'SELECT') AS heads_select,
+                    pg_catalog.has_function_privilege(session_user, :producer_oid, 'EXECUTE') AS producer_execute
+            """), dict(table_oids)).mappings().one()
 
             assert all(value is False for value in privileges.values())
     finally:
