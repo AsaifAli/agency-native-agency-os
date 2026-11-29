@@ -79,6 +79,17 @@ def test_worker_is_nobypassrls_and_scoped_to_one_workspace():
                 db.execute(text("SELECT id FROM public.browser_sessions LIMIT 1"))
             db.rollback()
 
+        # Artifact access is denied in a fresh transaction. Keep this separate
+        # from the browser-session denial so an earlier permission error cannot
+        # leave PostgreSQL's transaction aborted and create a false-positive.
+        with Worker() as db:
+            assert db.execute(
+                text("SELECT has_table_privilege(current_user, 'public.artifacts', 'SELECT')")
+            ).scalar_one() is False
+            with pytest.raises(DBAPIError):
+                db.execute(text("SELECT id FROM public.artifacts LIMIT 1")).all()
+            db.rollback()
+
         with Worker() as db:
             deleted = db.execute(
                 text("SELECT agency_os_private.prune_expired_browser_sessions(30, 10)")
