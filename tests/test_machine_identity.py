@@ -1760,3 +1760,45 @@ def test_service_machine_bearer_is_bound_to_its_active_mcp_session_path(security
             )
     finally:
         db.close()
+
+
+def test_authoritative_agent_lock_refreshes_cached_enabled_state(security_client):
+    """A previously loaded Agent must not bypass the locked enabled-state check."""
+    from fastapi import HTTPException
+    from app.machine_identity import _require_enabled_agent_subject
+    from app.models import Agent, DataClass
+
+    db = security_client.factory()
+    agent_id = f"cached-agent-{uuid.uuid4().hex}"
+    try:
+        agent = Agent(
+            id=agent_id, org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            name="Cached Agent State Test", department="Engineering",
+            instructions="Synthetic test", runtime="mock",
+            data_class=DataClass.synthetic, enabled=True,
+        )
+        identity = MachineIdentity(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Cached Agent State Credential", subject_type="agent",
+            subject_id=agent_id, token_hash="b" * 64, token_prefix="aos_mi_cached",
+            scopes=["sessions:create"], allowed_data_classes=["synthetic"],
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            created_by_user_id=security_client.founder.id,
+        )
+        db.add_all([agent, identity])
+        db.commit()
+
+        # Simulate a prior non-locking read in this request's identity map.
+        cached_agent = db.query(Agent).filter_by(id=agent_id).one()
+        assert cached_agent.enabled is True
+
+        # Simulate a concurrent policy change observed by the current transaction.
+        db.query(Agent).filter_by(id=agent_id).update(
+            {"enabled": False}, synchronize_session=False,
+        )
+        with pytest.raises(HTTPException) as exc:
+            _require_enabled_agent_subject(db, identity, lock=True)
+        assert exc.value.status_code == 401
+    finally:
+        db.close()
