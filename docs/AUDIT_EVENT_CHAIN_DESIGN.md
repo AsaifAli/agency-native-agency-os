@@ -164,3 +164,26 @@ Maintain public verification keys and key metadata independently of the database
 - Founder reviews operational runbooks, retention/deletion obligations, costs, RPO/RTO, and recovery evidence.
 
 Until these gates pass, keep the checkpoint adapters unconfigured and the release status NO-GO for privileged-database tamper evidence.
+
+
+### Monotonicity, verification, and recovery rules
+
+The provider-neutral contract must enforce the following semantics before any provider adapter is enabled:
+
+- The logical checkpoint identity is `(organization_id, chain_sequence)`. Its object key is deterministic and cannot be chosen by an untrusted caller. A retry for the same identity is idempotent only when the complete canonical payload and detached signature are byte-for-byte identical. A different record for an already occupied identity is a hard conflict; never overwrite it.
+- A new checkpoint for an organization must have a sequence strictly greater than the latest accepted checkpoint. The store must reject a lower sequence and reject a conflicting record at the same sequence. Sequence gaps are permitted because checkpoints may be periodic; monotonicity, not contiguity, is required.
+- Checkpoint creation reads a committed chain head from one consistent database snapshot. It must not sign an uncommitted event or combine a sequence from one snapshot with a hash from another. If the chain advances after the snapshot, the checkpoint remains a valid historical anchor.
+- After conditional creation, the writer reads the exact object back and compares the canonical payload and signature before reporting success. A timeout or ambiguous write result is an unknown outcome: retrieve by deterministic identity and reconcile; do not sign or overwrite a replacement blindly.
+- Verification first validates the record's canonical encoding, format, algorithm, key ID, signature, and organization binding using a trusted key registry that is not stored solely in the database under verification.
+- It then recomputes the database chain through the checkpoint's exact sequence and compares organization, sequence, serialization version, and head hash. A database head below the checkpoint sequence is a rollback/truncation failure. A mismatch at the checkpoint sequence is a tampering failure. A database head above the checkpoint sequence means the checkpoint is a valid historical anchor, not proof that the post-checkpoint suffix has an independent anchor.
+- Report checkpoint validity separately from local-chain validity and checkpoint freshness/lag. A valid old checkpoint must not be presented as current protection for events appended after it.
+- A checkpoint for one organization must never be accepted as evidence for another organization, even if sequence and hash fields happen to match. Listing and retrieval must enforce exact organization scoping and validate returned object identity rather than trusting storage prefixes alone.
+- Key rotation must preserve verification of all retained records. The verifier needs a trusted, versioned key registry containing public verification material and validity/revocation metadata. Retired public keys remain available for historical verification; emergency revocation policy must distinguish compromise from routine retirement.
+
+The operational state machine should distinguish at least `pending`, `signed`, `stored`, `verified`, `retryable_unknown`, and `failed_terminal`. Persist attempts, timestamps, sanitized error codes, key ID, checkpoint identity, and reconciliation outcome in OS-owned state. Never persist private key material or provider credentials. External signing and storage calls happen outside database transactions; durable intent and completion are recorded through the OS execution/outbox boundary. At-least-once delivery is expected, so every operation must be idempotent and recoverable.
+
+A checkpoint operation is successful only after the exact stored record has been read back and verified. Merely obtaining a signature, receiving an HTTP success from a storage provider, or writing an object without read-back verification is not success.
+
+### Additional acceptance cases
+
+Add automated tests for: same-identity identical retry; same-identity conflicting payload/signature; lower-sequence rejection; monotonic higher-sequence acceptance with gaps; ambiguous write reconciliation; read-after-write mismatch; checkpoint signature verification before database comparison; database rollback below checkpoint; exact-sequence hash mismatch; valid historical checkpoint with a newer local suffix; stale-checkpoint freshness reporting; wrong-organization substitution; unknown/revoked key handling; and routine key retirement preserving historical verification.
