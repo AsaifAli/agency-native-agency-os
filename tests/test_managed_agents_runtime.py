@@ -131,7 +131,7 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
     assert result.status == "succeeded"
     assert result.detail == "Research completed."
     assert persisted == ["sesn_test"]
-    assert len(seen) == 4
+    assert len(seen) == 5
 
 
 def test_managed_agents_resumes_persisted_session_without_creating_another():
@@ -160,6 +160,7 @@ def test_managed_agents_resumes_persisted_session_without_creating_another():
     assert result.detail == "Recovered result."
     assert calls == [
         ("GET", "/v1/agents/agent_test"),
+        ("GET", "/v1/environments/env_test"),
         ("GET", "/v1/sessions/sesn_existing"),
         ("GET", "/v1/sessions/sesn_existing/events"),
     ]
@@ -170,6 +171,8 @@ def test_managed_agents_never_auto_confirms_tool_actions():
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={"id": "agent_test", "archived_at": None,
                 "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(404)
         if req.method == "POST":
             assert json.loads(req.content)["agent"] == "agent_test"
             return httpx.Response(200, json={"id": "sesn_review"})
@@ -741,6 +744,7 @@ def test_ambiguous_managed_agent_session_create_requires_manual_reconciliation()
 
     assert calls == [
         ("GET", "/v1/agents/agent_test"),
+        ("GET", "/v1/environments/env_test"),
         ("POST", "/v1/sessions"),
     ]
 
@@ -774,6 +778,7 @@ def test_managed_agent_created_session_must_be_persisted_before_polling():
 
     assert calls == [
         ("GET", "/v1/agents/agent_test"),
+        ("GET", "/v1/environments/env_test"),
         ("POST", "/v1/sessions"),
     ]
 
