@@ -298,3 +298,88 @@ def test_outbox_summary_warns_when_pending_events_have_exhausted_attempts(outbox
     assert summary["alerts"] == ["exhausted_pending_detected"]
     assert summary["exhausted_pending"] == 1
     assert summary["thresholds"]["exhausted_pending_warning_count"] == 1
+
+
+def test_redelivery_after_consumer_commit_before_outbox_ack_is_idempotent(
+    outbox_context, monkeypatch,
+):
+    """A crash after consumer commit must not duplicate its side effect."""
+    from sqlalchemy import Column, MetaData, String, Table, func, select
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    import app.outbox_service as outbox_module
+
+    ctx = outbox_context
+    event_id = add_event(ctx)
+
+    # Model the consumer's durable idempotency ledger independently of the
+    # outbox. The unique key makes replay safe across worker/process restarts.
+    consumer_metadata = MetaData()
+    consumer_receipts = Table(
+        "test_consumer_receipts",
+        consumer_metadata,
+        Column("idempotency_key", String, primary_key=True),
+        Column("side_effect", String, nullable=False),
+    )
+    consumer_metadata.create_all(ctx["db"].get_bind())
+    observed_keys = []
+
+    def idempotent_consumer(message):
+        observed_keys.append(message.idempotency_key)
+        with ctx["Session"]() as consumer_db:
+            consumer_db.execute(
+                sqlite_insert(consumer_receipts)
+                .values(
+                    idempotency_key=message.idempotency_key,
+                    side_effect=f"created:{message.aggregate_id}",
+                )
+                .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            )
+            consumer_db.commit()
+
+    real_acknowledge = outbox_module._acknowledge
+
+    def crash_before_ack(*_args, **_kwargs):
+        raise RuntimeError("simulated process crash before acknowledgement")
+
+    monkeypatch.setattr(outbox_module, "_acknowledge", crash_before_ack)
+    with pytest.raises(RuntimeError, match="simulated process crash"):
+        dispatch_outbox_batch(
+            ctx["Session"], worker_id="crash-worker",
+            handlers={"test.event": idempotent_consumer},
+        )
+
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    assert row.status == "processing"
+    assert row.attempts == 1
+    with ctx["Session"]() as consumer_db:
+        assert consumer_db.execute(
+            select(func.count()).select_from(consumer_receipts)
+        ).scalar_one() == 1
+
+    # Simulate lease expiry after the worker process has disappeared.
+    row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+    ctx["db"].commit()
+    assert reconcile_outbox_events(ctx["db"], limit=10) == (1, 0)
+    ctx["db"].commit()
+    assert row.status == "pending"
+
+    monkeypatch.setattr(outbox_module, "_acknowledge", real_acknowledge)
+    result = dispatch_outbox_batch(
+        ctx["Session"], worker_id="recovery-worker",
+        handlers={"test.event": idempotent_consumer},
+    )
+
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    ctx["db"].refresh(row)
+    with ctx["Session"]() as consumer_db:
+        receipt_count = consumer_db.execute(
+            select(func.count()).select_from(consumer_receipts)
+        ).scalar_one()
+        receipt = consumer_db.execute(select(consumer_receipts)).one()
+
+    assert result == (1, 0, 0)
+    assert row.status == "published"
+    assert row.attempts == 2
+    assert observed_keys == [row.idempotency_key, row.idempotency_key]
+    assert receipt_count == 1
+    assert receipt.side_effect == f"created:{row.aggregate_id}"
