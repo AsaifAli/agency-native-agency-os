@@ -1217,3 +1217,50 @@ def test_managed_agents_reconciles_usage_from_terminated_session():
         "list_cost_minor": 3,
         "currency": "USD",
     }
+
+
+def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_start():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test",
+                "archived_at": None,
+                "config": {
+                    "type": "cloud",
+                    "networking": {"type": "unrestricted"},
+                },
+            })
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_unrestricted", "status": "running"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_unrestricted":
+            return httpx.Response(200, json={"id": "sesn_unrestricted", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_unrestricted/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Must not run."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeNotConfiguredError, match="limited networking"):
+        runtime.start(request())
+
+    assert ("GET", "/v1/environments/env_test") in calls
+    assert ("POST", "/v1/sessions") not in calls
