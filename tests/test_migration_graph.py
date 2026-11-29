@@ -351,6 +351,17 @@ def test_worker_agent_session_insert_guard_is_fenced_by_active_session_state():
     assert script.get_heads() == ["b2d4f6a8c0e2"]
 
 
+def test_audit_checkpoint_completion_rpcs_follow_the_capability_foundation():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revision = script.get_revision("c3e5f7a9b1d3")
+    assert revision.down_revision == "b2d4f6a8c0e2"
+    assert _is_ancestor(script, "b2d4f6a8c0e2", "c3e5f7a9b1d3")
+    assert script.get_heads() == ["c3e5f7a9b1d3"]
+
+
+
 def test_audit_checkpoint_capability_rpcs_follow_the_current_worker_security_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
