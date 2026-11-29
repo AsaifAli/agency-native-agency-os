@@ -613,10 +613,12 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ).scalars().all()
             assert visible_workspaces == [workspace_capability.workspace_id]
 
-            visible_orgs = db.execute(
-                text("SELECT id FROM public.organizations")
-            ).scalars().all()
-            assert visible_orgs == [workspace_capability.org_id]
+            # Organization rows are not part of the worker's least-privilege
+            # table grant inventory; workspace-scoped access must not add that grant.
+            can_read_organizations = db.execute(text(
+                "SELECT has_table_privilege(current_user, 'public.organizations', 'SELECT')"
+            )).scalar_one()
+            assert can_read_organizations is False
 
             visible_fixture_tasks = db.execute(
                 text("""
