@@ -67,7 +67,7 @@ def _next_workspace_fixture_ids(db):
         raise AssertionError("Workspace ID exceeds the declared 36-character limit")
 
     if previous is None:
-        prefix = ""
+        prefix = "0" * 35
     elif len(previous) < 36:
         prefix = previous + ("0" * (35 - len(previous)))
     else:
@@ -86,7 +86,15 @@ def _next_workspace_fixture_ids(db):
         second = successor(first)
         return first, second, previous
 
-    return prefix + "0", prefix + "1", previous
+    first, second = prefix + "0", prefix + "1"
+    if len(first) != 36 or len(second) != 36:
+        raise AssertionError("Workspace fixture IDs must be exactly 36 characters")
+    if db.execute(
+        text("SELECT :first_id < :second_id"),
+        {"first_id": first, "second_id": second},
+    ).scalar_one() is not True:
+        raise AssertionError("Database collation does not order fixture workspace IDs")
+    return first, second, previous
 
 
 def test_forged_workspace_gucs_do_not_authorize_worker_reads():
