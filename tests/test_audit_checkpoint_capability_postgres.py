@@ -785,6 +785,9 @@ def test_checkpoint_snapshot_rpc_rejects_cross_event_capability_substitution():
         org2, audit2, event2, _ = _create_checkpoint_event(admin, suffix=f"{suffix}-two")
         token, claim = _claim(checkpoint, worker_id=worker_id)
         assert claim is not None
+        claimed_event_id = claim["event_id"]
+        substituted_event_id = event2 if claimed_event_id == event1 else event1
+        assert substituted_event_id != claimed_event_id
         with checkpoint.connect().execution_options(
             isolation_level="REPEATABLE READ"
         ) as connection:
@@ -795,7 +798,7 @@ def test_checkpoint_snapshot_rpc_rejects_cross_event_capability_substitution():
                           :event_id, :token_hash, :worker_id, :generation
                       )
                 """), {
-                    "event_id": event2,
+                    "event_id": substituted_event_id,
                     "token_hash": hashlib.sha256(token).digest(),
                     "worker_id": worker_id,
                     "generation": claim["lease_generation"],
