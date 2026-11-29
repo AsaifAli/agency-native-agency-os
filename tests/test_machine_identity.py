@@ -16,6 +16,7 @@ from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.security_routes import router
 from app.tool_gateway_routes import router as tool_gateway_router
 from app.revenue_research_routes import router as revenue_research_router
+from app.outbox_observability_routes import router as outbox_observability_router
 
 
 @pytest.fixture()
@@ -47,6 +48,7 @@ def security_client():
     app.include_router(router)
     app.include_router(tool_gateway_router)
     app.include_router(revenue_research_router)
+    app.include_router(outbox_observability_router)
     principal = {"user": founder}
     def override_db():
         session = factory()
@@ -1929,3 +1931,113 @@ def test_research_promotion_blocks_possible_company_duplicate_without_merging(se
         assert [lead.id for lead in leads] == [existing_id]
     finally:
         db.close()
+
+
+
+def test_scoped_service_monitor_identity_can_read_only_its_workspace_metrics(security_client):
+    from app.models import AuditEvent
+    from app.telephony.models import OutboxEvent
+
+    issued = _create_identity(
+        security_client,
+        scopes=["outbox:metrics:read"],
+        classes=["synthetic"],
+        subject_type="service",
+    )
+    db = security_client.factory()
+    try:
+        db.add(OutboxEvent(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            event_type="monitor.synthetic",
+            schema_version=1,
+            aggregate_type="test",
+            aggregate_id="monitor-1",
+            idempotency_key="monitor-metrics-test-1",
+            payload={"private": "must-not-leak"},
+            status="pending",
+            attempts=0,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    response = security_client.get(
+        f"/v1/monitoring/orgs/{security_client.org_id}/workspaces/{security_client.workspace_id}/outbox/metrics",
+        headers={"Authorization": "Bearer " + issued["token"]},
+    )
+    assert response.status_code == 200, response.text
+    assert 'agency_os_outbox_events{status="pending"} 1' in response.text
+    assert "monitor-metrics-test-1" not in response.text
+    assert "must-not-leak" not in response.text
+
+    db = security_client.factory()
+    try:
+        identity = db.get(MachineIdentity, issued["id"])
+        assert identity.last_used_at is not None
+        audit = db.query(AuditEvent).filter_by(
+            event_type="machine_identity.metrics_scraped",
+            resource_id=issued["id"],
+            workspace_id=security_client.workspace_id,
+        ).one()
+        assert audit.actor_user_id is None
+    finally:
+        db.close()
+
+
+def test_monitor_identity_cannot_read_another_workspace_metrics(security_client):
+    issued = _create_identity(
+        security_client,
+        scopes=["outbox:metrics:read"],
+        classes=["synthetic"],
+        subject_type="service",
+    )
+    db = security_client.factory()
+    try:
+        other = Workspace(
+            id="monitor-other-workspace",
+            org_id=security_client.org_id,
+            name="Other workspace",
+        )
+        db.add(other)
+        db.commit()
+    finally:
+        db.close()
+
+    denied = security_client.get(
+        f"/v1/monitoring/orgs/{security_client.org_id}/workspaces/monitor-other-workspace/outbox/metrics",
+        headers={"Authorization": "Bearer " + issued["token"]},
+    )
+    assert denied.status_code == 403
+
+
+def test_monitor_endpoint_rejects_missing_scope_and_non_service_identity(security_client):
+    no_scope = _create_identity(
+        security_client, scopes=["sessions:create"], subject_type="service",
+    )
+    wrong_subject = _create_identity(
+        security_client, scopes=["outbox:metrics:read"], subject_type="worker",
+    )
+
+    for issued in (no_scope, wrong_subject):
+        response = security_client.get(
+            f"/v1/monitoring/orgs/{security_client.org_id}/workspaces/{security_client.workspace_id}/outbox/metrics",
+            headers={"Authorization": "Bearer " + issued["token"]},
+        )
+        assert response.status_code == 403
+
+
+def test_revoked_monitor_identity_cannot_scrape_metrics(security_client):
+    issued = _create_identity(
+        security_client,
+        scopes=["outbox:metrics:read"],
+        classes=["synthetic"],
+        subject_type="service",
+    )
+    revoked = _revoke_identity(security_client, issued["id"])
+    assert revoked.status_code == 200
+    denied = security_client.get(
+        f"/v1/monitoring/orgs/{security_client.org_id}/workspaces/{security_client.workspace_id}/outbox/metrics",
+        headers={"Authorization": "Bearer " + issued["token"]},
+    )
+    assert denied.status_code == 401
