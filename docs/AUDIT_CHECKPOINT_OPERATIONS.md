@@ -45,7 +45,7 @@ Before adding organization-level checkpoint authorization, continue to treat it 
 
 The OS already has a generic durable outbox implementation: `public.outbox_events`, the lease/retry/dead-letter dispatcher in `app/outbox_service.py`, the worker maintenance loop in `app/worker/runner.py`, and the explicit handler registry in `app/outbox_handlers.py`. Reuse this platform capability; do not introduce a second queue or scheduler for audit checkpoints.
 
-This does **not** mean checkpoint delivery is wired. There is no checkpoint request producer, checkpoint handler, signer/store adapter, or scheduled checkpoint reconciliation path in the current registry.
+This does **not** mean checkpoint delivery is wired. The repository now has provider-neutral helpers to build checkpoint material from a verified stable database snapshot and to sign/persist that material after the database transaction closes. There is still no transactional outbox request producer, checkpoint handler, concrete signer/store adapter, or scheduled checkpoint reconciliation path in the current registry.
 
 There is also a material authorization boundary to solve before wiring an organization-level checkpoint event:
 
