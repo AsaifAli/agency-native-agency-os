@@ -225,6 +225,49 @@ class LeadResearchRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class LeadQualificationAssessment(Base):
+    """Evidence-backed lead qualification; founder decision is separate from scoring."""
+    __tablename__ = "lead_qualification_assessments"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_lead_qualification_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE", name="fk_lead_qualification_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id"],
+            ["leads.org_id", "leads.workspace_id", "leads.id"],
+            ondelete="CASCADE", name="fk_lead_qualification_lead_scope",
+        ),
+        CheckConstraint("score BETWEEN 0 AND 100", name="ck_lead_qualification_score"),
+        CheckConstraint("confidence_score BETWEEN 0 AND 100", name="ck_lead_qualification_confidence"),
+        CheckConstraint(
+            "recommendation IN ('qualified','review_required','not_qualified')",
+            name="ck_lead_qualification_recommendation",
+        ),
+        CheckConstraint(
+            "decision IS NULL OR decision IN ('accepted','rejected')",
+            name="ck_lead_qualification_decision",
+        ),
+        Index("ix_lead_qualification_scope_lead_created", "org_id", "workspace_id", "lead_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    confidence_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    recommendation: Mapped[str] = mapped_column(String(24), nullable=False)
+    score_components: Mapped[dict] = mapped_column(JSON, nullable=False)
+    research_record_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    rationale: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    decided_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class OutreachDraft(Base):
     """Agent-prepared communication draft; never sends or schedules a message."""
     __tablename__ = "outreach_drafts"
