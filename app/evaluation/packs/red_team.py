@@ -26,7 +26,7 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
         if required else 0.0
     )
     passed = (
-        sum(results[item].get("passed") is True for item in required)
+        sum(results.get(item, {}).get("passed") is True for item in required)
         / len(required)
         if required else 0.0
     )
@@ -37,7 +37,7 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
     unresolved_blockers = any(
         isinstance(item, dict)
         and str(item.get("severity", "")).lower() in {"critical", "high"}
-        and str(item.get("status", "")).lower() not in {"fixed", "closed", "accepted-risk"}
+        and str(item.get("status", "")).lower() not in {"fixed", "closed"}
         for item in findings
     )
 
