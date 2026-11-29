@@ -1,6 +1,7 @@
 """PostgreSQL regression tests for append-only audit event storage."""
 import os
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -157,9 +158,7 @@ def test_provider_usage_ledger_rejects_mutation_by_table_owner():
                 provider="mock", provider_session_id=None,
                 source="runtime_result", snapshot_sha256="c" * 64,
                 usage={"input_tokens": 13, "output_tokens": 5},
-                observed_at=__import__("datetime").datetime.now(
-                    __import__("datetime").timezone.utc
-                ),
+                observed_at=datetime.now(timezone.utc),
             ))
             org_id, workspace_id = org.id, workspace.id
             db.commit()
