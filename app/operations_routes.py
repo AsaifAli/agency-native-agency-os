@@ -876,7 +876,7 @@ def reject_invoice(
     if approval.status == ApprovalStatus.pending:
         approval.status = ApprovalStatus.rejected
         approval.decided_by = p.user.id
-        approval.decision_note = body.note
+        approval.decision_note = safe_note
         approval.decided_at = datetime.now(timezone.utc)
     elif approval.status != ApprovalStatus.rejected or not approval.decided_by or not has_founder_authority(db, org_id, approval.decided_by):
         raise HTTPException(409, "Invoice approval is no longer rejectable")
@@ -1141,6 +1141,12 @@ def reject_onboarding_activation(
     require_founder_authority(db, org_id, p.user.id)
     if item.status != "pending_approval" or item.approval_id != body.approval_id:
         raise HTTPException(409, "Onboarding is not awaiting this approval")
+    try:
+        safe_note, _ = sanitize_text(body.note.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Onboarding rejection note contains a blocked secret or invalid text") from exc
+    if len(safe_note) < 3:
+        raise HTTPException(422, "Onboarding rejection requires a meaningful reason")
     approval = db.query(Approval).filter_by(
         id=body.approval_id, org_id=org_id, workspace_id=item.workspace_id,
         action_type="delivery.activate", resource_id=item.id,
@@ -1157,7 +1163,7 @@ def reject_onboarding_activation(
     item.status = "preparing"
     item.approval_id = None
     _event(db, org_id, p.user.id, "delivery.onboarding_activation_rejected", "client_onboarding", item.id,
-           item.workspace_id, {"approval_id": approval.id, "note": body.note})
+           item.workspace_id, {"approval_id": approval.id, "note": safe_note})
     _outbox(
         db, org_id, item.workspace_id, "delivery.onboarding_activation_rejected",
         "client_onboarding", item.id, {"approval_id": approval.id}, key_suffix=approval.id,
