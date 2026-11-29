@@ -697,6 +697,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             }).scalars().all())
             assert visible_workspace_agents == {agent.id, agent_a_other_id}
 
+            if db.execute(text(
+                "SELECT has_table_privilege(current_user, 'public.clients', 'SELECT')"
+            )).scalar_one():
+                visible_maintenance_clients = db.execute(
+                    text("SELECT id FROM public.clients WHERE id = :id"),
+                    {"id": client_a_id},
+                ).scalars().all()
+                assert visible_maintenance_clients == []
+
             visible_maintenance_alerts = db.execute(
                 text("SELECT id FROM public.operational_alerts WHERE id = :id"),
                 {"id": alert_a_id},
