@@ -559,24 +559,21 @@ def verify_checkpoint_against_database(
         database_serialization_version=snapshot["database_serialization_version"],
     )
 
-def create_checkpoint_from_database(
+def build_checkpoint_payload_from_database(
     connection: object,
     organization_id: str,
     *,
-    signer: CheckpointSigner,
     signing_key_id: str,
-    verifier: CheckpointSignatureVerifier,
-    key_registry: CheckpointKeyRegistry,
-    store: ImmutableCheckpointStore,
+    signature_algorithm: str,
     created_at: datetime,
-) -> tuple[SignedAuditCheckpoint, str]:
-    """Create and persist a signed checkpoint for one verified stable DB head.
+) -> CheckpointPayload:
+    """Capture verified checkpoint material without making external calls.
 
-    The caller must supply a trusted security connection in an explicit
-    REPEATABLE READ or SERIALIZABLE transaction and a durable, retry-stable
-    created_at value. Reusing that timestamp makes the signed payload
-    deterministic across retries for the same chain head. No private key,
-    provider SDK, or database write is handled here.
+    The caller must use a trusted security connection in an explicit
+    REPEATABLE READ or SERIALIZABLE transaction. This function performs only
+    database reads; close the transaction before signing or storing the result.
+    created_at must be a durable, retry-stable timestamp supplied by the
+    checkpoint execution record.
     """
     if not isinstance(organization_id, str) or not organization_id.strip():
         raise ValueError("organization_id must be a non-empty string")
@@ -591,8 +588,6 @@ def create_checkpoint_from_database(
     if not callable(getattr(connection, "in_transaction", None)) or not connection.in_transaction():
         raise RuntimeError("checkpoint production requires an active stable database transaction")
 
-    # Verify transaction isolation before the first chain read. The subsequent
-    # snapshot helper repeats this check and reads the exact prefix hash.
     try:
         from sqlalchemy import text
 
@@ -643,7 +638,7 @@ def create_checkpoint_from_database(
     ):
         raise ValueError("audit-chain serialization version is invalid")
 
-    payload = CheckpointPayload(
+    return CheckpointPayload(
         checkpoint_format_version=1,
         organization_id=organization_id,
         chain_sequence=sequence,
@@ -651,20 +646,37 @@ def create_checkpoint_from_database(
         chain_serialization_version=serialization_version,
         checkpoint_created_at=created_at,
         signing_key_id=signing_key_id,
-        signature_algorithm=signer.algorithm,
+        signature_algorithm=signature_algorithm,
     )
-    checkpoint_id = checkpoint_identity(payload)
 
-    # A retry for an already checkpointed head must reuse the original signed
-    # record. Creating a new timestamp/signature at the same deterministic ID
-    # would turn an ordinary retry into a conflicting immutable write.
+
+def sign_and_persist_checkpoint(
+    payload: CheckpointPayload,
+    *,
+    signer: CheckpointSigner,
+    verifier: CheckpointSignatureVerifier,
+    key_registry: CheckpointKeyRegistry,
+    store: ImmutableCheckpointStore,
+) -> tuple[SignedAuditCheckpoint, str]:
+    """Sign and persist previously captured material outside DB transactions.
+
+    The caller must close the snapshot transaction before invoking this
+    function. The signer, trusted key registry, and immutable store are
+    independent provider boundaries and must never be called while a database
+    transaction is open.
+    """
+    if not isinstance(payload, CheckpointPayload):
+        raise TypeError("payload must be a validated CheckpointPayload")
+
+    checkpoint_id = checkpoint_identity(payload)
     existing = store.get(checkpoint_id)
     if existing is not None:
         if (
-            existing.payload.organization_id != organization_id
-            or existing.payload.chain_sequence != sequence
-            or existing.payload.chain_head_hash != head_hash
-            or existing.payload.chain_serialization_version != serialization_version
+            existing.payload.organization_id != payload.organization_id
+            or existing.payload.chain_sequence != payload.chain_sequence
+            or existing.payload.chain_head_hash != payload.chain_head_hash
+            or existing.payload.chain_serialization_version != payload.chain_serialization_version
+            or existing.payload.checkpoint_format_version != payload.checkpoint_format_version
         ):
             raise CheckpointConflictError(
                 "existing checkpoint identity does not match the verified database head"
@@ -684,5 +696,3 @@ def create_checkpoint_from_database(
         store, record, verifier, key_registry=key_registry,
     )
     return record, persistence
-
-
