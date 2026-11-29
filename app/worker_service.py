@@ -230,6 +230,47 @@ class RedTeamAttemptCapability:
     data_class: str
 
 
+def renew_red_team_attempt_lease(
+    db: Session,
+    capability: RedTeamAttemptCapability,
+    *,
+    lease_seconds: int = 120,
+) -> datetime:
+    """Renew a live Red Team lease using its token and generation fence.
+
+    The database also requires the active transaction-scoped workspace
+    capability; a valid attempt token alone is never sufficient.
+    """
+    if not isinstance(capability, RedTeamAttemptCapability):
+        raise ValueError("A Red Team attempt capability is required")
+    if not isinstance(capability.token, bytes) or len(capability.token) != 32:
+        raise ValueError("Red Team attempt token must be 32 bytes")
+    if (
+        not isinstance(lease_seconds, int)
+        or isinstance(lease_seconds, bool)
+        or not 15 <= lease_seconds <= 300
+    ):
+        raise ValueError("Red Team lease_seconds must be an integer between 15 and 300")
+    if db.get_bind().dialect.name != "postgresql":
+        raise RuntimeError("Red Team lease renewal requires PostgreSQL")
+
+    row = db.execute(
+        text("""
+            SELECT lease_expires_at
+            FROM agency_os_private.renew_red_team_attempt_lease(
+                :token, :lease_seconds
+            )
+        """),
+        {"token": capability.token, "lease_seconds": lease_seconds},
+    ).mappings().one_or_none()
+    if row is None:
+        raise WorkerServiceError("Red Team lease is expired, stale, or no longer authorized")
+    expires_at = row["lease_expires_at"]
+    if not isinstance(expires_at, datetime) or expires_at.tzinfo is None:
+        raise WorkerServiceError("Database returned an invalid Red Team lease expiry")
+    return expires_at
+
+
 def claim_red_team_attempt(
     db: Session, *, worker_id: str, lease_seconds: int = 120,
 ) -> RedTeamAttemptCapability | None:

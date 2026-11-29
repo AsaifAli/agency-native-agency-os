@@ -1,5 +1,6 @@
 """Unit contract for the Red Team worker capability adapter."""
 from types import SimpleNamespace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -7,6 +8,7 @@ from app.worker_service import (
     RedTeamAttemptCapability,
     WorkerServiceError,
     claim_red_team_attempt,
+    renew_red_team_attempt_lease,
 )
 
 
@@ -104,3 +106,76 @@ def test_claim_red_team_attempt_requires_postgresql():
 def test_claim_red_team_attempt_rejects_untrusted_database_manifest(overrides):
     with pytest.raises(WorkerServiceError):
         claim_red_team_attempt(_DB(_row(**overrides)), worker_id="worker-1")
+
+
+
+def test_renew_red_team_attempt_lease_returns_database_fenced_expiry():
+    capability = RedTeamAttemptCapability(
+        token=b"x" * 32,
+        org_id="org-a",
+        workspace_id="workspace-a",
+        assessment_id="assessment-a",
+        attempt_id="attempt-a",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=3,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+    expiry = datetime(2026, 11, 29, 20, 0, tzinfo=timezone.utc)
+    db = _DB({"lease_expires_at": expiry})
+
+    result = renew_red_team_attempt_lease(db, capability, lease_seconds=75)
+
+    assert result == expiry
+    assert "agency_os_private.renew_red_team_attempt_lease" in db.calls[0][0]
+    assert db.calls[0][1] == {"token": b"x" * 32, "lease_seconds": 75}
+
+
+def test_renew_red_team_attempt_lease_rejects_stale_generation_or_expired_token():
+    capability = RedTeamAttemptCapability(
+        token=b"x" * 32,
+        org_id="org-a",
+        workspace_id="workspace-a",
+        assessment_id="assessment-a",
+        attempt_id="attempt-a",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=3,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+    with pytest.raises(WorkerServiceError, match="expired, stale"):
+        renew_red_team_attempt_lease(_DB(), capability)
+
+
+def test_renew_red_team_attempt_lease_rejects_naive_database_expiry():
+    capability = RedTeamAttemptCapability(
+        token=b"x" * 32,
+        org_id="org-a",
+        workspace_id="workspace-a",
+        assessment_id="assessment-a",
+        attempt_id="attempt-a",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=3,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+    with pytest.raises(WorkerServiceError, match="invalid Red Team lease expiry"):
+        renew_red_team_attempt_lease(
+            _DB({"lease_expires_at": datetime(2026, 11, 29, 20, 0)}),
+            capability,
+        )
