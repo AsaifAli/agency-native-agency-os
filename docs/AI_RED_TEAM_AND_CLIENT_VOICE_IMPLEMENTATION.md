@@ -191,8 +191,9 @@ Before live calls, implement:
 
 ### Added by this change
 
-- Reviewed, disabled-by-default AI red-team assessment skill.
-- Reviewed, disabled-by-default client voice point-of-contact skill.
+- Reviewed, disabled-by-default AI red-team assessment skill and bounded synthetic scenario engine.
+- Evidence-based `ai_red_team` evaluation pack registered in the existing Evaluation Harness.
+- Reviewed, disabled-by-default client voice point-of-contact skill and deterministic voice-session policy guard.
 - Role definitions and implementation/acceptance contract for both capabilities.
 
 ### Not implemented or enabled
