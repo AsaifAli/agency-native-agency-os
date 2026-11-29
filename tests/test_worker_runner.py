@@ -136,7 +136,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         recover,
     )
     monkeypatch.setattr(runner, "queue_ready_delegations", queue)
-    red_team_recovery = Mock(return_value=1)
+    red_team_recovery = Mock(return_value=0)
     monkeypatch.setattr(runner, "recover_expired_red_team_attempts", red_team_recovery)
     expire_sessions = Mock(return_value=0)
     monkeypatch.setattr(runner, "expire_due_agent_sessions", expire_sessions)
@@ -156,7 +156,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     monkeypatch.setattr(runner, "dispatch_outbox_batch", Mock(return_value=(0, 0, 0)))
     monkeypatch.setattr(runner, "_run_outbox_alert_reconciliation", Mock(return_value={}))
 
-    red_team_processed = Mock(return_value=1)
+    red_team_processed = Mock(return_value=0)
     monkeypatch.setattr(runner, "_run_red_team_attempts", red_team_processed)
 
     stop_event = StopAfterWait()
