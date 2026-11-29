@@ -28,6 +28,7 @@ from app.worker_service import (
     heartbeat_execution,
 )
 from app.models import Agent, DataClass, Organization, Task, User, Workspace
+from app.telephony.models import OutboxEvent
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
 WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
@@ -231,6 +232,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
     suffix = uuid.uuid4().hex[:12]
     user = User(email=f"worker-claim-{suffix}@example.test")
     org = Organization(name=f"Worker claim {suffix}")
+    outbox_event_ids = []
     try:
         with Admin() as db:
             db.add_all([user, org])
@@ -259,6 +261,23 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             )
             db.add_all([agent, agent_b, task_a, task_b])
             db.flush()
+            outbox_a = OutboxEvent(
+                org_id=org.id, workspace_id=workspace_a.id,
+                event_type="test.worker_workspace_scope", schema_version=1,
+                aggregate_type="test", aggregate_id=f"scope-a-{suffix}",
+                idempotency_key=f"worker-outbox-scope-a-{suffix}",
+                payload={"synthetic": True},
+            )
+            outbox_b = OutboxEvent(
+                org_id=org.id, workspace_id=workspace_b.id,
+                event_type="test.worker_workspace_scope", schema_version=1,
+                aggregate_type="test", aggregate_id=f"scope-b-{suffix}",
+                idempotency_key=f"worker-outbox-scope-b-{suffix}",
+                payload={"synthetic": True},
+            )
+            db.add_all([outbox_a, outbox_b])
+            db.flush()
+            outbox_event_ids = [outbox_a.id, outbox_b.id]
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Agent identity A {suffix}", subject_type="agent",
@@ -316,6 +335,21 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert visible_execution == [execution_id]
             assert visible_task_a == [task_a_id]
             assert visible_task_b == []
+            visible_outbox_ids = db.execute(
+                text("SELECT id FROM public.outbox_events WHERE id IN (:a, :b)"),
+                {"a": outbox_event_ids[0], "b": outbox_event_ids[1]},
+            ).scalars().all()
+            assert visible_outbox_ids == [outbox_event_ids[0]]
+            cross_workspace_outbox_update = db.execute(
+                text("""
+                    UPDATE public.outbox_events
+                    SET last_error = 'cross-workspace-attempt'
+                    WHERE id = :other_event_id
+                    RETURNING id
+                """),
+                {"other_event_id": outbox_event_ids[1]},
+            ).scalars().all()
+            assert cross_workspace_outbox_update == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
             db.execute(text("""
@@ -410,6 +444,16 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 else []
             )
             assert visible_fixture_tasks == expected_fixture_tasks
+            visible_outbox_ids = db.execute(
+                text("SELECT id FROM public.outbox_events WHERE id IN (:a, :b)"),
+                {"a": outbox_event_ids[0], "b": outbox_event_ids[1]},
+            ).scalars().all()
+            expected_outbox_ids = (
+                [outbox_event_ids[0]] if workspace_capability.workspace_id == workspace_a_id
+                else [outbox_event_ids[1]] if workspace_capability.workspace_id == workspace_b_id
+                else []
+            )
+            assert visible_outbox_ids == expected_outbox_ids
 
             # Workspace maintenance cannot inspect machine identities; that
             # access is reserved for an execution capability bound to its agent.
@@ -429,6 +473,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 db.execute(text("SELECT id FROM public.tasks LIMIT 1")).all()
     finally:
         with Admin() as db:
+            if outbox_event_ids:
+                db.execute(
+                    text("DELETE FROM public.outbox_events WHERE id IN (:a, :b)"),
+                    {"a": outbox_event_ids[0], "b": outbox_event_ids[1]},
+                )
             db.execute(text("""
                 DELETE FROM public.execution_attempts
                 WHERE execution_id IN (
