@@ -13,9 +13,10 @@ class CallCreate(BaseModel):
 
 
 class RecordingConsentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     status: str = Field(pattern="^(granted|declined|withdrawn)$")
     source: str = Field(pattern="^(verbal|written|provider_dtmf)$")
-    evidence_reference: str = Field(min_length=1, max_length=512)
+    evidence_reference: str = Field(min_length=1, max_length=512, pattern=r"^(?=.*\\S).+$")
 
 
 class CallStatusUpdate(BaseModel):
