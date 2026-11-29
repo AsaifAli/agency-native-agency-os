@@ -22,6 +22,23 @@
 
 A single administrator controlling PostgreSQL, signing keys, key registry, and immutable retention defeats the intended separation of trust. Document and test the actual provider IAM principals before enabling this control.
 
+## Existing OS outbox boundary and checkpoint-specific gap
+
+The OS already has a generic durable outbox implementation: `public.outbox_events`, the lease/retry/dead-letter dispatcher in `app/outbox_service.py`, the worker maintenance loop in `app/worker/runner.py`, and the explicit handler registry in `app/outbox_handlers.py`. Reuse this platform capability; do not introduce a second queue or scheduler for audit checkpoints.
+
+This does **not** mean checkpoint delivery is wired. There is no checkpoint request producer, checkpoint handler, signer/store adapter, or scheduled checkpoint reconciliation path in the current registry.
+
+There is also a material authorization boundary to solve before wiring an organization-level checkpoint event:
+
+- The existing worker maintenance loop receives one short-lived organization/workspace capability at a time and dispatches outbox events through that scoped session.
+- The current worker RLS policy for `outbox_events` explicitly requires `workspace_id IS NOT NULL` and a matching worker execution/maintenance context.
+- Audit checkpoints are organization-scoped, while audit events may have a null workspace. An organization-wide checkpoint request therefore cannot simply be inserted with `workspace_id = NULL` and expected to be delivered by the current worker.
+- Do not attach an organization-wide checkpoint to an arbitrary workspace, duplicate the checkpoint job per workspace, or weaken the existing worker RLS policy to make it visible.
+
+Before implementation, design a dedicated, narrow organization-scoped checkpoint capability and its database-verified claim/renew/release boundary, or another equally strong isolation design. It must authorize only checkpoint work for the exact organization, expose no general tenant inventory, and remain unavailable to ordinary worker sessions. Add PostgreSQL integration tests proving cross-organization denial, null-workspace isolation, stale-capability rejection, lease fencing, and that existing workspace-scoped outbox behavior remains unchanged. The event producer must still commit the checkpoint request atomically with the corresponding audit-chain append.
+
+Suggested versioned event contract (not yet implemented): `security.audit_checkpoint.requested`, schema version `1`, aggregate type `audit_chain`, organization ID and committed chain sequence only. The deterministic idempotency identity should include organization, sequence, and checkpoint format version. Do not include audit payloads, private key material, credentials, or provider tokens. The handler must re-read the authoritative chain head and coalesce obsolete requests safely; it must never assume the event payload is the current head.
+
 ## Normal checkpoint operation
 
 1. Commit the audit event and its database-local chain entry/head in one PostgreSQL transaction.
