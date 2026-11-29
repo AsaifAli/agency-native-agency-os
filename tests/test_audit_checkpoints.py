@@ -63,6 +63,26 @@ class MemoryCheckpointStore:
     def __init__(self):
         self.records = {}
 
+    def put_if_absent_monotonic(self, checkpoint_id, record):
+        from app.audit_checkpoints import CheckpointMonotonicityError
+
+        if checkpoint_id in self.records:
+            return False
+        org_records = [
+            item for item in self.records.values()
+            if item.payload.organization_id == record.payload.organization_id
+        ]
+        latest_sequence = max(
+            (item.payload.chain_sequence for item in org_records), default=0
+        )
+        if record.payload.chain_sequence <= latest_sequence:
+            raise CheckpointMonotonicityError(
+                "checkpoint sequence must increase for each organization"
+            )
+        self.records[checkpoint_id] = record
+        return True
+
+    # Used only by tests that deliberately seed a pre-existing object.
     def put_if_absent(self, checkpoint_id, record):
         if checkpoint_id in self.records:
             return False
