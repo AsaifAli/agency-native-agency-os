@@ -2494,6 +2494,12 @@ def update_support_case_assignee(
         "support_case", item.id, body.workspace_id,
         {"from_user_id": previous, "to_user_id": item.assigned_to_user_id},
     )
+    _outbox(
+        db, org_id, body.workspace_id, "support.case_assignee_changed",
+        "support_case", item.id,
+        {"case_id": item.id, "from_user_id": previous, "to_user_id": item.assigned_to_user_id},
+        key_suffix=uuid.uuid4().hex,
+    )
     db.commit()
     db.refresh(item)
     return item
