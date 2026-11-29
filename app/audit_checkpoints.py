@@ -128,6 +128,10 @@ class CheckpointVerificationUnavailable(RuntimeError):
     """Trusted key resolution or signature verification could not be completed."""
 
 
+class CheckpointSignatureInvalidError(RuntimeError):
+    """A checkpoint record failed trusted detached-signature verification."""
+
+
 def canonical_checkpoint_bytes(payload: CheckpointPayload) -> bytes:
     """Serialize signed fields deterministically using fixed UTC microseconds."""
     timestamp = payload.checkpoint_created_at.astimezone(timezone.utc).strftime(
@@ -210,9 +214,16 @@ def verify_checkpoint_signature(
 
 
 def persist_checkpoint_idempotently(
-    store: ImmutableCheckpointStore, record: SignedAuditCheckpoint
+    store: ImmutableCheckpointStore,
+    record: SignedAuditCheckpoint,
+    verifier: CheckpointSignatureVerifier,
 ) -> str:
-    """Conditionally create; retries accept only an exact existing record."""
+    """Conditionally create and read back a record with trusted signature checks."""
+    if not verify_checkpoint_signature(record, verifier):
+        raise CheckpointSignatureInvalidError(
+            "checkpoint signature failed verification before persistence"
+        )
+
     checkpoint_id = record.checkpoint_id
     created = store.put_if_absent(checkpoint_id, record)
 
@@ -228,6 +239,10 @@ def persist_checkpoint_idempotently(
     if existing != record:
         raise CheckpointConflictError(
             "different checkpoint content exists for deterministic identity"
+        )
+    if not verify_checkpoint_signature(existing, verifier):
+        raise CheckpointSignatureInvalidError(
+            "stored checkpoint signature failed read-after-write verification"
         )
     return "created" if created else "already_present"
 
