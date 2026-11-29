@@ -105,6 +105,7 @@ services:
       AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL: postgresql+psycopg://agency_os:local-only-test-admin-password@postgres-test:5432/agency_os_worker_test
       AGENCY_OS_TEST_RLS_DATABASE_URL: postgresql+psycopg://agency_os_test_app:local-only-test-app-password@postgres-test:5432/agency_os_worker_test
       AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL: postgresql+psycopg://agency_os_worker:local-only-test-worker-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker:local-only-test-checkpoint-password@postgres-test:5432/agency_os_worker_test
     depends_on:
       grant-test-app:
         condition: service_completed_successfully
