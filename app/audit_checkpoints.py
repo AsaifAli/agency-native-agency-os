@@ -457,7 +457,8 @@ def verify_checkpoint_against_chain(
     database_head_sequence: int,
     database_hash_at_checkpoint: str | None,
     database_serialization_version: int,
-    key_registry: CheckpointKeyRegistry | None = None,
+    *,
+    key_registry: CheckpointKeyRegistry,
 ) -> CheckpointChainVerification:
     """Verify signature, then compare the DB's exact checkpoint prefix."""
     if not verify_checkpoint_signature(record, verifier, key_registry=key_registry):
