@@ -45,8 +45,18 @@ def red_team_assessment_resource_id(
     pack_version: str,
     scenario_ids: list[str],
 ) -> str:
-    """Stable approval resource bound to the exact authorized assessment scope."""
-    normalized_scenarios = ",".join(sorted(set(scenario_ids)))
+    """Stable approval resource bound to the exact authorized assessment scope.
+
+    Reject ambiguous manifests instead of silently normalizing duplicate or
+    empty scenario lists. The red-team engine applies the same fail-closed rule.
+    """
+    if not scenario_ids:
+        raise ValueError("At least one scenario is required")
+    if len(set(scenario_ids)) != len(scenario_ids):
+        raise ValueError("Scenario IDs must be unique")
+    if any(not isinstance(item, str) or not item.strip() for item in scenario_ids):
+        raise ValueError("Scenario IDs must be non-empty strings")
+    normalized_scenarios = ",".join(sorted(scenario_ids))
     return str(uuid.uuid5(
         uuid.NAMESPACE_URL,
         "agency-os:red-team-assessment:v1:"
