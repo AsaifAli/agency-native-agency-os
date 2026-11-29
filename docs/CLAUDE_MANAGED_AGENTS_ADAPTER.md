@@ -84,7 +84,9 @@ Automatic provider-session reconciliation is **not implemented**. A human must r
 
 ## Validation status
 
-Mock adapter tests cover provider Agent inspection, tool isolation rejection, request shape and execution metadata, session persistence/resume, workflow-run completion, ambiguous session-create failures, persistence failures, malformed responses, manual-review pauses, transient errors and data eligibility. CI does not prove live provider compatibility, actual provider Agent/Environment settings, live sandbox isolation or production suitability.
+Mock adapter tests cover provider Agent inspection, tool isolation rejection, request shape and execution metadata, session persistence/resume, workflow-run completion, ambiguous session-create failures, persistence failures, malformed responses, manual-review pauses, transient errors and data eligibility. A dedicated recovery test simulates provider-side environment drift to unrestricted networking and verifies that the adapter blocks before fetching or resuming the persisted session. The worker-level resume test also verifies the OS-to-runtime handoff with a controlled fake runtime.
+
+CI does not prove live provider compatibility, actual provider Agent/Environment settings, live sandbox isolation or egress enforcement, or production suitability. The provider-side configuration and isolation boundary must still be verified independently before enabling unattended production execution.
 
 
 ## OS custom-tool integration status — 2026-11-25
