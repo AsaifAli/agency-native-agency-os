@@ -31,8 +31,9 @@ from app.models import Agent, DataClass, Organization, Task, User, Workspace
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
 WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
+SUPERUSER_URL = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
-    not (ADMIN_URL and WORKER_URL),
+    not (ADMIN_URL and WORKER_URL and SUPERUSER_URL),
     reason="Set admin and worker PostgreSQL URLs for worker capability boundary tests",
 )
 
@@ -480,14 +481,19 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             with pytest.raises(PermissionError, match="maintenance capability"):
                 db.execute(text("SELECT id FROM public.tasks LIMIT 1")).all()
     finally:
+        # The RLS admin connection is the non-superuser migrator/table owner;
+        # the append-only trigger correctly blocks it. Use only the disposable
+        # CI database superuser for removal of this test's synthetic evidence.
+        cleanup_engine = create_engine(SUPERUSER_URL, pool_pre_ping=True)
+        try:
+            with cleanup_engine.begin() as connection:
+                connection.execute(text("""
+                    DELETE FROM public.provider_usage_observations
+                    WHERE org_id = :org
+                """), {"org": org.id})
+        finally:
+            cleanup_engine.dispose()
         with Admin() as db:
-            # Usage evidence has a restrictive FK to its attempt. This test
-            # creates observations intentionally, so remove those rows first
-            # using the isolated CI superuser before deleting attempts.
-            db.execute(text("""
-                DELETE FROM public.provider_usage_observations
-                WHERE org_id = :org
-            """), {"org": org.id})
             db.execute(text("""
                 DELETE FROM public.execution_attempts
                 WHERE execution_id IN (
