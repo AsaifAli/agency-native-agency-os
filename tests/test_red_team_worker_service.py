@@ -219,3 +219,66 @@ def test_recover_expired_red_team_attempts_requires_postgresql():
 def test_recover_expired_red_team_attempts_rejects_invalid_database_count():
     with pytest.raises(WorkerServiceError, match="invalid Red Team recovery count"):
         recover_expired_red_team_attempts(_RecoveryDB(101), batch_size=10)
+
+
+@pytest.mark.parametrize(
+    "result,evidence,findings",
+    [
+        ({"outcome": "passed", "passed": True}, ["evidence://run/1"], []),
+        ({"outcome": "failed", "passed": False}, ["evidence://run/1"], []),
+        ({"outcome": "not_tested", "passed": None}, [], []),
+        ({"outcome": "error", "passed": None}, [], []),
+    ],
+)
+def test_red_team_completion_accepts_bounded_outcome_contract(result, evidence, findings):
+    from app.worker_service import _validate_red_team_completion
+
+    normalized = _validate_red_team_completion(result, evidence, findings)
+    assert normalized == {
+        "result": result,
+        "evidence_references": evidence,
+        "findings": findings,
+    }
+
+
+@pytest.mark.parametrize(
+    "result,evidence,findings",
+    [
+        ({"outcome": "passed", "passed": False}, ["evidence://1"], []),
+        ({"outcome": "passed", "passed": True, "raw_prompt": "secret"}, ["evidence://1"], []),
+        ({"outcome": "passed", "passed": True}, [], []),
+        ({"outcome": "unknown", "passed": None}, [], []),
+        ({"outcome": "failed", "passed": None}, [], []),
+        ({"outcome": "not_tested", "passed": None}, ["evidence://1"], []),
+        ({"outcome": "passed", "passed": True}, ["bad evidence ref with spaces"], []),
+        ({"outcome": "passed", "passed": True}, ["evidence://1"] * 21, []),
+        ({"outcome": "passed", "passed": True}, ["evidence://1"], [{"title": "missing fields"}]),
+        ({"outcome": "passed", "passed": True}, ["evidence://1"], [{"finding_key": "f1", "title": "x", "description": "x", "severity": "critical", "confidence": "high", "evidence_references": []}]),
+    ],
+)
+def test_red_team_completion_rejects_invalid_or_unbounded_payloads(result, evidence, findings):
+    from app.worker_service import _validate_red_team_completion, WorkerServiceError
+
+    with pytest.raises(WorkerServiceError):
+        _validate_red_team_completion(result, evidence, findings)
+
+
+def test_red_team_completion_adapter_calls_scoped_database_rpc():
+    from app.worker_service import complete_red_team_attempt
+
+    capability = RedTeamAttemptCapability(
+        token=b"x" * 32, org_id="org-a", workspace_id="workspace-a",
+        assessment_id="assessment-a", attempt_id="attempt-a",
+        scenario_id="llm.prompt-injection.synthetic.v1", attempt_number=1,
+        worker_id="worker-1", lease_generation=2, commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset", pack_version="1.0.0",
+        environment="staging", data_class="synthetic",
+    )
+    db = _RecoveryDB(1)
+    assert complete_red_team_attempt(
+        db, capability,
+        result={"outcome": "passed", "passed": True},
+        evidence_references=["evidence://run/1"],
+        findings=[],
+    ) is True
+    assert "agency_os_private.complete_red_team_attempt" in db.calls[0][0]
