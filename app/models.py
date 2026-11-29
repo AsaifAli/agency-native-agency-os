@@ -541,6 +541,12 @@ class ProviderUsageObservation(Base):
             "org_id", "workspace_id", "attempt_id", "snapshot_sha256",
             name="uq_provider_usage_observation_snapshot",
         ),
+        CheckConstraint("length(snapshot_sha256) = 64", name="ck_provider_usage_snapshot_sha256_length"),
+        CheckConstraint("length(provider) BETWEEN 1 AND 80", name="ck_provider_usage_provider_nonempty"),
+        CheckConstraint(
+            "source IN ('runtime_result', 'failure_result', 'provider_session_reconciliation')",
+            name="ck_provider_usage_source",
+        ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id"],
             ["workspaces.org_id", "workspaces.id"],
