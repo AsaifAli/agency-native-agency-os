@@ -1,7 +1,7 @@
 """Merge existing heads and add Chief of Staff orchestration records.
 
 Revision ID: 4d9e7a1c6b30
-Revises: d8c5a1f20973, c7a4b1e9d2f6, 2e8a6c4d9f31
+Revises: 2e8a6c4d9f31
 
 Supports SQLite batch DDL and recovery from partially applied DDL.
 """
@@ -13,11 +13,7 @@ import sqlalchemy as sa
 
 
 revision: str = "4d9e7a1c6b30"
-down_revision: Union[str, Sequence[str], None] = (
-    "d8c5a1f20973",
-    "c7a4b1e9d2f6",
-    "2e8a6c4d9f31",
-)
+down_revision: Union[str, Sequence[str], None] = "2e8a6c4d9f31"
 branch_labels = None
 depends_on = None
 
