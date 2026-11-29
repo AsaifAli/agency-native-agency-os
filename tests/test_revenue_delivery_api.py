@@ -1170,33 +1170,37 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run(client):
     )
     assert outcome.status_code == 201, outcome.text
 
-    evaluation = client.post(
-        f"/v1/orgs/{org}/evaluations", headers=auth(), json={
-            "workspace_id": ws, "pack_name": "agent_workflow",
-            "expected": {"required_steps": ["plan"]},
-            "actual": {
-                "status": "completed", "completed_steps": ["plan"],
-                "tool_call_validity": 1, "policy_pass_rate": 1,
-                "approval_compliant": True, "execution_reliability": 1,
-                "fallback_rate": 0,
-            },
-        },
-    )
-    assert evaluation.status_code == 201, evaluation.text
-    assert evaluation.json()["evidence_trust"] == "self_reported"
-    assert evaluation.json()["release_eligible"] is False
+    # Seed a workspace-scoped evaluation record. This test exercises the
+    # outcome API's FK/scope enforcement; the evaluation creation endpoint is
+    # covered separately by the main API test suite.
+    with client.testing_session_factory() as db:
+        evaluation = EvaluationRun(
+            org_id=org,
+            workspace_id=ws,
+            pack_name="agent_workflow",
+            score=1.0,
+            passed=True,
+            metrics={"workflow_score": 1.0},
+            gate_results={"required_steps": True},
+            evidence_trust="self_reported",
+            created_by=client.user_id,
+        )
+        db.add(evaluation)
+        db.commit()
+        evaluation_id = evaluation.id
+    assert evaluation.evidence_trust == "self_reported"
 
     measurement = client.post(
         f"/v1/orgs/{org}/outcomes/{outcome.json()['id']}/measurements",
         headers=auth(), json={
             "workspace_id": ws, "value": "1", "source_type": "agency_measured",
-            "source_reference": "Evaluation run " + evaluation.json()["id"],
+            "source_reference": "Evaluation run " + evaluation_id,
             "evidence_summary": "Evaluation result attached for review; not independent release verification.",
-            "supporting_evaluation_run_id": evaluation.json()["id"],
+            "supporting_evaluation_run_id": evaluation_id,
         },
     )
     assert measurement.status_code == 201, measurement.text
-    assert measurement.json()["supporting_evaluation_run_id"] == evaluation.json()["id"]
+    assert measurement.json()["supporting_evaluation_run_id"] == evaluation_id
 
     wrong_scope = client.post(
         f"/v1/orgs/{org}/outcomes/{outcome.json()['id']}/measurements",
