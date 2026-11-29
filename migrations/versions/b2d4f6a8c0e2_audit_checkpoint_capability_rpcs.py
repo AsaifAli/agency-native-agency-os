@@ -179,7 +179,7 @@ def upgrade() -> None:
             lease_deadline := clock_timestamp()
                 + pg_catalog.make_interval(secs => p_lease_seconds);
 
-            INSERT INTO agency_os_private.audit_checkpoint_capabilities (
+            INSERT INTO agency_os_private.audit_checkpoint_capabilities AS existing (
                 event_id, org_id, chain_sequence, worker_id, token_hash,
                 lease_generation, expires_at, invalidated_at, completed_at,
                 created_at, updated_at
@@ -193,13 +193,12 @@ def upgrade() -> None:
                 chain_sequence = EXCLUDED.chain_sequence,
                 worker_id = EXCLUDED.worker_id,
                 token_hash = EXCLUDED.token_hash,
-                lease_generation =
-                    agency_os_private.audit_checkpoint_capabilities.lease_generation + 1,
+                lease_generation = existing.lease_generation + 1,
                 expires_at = EXCLUDED.expires_at,
                 invalidated_at = NULL,
                 completed_at = NULL,
                 updated_at = clock_timestamp()
-            RETURNING lease_generation INTO issued_generation;
+            RETURNING existing.lease_generation INTO issued_generation;
 
             UPDATE public.outbox_events
                SET status = 'processing',
