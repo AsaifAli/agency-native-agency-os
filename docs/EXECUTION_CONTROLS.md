@@ -21,6 +21,7 @@ The integration branch adds:
 - A pause before the first provider session is created resumes as a fresh session. A pause after a session ID is persisted resumes that same session.
 - Active or previously attempted runtimes without safe provider interruption support reject pause. Generic runtimes must not pretend to pause mid-call; they can finish or be stopped according to their own supported semantics.
 - Paused executions remain non-terminal (`finished_at` stays null). Resume is rejected when the bounded execution attempt budget is exhausted; that case requires manual review.
+- The Data Protection Gateway validates OS-owned `requested_at` and `requested_by` audit fields but strips them from provider-bound control metadata. The provider receives only the control action, resume token, and provider event identifiers needed for continuation/reconciliation.
 
 ## Important boundaries
 
@@ -31,4 +32,6 @@ The integration branch adds:
 
 ## Verification status
 
-Focused service, worker, API and runtime tests have been added on `feat/agency-os-consolidation`. They have **not yet been executed**. No GitHub Actions workflow was triggered. Do not treat this slice as production-verified until the focused SQLite tests, PostgreSQL integration tests, full backend suite, and failure/recovery scenarios pass on the exact branch head.
+Implementation and regression tests are on `main`. GitHub Actions run `46248033135` passed with **738 backend and PostgreSQL tests**, frontend type-check and production build, hardened API/worker image verification, migration graph validation/application, and Python compilation.
+
+The worker-level resume test uses a controlled fake runtime to verify that the OS passes the prior provider session ID and rotated resume token, persists the provider resume-event ID under the current worker lease, and completes the resumed attempt. Managed Agents adapter tests use mocked provider responses. This does **not** prove live Anthropic API compatibility, actual provider Agent/Environment configuration, live sandbox isolation or egress enforcement, or production suitability. Those provider-side checks remain mandatory before enabling unattended production execution.
