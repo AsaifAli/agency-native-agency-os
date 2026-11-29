@@ -1,5 +1,7 @@
 """Lifecycle tests for the isolated audit-checkpoint process wrapper."""
 
+import signal
+
 import pytest
 
 import app.audit_checkpoint_process as process_module
@@ -11,6 +13,21 @@ class FakeDatabase:
 
     def close(self):
         self.close_calls += 1
+
+
+class FakeSignals:
+    SIGINT = 2
+    SIGTERM = 15
+
+    def __init__(self):
+        self.handlers = {self.SIGINT: "old-int", self.SIGTERM: "old-term"}
+        self.registered = []
+
+    def signal(self, signum, handler):
+        previous = self.handlers[signum]
+        self.handlers[signum] = handler
+        self.registered.append(signum)
+        return previous
 
 
 def test_process_runs_checkpoint_consumer_and_closes_database(monkeypatch):
@@ -91,3 +108,49 @@ def test_process_refuses_database_without_close_lifecycle(monkeypatch):
         )
 
     assert called == []
+
+
+def test_signal_handlers_request_stop_and_restore_previous_handlers():
+    signals = FakeSignals()
+
+    class StopEvent:
+        def __init__(self):
+            self.calls = 0
+
+        def set(self):
+            self.calls += 1
+
+    stop_event = StopEvent()
+    with process_module.checkpoint_signal_handlers(
+        stop_event, signal_module=signals
+    ):
+        assert signals.registered == [signals.SIGINT, signals.SIGTERM]
+        signals.handlers[signals.SIGINT](signals.SIGINT, None)
+        signals.handlers[signals.SIGTERM](signals.SIGTERM, None)
+
+    assert stop_event.calls == 2
+    assert signals.handlers == {
+        signals.SIGINT: "old-int",
+        signals.SIGTERM: "old-term",
+    }
+
+
+def test_signal_registration_failure_restores_already_installed_handler():
+    class PartiallyFailingSignals(FakeSignals):
+        def signal(self, signum, handler):
+            if signum == self.SIGTERM:
+                raise RuntimeError("signal registration failed")
+            return super().signal(signum, handler)
+
+    signals = PartiallyFailingSignals()
+
+    with pytest.raises(RuntimeError, match="signal registration failed"):
+        with process_module.checkpoint_signal_handlers(
+            object(), signal_module=signals
+        ):
+            pytest.fail("worker must not start after partial signal registration")
+
+    assert signals.handlers == {
+        signals.SIGINT: "old-int",
+        signals.SIGTERM: "old-term",
+    }
