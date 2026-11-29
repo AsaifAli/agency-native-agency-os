@@ -567,3 +567,16 @@ def test_forward_migration_restores_only_required_worker_runtime_reads():
     assert "GRANT DELETE" not in source
     assert "REVOKE SELECT, INSERT ON TABLE public.provider_usage_observations" in source
 
+def test_machine_identity_policy_separates_worker_branch_with_case():
+    path = PATH.with_name(
+        "s6f8a0b2c4d6_machine_identity_rls_case_guard.py"
+    )
+    source = path.read_text()
+
+    assert 'down_revision = "s5e7a9c1d3f6"' in source
+    assert "CASE" in source
+    assert "WHEN session_user = 'agency_os_worker' THEN" in source
+    assert "worker_has_execution_context" in source
+    assert "machine_identity_lookup_id" in source
+    assert "CREATE POLICY tenant_isolation ON public.machine_identities" in source
+
