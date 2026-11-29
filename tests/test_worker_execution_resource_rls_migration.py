@@ -112,3 +112,6 @@ def test_machine_research_drafts_and_knowledge_are_identity_and_classification_b
     assert "classification = 'public'" in source
     assert "status = 'approved'" in source
     assert "client_id IS NULL" in source
+    assert "tool:workspace.knowledge.search" in source
+    assert "tool:revenue.lead.research.capture" in source
+    assert "mi.allowed_data_classes::jsonb @> '[\"public\"]'::jsonb" in source
