@@ -43,6 +43,15 @@ The read-only operations inbox aggregates:
 
 It does not approve requests, retry work or reassign tasks. Those actions remain explicit operations with their own authorization and audit path.
 
+### Client support and manual escalation
+- Support cases are workspace-scoped and require a recorded executed contract; optional project/task links are validated against the same workspace and client.
+- Response deadlines are snapshotted from the executed contract's `support_response_hours` term and calculated in elapsed hours. No business-hours calendar or resolution-time SLA is inferred.
+- Case status changes require valid transitions and meaningful resolution evidence. Communication records distinguish internal notes, inbound messages, outbound drafts and manually recorded outbound messages.
+- First-response time is set only when an outbound message is manually recorded with an external reference and timestamp. This is operator-entered evidence, not independent provider delivery verification.
+- Assignment requires an active user, organization membership and active grant to the case workspace. The roster endpoint exposes only eligible workspace members.
+- Escalation is manual and sequential (levels 1–3). Each change requires a reason and records actor/time in audit; a database trigger prevents skipped levels or edits to historical escalation evidence.
+- Support events are written to the shared outbox transactionally. No support-specific notification handler is registered, so these events do not currently send notifications or client messages.
+
 ### Agent execution reliability
 The agent performance endpoint reports execution counts, succeeded/failed/active counts and attempt totals by registered agent. These are reliability indicators, not a quality score. QA acceptance remains separate from business impact. Client outcomes are now tracked through the RAAS project-outcome records and source-backed measurements; source metadata is not an independent attestation, and automated impact verification remains future work.
 
@@ -60,6 +69,12 @@ Base path: `/v1/orgs/{org_id}/operations`
 - `GET /projects/{project_id}/financial-summary?workspace_id=...`
 - `GET /exceptions?workspace_id=...`
 - `GET /agent-performance?workspace_id=...`
+- `GET /support-cases?workspace_id=...`, `POST /support-cases`
+- `GET /support-cases/assignees?workspace_id=...`
+- `PATCH /support-cases/{case_id}/assignee`, `PATCH /support-cases/{case_id}/status`
+- `POST /support-cases/{case_id}/escalate`
+- `GET/POST /support-cases/{case_id}/messages`
+- `GET /support-cases/{case_id}/history?workspace_id=...`
 
 All routes require an authenticated principal and organization membership. Writes require an allowed organization role. Workspace and parent records are checked within the same organization/workspace.
 
@@ -79,18 +94,19 @@ Do not update project scope or commercial values directly to bypass this path.
 
 ## Event boundary
 
-Mutations write an outbox record in the same transaction as the business change. The dispatcher, lease management, retries, dead-letter handling and reconciliation are not implemented by this vertical slice. An outbox row is durable intent, not proof that an external action has happened.
+Mutations write an outbox record in the same transaction as the business change. The shared dispatcher supports leases, retries, dead letters and reconciliation, but support-specific handlers are not registered. An outbox row is durable intent, not proof that a notification or external action has happened.
 
 ## Remaining work
 
-- Full outbox dispatcher and idempotent consumer framework.
+- Register and verify support-specific outbox handlers only when notification authorization, idempotency, provider evidence, rate limits and stop conditions are implemented.
 - Supervisor-driven task decomposition, delegation, review, bounded retries and escalation.
 - Production OIDC/JWKS/MFA and machine identities.
 - Endpoint-level policy enforcement for every autonomous action.
 - Complete data-protection gateway, runtime eligibility and retention/deletion lifecycle.
 - PostgreSQL migration and concurrency validation in the user's environment.
 - Full frontend workflows for playbooks, time entry, costs and scope-change authoring; this release adds the exception/performance overview page and APIs.
-- Live email/telephony integrations, consent enforcement, webhook verification and reconciliation.
+- Support business-hours calendars, automated SLA escalation, approved notification delivery and provider-verified first-response evidence.
+- Live email/telephony integrations, consent enforcement, webhook verification and provider reconciliation.
 - QA acceptance metrics, client lifecycle/handover workflow and complete finance ledger.
 - Production monitoring, backup/restore drills and security review.
 
