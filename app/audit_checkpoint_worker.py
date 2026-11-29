@@ -13,9 +13,6 @@ from datetime import datetime
 from threading import Event, Thread
 from typing import Callable, Mapping, Protocol
 
-from sqlalchemy import text
-from sqlalchemy.engine import Engine
-
 from app.audit_checkpoints import (
     CheckpointPayload,
     CheckpointSigner,
