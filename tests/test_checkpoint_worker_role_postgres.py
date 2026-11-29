@@ -78,40 +78,70 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
     engine = create_engine(CHECKPOINT_URL, pool_pre_ping=True)
     try:
         with engine.connect() as connection:
-            table_oids = connection.execute(text("""
-                SELECT
-                    (SELECT relation.oid FROM pg_catalog.pg_class relation
-                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
-                     WHERE schema.nspname = 'public' AND relation.relname = 'outbox_events') AS outbox_oid,
-                    (SELECT relation.oid FROM pg_catalog.pg_class relation
-                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
-                     WHERE schema.nspname = 'public' AND relation.relname = 'audit_events') AS audit_oid,
-                    (SELECT relation.oid FROM pg_catalog.pg_class relation
-                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
-                     WHERE schema.nspname = 'agency_os_private' AND relation.relname = 'audit_event_chain') AS chain_oid,
-                    (SELECT relation.oid FROM pg_catalog.pg_class relation
-                     JOIN pg_catalog.pg_namespace schema ON schema.oid = relation.relnamespace
-                     WHERE schema.nspname = 'agency_os_private' AND relation.relname = 'audit_event_chain_heads') AS heads_oid,
-                    (SELECT procedure.oid FROM pg_catalog.pg_proc procedure
-                     JOIN pg_catalog.pg_namespace schema ON schema.oid = procedure.pronamespace
-                     WHERE schema.nspname = 'agency_os_private'
-                       AND procedure.proname = 'enqueue_audit_checkpoint_request'
-                       AND procedure.pronargs = 0) AS producer_oid
-            """)).mappings().one()
-            privileges = connection.execute(text("""
-                SELECT
-                    pg_catalog.has_table_privilege(session_user, :outbox_oid, 'SELECT') AS outbox_select,
-                    pg_catalog.has_table_privilege(session_user, :outbox_oid, 'INSERT') AS outbox_insert,
-                    pg_catalog.has_table_privilege(session_user, :audit_oid, 'SELECT') AS audit_select,
-                    pg_catalog.has_table_privilege(session_user, :chain_oid, 'SELECT') AS chain_select,
-                    pg_catalog.has_table_privilege(session_user, :heads_oid, 'SELECT') AS heads_select,
-                    pg_catalog.has_function_privilege(session_user, :producer_oid, 'EXECUTE') AS producer_execute
-            """), dict(table_oids)).mappings().one()
+            table_privileges = connection.execute(text("""
+                WITH protected_tables AS (
+                    SELECT schema.nspname, relation.relname, relation.oid
+                      FROM pg_catalog.pg_class relation
+                      JOIN pg_catalog.pg_namespace schema
+                        ON schema.oid = relation.relnamespace
+                     WHERE (schema.nspname = 'public'
+                            AND relation.relname IN ('outbox_events', 'audit_events'))
+                        OR (schema.nspname = 'agency_os_private'
+                            AND relation.relname IN (
+                                'audit_event_chain', 'audit_event_chain_heads'
+                            ))
+                ),
+                requested_privileges(privilege_name) AS (
+                    VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+                           ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')
+                )
+                SELECT protected_tables.nspname,
+                       protected_tables.relname,
+                       requested_privileges.privilege_name,
+                       pg_catalog.has_table_privilege(
+                           session_user, protected_tables.oid,
+                           requested_privileges.privilege_name
+                       ) AS granted
+                  FROM protected_tables
+                  CROSS JOIN requested_privileges
+            """)).mappings().all()
 
-            assert all(value is False for value in privileges.values())
+            assert len(table_privileges) == 4 * 7
+            assert all(row["granted"] is False for row in table_privileges)
+
+            sequence_privileges = connection.execute(text("""
+                SELECT COALESCE(bool_or(
+                    pg_catalog.has_sequence_privilege(
+                        session_user, relation.oid, requested.privilege_name
+                    )
+                ), false) AS any_sequence_privilege
+                  FROM pg_catalog.pg_class relation
+                  JOIN pg_catalog.pg_namespace schema
+                    ON schema.oid = relation.relnamespace
+                  CROSS JOIN (
+                      VALUES ('USAGE'), ('SELECT'), ('UPDATE')
+                  ) AS requested(privilege_name)
+                 WHERE relation.relkind = 'S'
+                   AND schema.nspname IN ('public', 'agency_os_private')
+            """)).scalar_one()
+            assert sequence_privileges is False
+
+            producer_execute = connection.execute(text("""
+                SELECT pg_catalog.has_function_privilege(
+                    session_user,
+                    procedure.oid,
+                    'EXECUTE'
+                )
+                  FROM pg_catalog.pg_proc procedure
+                  JOIN pg_catalog.pg_namespace schema
+                    ON schema.oid = procedure.pronamespace
+                 WHERE schema.nspname = 'agency_os_private'
+                   AND procedure.proname = 'enqueue_audit_checkpoint_request'
+                   AND procedure.pronargs = 0
+            """)).scalar_one()
+            assert producer_execute is False
     finally:
         engine.dispose()
-
 
 @pytest.mark.parametrize(
     "statement",
