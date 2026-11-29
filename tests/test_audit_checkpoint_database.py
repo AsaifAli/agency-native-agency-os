@@ -1,6 +1,6 @@
 """Unit tests for the isolated PostgreSQL checkpoint RPC adapter."""
 
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import pytest
 
@@ -26,6 +26,7 @@ def test_claim_commits_short_rpc_and_returns_only_database_capability_fields():
         "lease_expires_at": "2026-11-30T12:00:00Z",
     }
     engine = Mock()
+    engine.dialect.name = "postgresql"
     connection = _connection_with_result(row)
     engine.begin.return_value.__enter__.return_value = connection
     database = PostgresCheckpointDatabase(engine)
@@ -181,3 +182,16 @@ def test_environment_factory_builds_only_a_small_checkpoint_role_pool(monkeypatc
     )
     database.close()
     engine.dispose.assert_called_once()
+
+
+
+def test_checkpoint_database_rejects_non_postgresql_engine():
+    engine = Mock()
+    engine.dialect.name = "sqlite"
+
+    try:
+        PostgresCheckpointDatabase(engine)
+    except RuntimeError as exc:
+        assert "PostgreSQL" in str(exc)
+    else:
+        raise AssertionError("non-PostgreSQL engines must be rejected")
