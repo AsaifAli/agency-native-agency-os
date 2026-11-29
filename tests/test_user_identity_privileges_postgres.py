@@ -45,6 +45,7 @@ def test_api_cannot_select_users_directly_but_can_execute_narrow_lookup_function
             assert privileges == (False, True, True, True, True, False, False, False, True, True, False, False, False)
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT * FROM public.users LIMIT 1"))
+            connection.rollback()
             assert connection.execute(text(
                 "SELECT count(*) FROM agency_os_private.lookup_user_by_email(:email)"
             ), {"email": ""}).scalar_one() == 0
@@ -115,6 +116,12 @@ def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
                   FROM agency_os_private.lookup_user_by_id(:id)
             """), {"id": user_id}).one()
             assert identity == (original_email, "https://auth.example.test", "synthetic-subject")
+            assert connection.execute(text("""
+                SELECT id FROM agency_os_private.lookup_user_by_email(:email)
+            """), {"email": original_email}).scalar_one() == user_id
+            assert connection.execute(text("""
+                SELECT id FROM agency_os_private.lookup_user_by_oidc_subject(:issuer, :subject)
+            """), {"issuer": "https://auth.example.test", "subject": "synthetic-subject"}).scalar_one() == user_id
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT * FROM public.users WHERE id = :id"), {"id": user_id})
 
