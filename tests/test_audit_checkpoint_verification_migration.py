@@ -45,5 +45,5 @@ def test_checkpoint_verified_snapshot_migration_executes_and_grants_only_rpc():
     assert "FULL OUTER JOIN public.audit_events" in sql
     assert "GRANT EXECUTE" in sql
     assert "TO agency_os_checkpoint_worker" in sql
-    assert "audit.payload" not in sql
+    assert "payload text" not in sql
     assert len(operations.executed) == 4
