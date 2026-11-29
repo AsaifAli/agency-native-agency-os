@@ -19,7 +19,7 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     assert "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agency_os_checkpoint_worker" in bootstrap
     assert re.search(r"GRANT\s+CONNECT\s+ON\s+DATABASE\s+agency_os\s+TO\s+[^;]*\bagency_os_checkpoint_worker\b", bootstrap)
 
-    assert "POSTGRES_CHECKPOINT_PASSWORD: ${POSTGRES_CHECKPOINT_PASSWORD:-}" in compose
+    assert "POSTGRES_CHECKPOINT_PASSWORD: ${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}" in compose
     assert ': "${POSTGRES_CHECKPOINT_PASSWORD:?POSTGRES_CHECKPOINT_PASSWORD is required}"' in bootstrap
     assert "POSTGRES_CHECKPOINT_PASSWORD=" in env_example
     assert "agency_os_checkpoint_worker" in test_init
