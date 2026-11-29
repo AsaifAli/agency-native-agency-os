@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 from app.artifact_gateway import build_object_key
+from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
 from app.artifact_storage import (
     PrivateObjectReceipt,
     PrivateObjectStorage,
@@ -95,6 +96,7 @@ def write_red_team_evidence(
     assessment_id: str,
     attempt_id: str,
     scenario_id: str,
+    data_class: str,
     evidence: Mapping[str, Any],
 ) -> RedTeamEvidenceReceipt:
     """Persist one immutable evidence version and verify the exact bytes by read-back."""
@@ -102,11 +104,19 @@ def write_red_team_evidence(
         org_id=org_id, workspace_id=workspace_id,
         assessment_id=assessment_id, attempt_id=attempt_id,
     )
+    if data_class not in {"synthetic", "public"}:
+        raise RedTeamEvidenceError("evidence data class is not eligible")
+    try:
+        protected_evidence, _report = protect_untrusted_payload(dict(evidence))
+    except DataProtectionBlocked:
+        raise RedTeamEvidenceError("evidence was blocked by data protection") from None
+    if not isinstance(protected_evidence, dict):
+        raise RedTeamEvidenceError("data protection returned an invalid evidence document")
     content = _canonical_evidence_document(
         assessment_id=assessment_id,
         attempt_id=attempt_id,
         scenario_id=scenario_id,
-        evidence=evidence,
+        evidence=protected_evidence,
     )
     artifact_id = str(uuid.uuid4())
     digest = hashlib.sha256(content).hexdigest()
