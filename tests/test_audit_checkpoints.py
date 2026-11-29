@@ -600,3 +600,11 @@ def test_signature_verifier_is_bound_to_registry_public_key_fingerprint():
     assert verify_checkpoint_signature(
         record, verifier, key_registry=Registry("c" * 64)
     ) is False
+
+
+def test_checkpoint_persistence_requires_explicit_trusted_key_registry():
+    import inspect
+    from app.audit_checkpoints import persist_checkpoint_idempotently
+
+    parameter = inspect.signature(persist_checkpoint_idempotently).parameters["key_registry"]
+    assert parameter.default is inspect.Parameter.empty
