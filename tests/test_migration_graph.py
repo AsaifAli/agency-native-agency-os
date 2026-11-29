@@ -32,14 +32,15 @@ def test_alembic_migration_graph_has_one_head():
     assert len(script.get_heads()) == 1
 
 
-def test_worker_security_merge_does_not_repeat_ancestor_as_parent():
+def test_operational_alerts_branch_does_not_depend_on_its_descendant():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    merge = script.get_revision("aa1b2c3d4e5f")
+    operational_alerts = script.get_revision("a1b2c3d4e5f6")
 
-    assert merge.down_revision == "m4c8e2a6f913"
-    assert _is_ancestor(script, "z6f1b3d8a2c5", "m4c8e2a6f913")
+    assert operational_alerts.down_revision == "z8b2d4f6a1c3"
+    assert not _is_ancestor(script, "a1b2c3d4e5f6", "z9d4f6a8b0c2")
+    assert not _is_ancestor(script, "z9d4f6a8b0c2", "a1b2c3d4e5f6")
 
 
 def test_workspace_rls_release_runs_after_merged_application_schema():
