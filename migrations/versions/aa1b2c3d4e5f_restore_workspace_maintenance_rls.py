@@ -33,40 +33,203 @@ WORKSPACE_TABLES = (
 
 def worker_workspace_predicate(table: str) -> str:
     if table == "machine_identities":
-        # Worker identity metadata remains unavailable through ordinary RLS.
-        return "FALSE"
-    non_null = "workspace_id IS NOT NULL AND " if table == "outbox_events" else ""
+        # Keep the execution-only identity path from e8a1c3d5f7b9. A maintenance
+        # lease never grants machine identity visibility.
+        return """(
+            session_user = 'agency_os_worker'
+            AND subject_type = 'agent'
+            AND revoked_at IS NULL
+            AND expires_at > clock_timestamp()
+            AND EXISTS (
+                SELECT 1 FROM public.executions AS e
+                WHERE e.org_id = machine_identities.org_id
+                  AND e.workspace_id = machine_identities.workspace_id
+                  AND e.agent_id = machine_identities.subject_id
+                  AND agency_os_private.worker_has_execution_context(
+                      e.org_id, e.workspace_id, e.id
+                  )
+                  AND (
+                      e.machine_session_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM public.agent_sessions AS s
+                          WHERE s.id = e.machine_session_id
+                            AND s.org_id = machine_identities.org_id
+                            AND s.workspace_id = machine_identities.workspace_id
+                            AND s.machine_identity_id = machine_identities.id
+                      )
+                  )
+            )
+        )"""
+
     if table == "executions":
-        # Execution leases can see only their own execution row. The separate
-        # maintenance capability can inspect all executions in its exact workspace.
+        # An execution lease can read only its own execution row. Maintenance
+        # can inspect executions in the one workspace it has claimed.
         return (
-            f"(session_user = 'agency_os_worker' AND {non_null}("
+            "(session_user = 'agency_os_worker' AND ("
             "agency_os_private.worker_has_execution_context(org_id, workspace_id, id) "
             "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
         )
-    if table in ("tasks", "agents"):
-        # A runtime lease may read only the task and agent attached to its
-        # execution. Maintenance retains workspace-wide access through its
-        # separately verified capability. The executions RLS policy itself
-        # limits this correlated lookup to the active execution.
-        resource_column = "task_id" if table == "tasks" else "agent_id"
+
+    if table == "agents":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = agents.org_id
+                      AND e.workspace_id = agents.workspace_id
+                      AND e.agent_id = agents.id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    agents.org_id, agents.workspace_id
+                )
+            )
+        )"""
+
+    if table == "tasks":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = tasks.org_id
+                      AND e.workspace_id = tasks.workspace_id
+                      AND e.task_id = tasks.id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    tasks.org_id, tasks.workspace_id
+                )
+            )
+        )"""
+
+    if table == "agent_sessions":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = agent_sessions.org_id
+                      AND e.workspace_id = agent_sessions.workspace_id
+                      AND e.machine_session_id = agent_sessions.id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    agent_sessions.org_id, agent_sessions.workspace_id
+                )
+            )
+        )"""
+
+    if table == "workforce_members":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = workforce_members.org_id
+                      AND e.workspace_id = workforce_members.workspace_id
+                      AND (
+                          e.workforce_member_id = workforce_members.id
+                          OR (
+                              e.workforce_member_id IS NULL
+                              AND e.agent_id = workforce_members.agent_id
+                          )
+                      )
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    workforce_members.org_id, workforce_members.workspace_id
+                )
+            )
+        )"""
+
+    if table == "workforce_capabilities":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = workforce_capabilities.org_id
+                      AND e.workspace_id = workforce_capabilities.workspace_id
+                      AND e.workforce_member_id = workforce_capabilities.member_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    workforce_capabilities.org_id, workforce_capabilities.workspace_id
+                )
+            )
+        )"""
+
+    if table == "tool_invocations":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = tool_invocations.org_id
+                      AND e.workspace_id = tool_invocations.workspace_id
+                      AND e.machine_session_id = tool_invocations.session_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    tool_invocations.org_id, tool_invocations.workspace_id
+                )
+            )
+        )"""
+
+    if table == "audit_events":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                agency_os_private.worker_has_workspace_context(org_id, workspace_id)
+                OR (
+                    resource_type = 'execution'
+                    AND agency_os_private.worker_has_execution_context(
+                        org_id, workspace_id, resource_id
+                    )
+                )
+                OR (
+                    resource_type = 'agent_session'
+                    AND EXISTS (
+                        SELECT 1 FROM public.executions AS e
+                        WHERE e.org_id = audit_events.org_id
+                          AND e.workspace_id = audit_events.workspace_id
+                          AND e.machine_session_id = audit_events.resource_id
+                          AND agency_os_private.worker_has_execution_context(
+                              e.org_id, e.workspace_id, e.id
+                          )
+                    )
+                )
+            )
+        )"""
+
+    if table == "outbox_events":
+        # Outbox dispatch is a workspace-maintenance operation, not a side
+        # effect available to a worker holding only an execution lease.
         return (
-            "(session_user = 'agency_os_worker' AND ("
-            "EXISTS (SELECT 1 FROM public.executions AS e "
-            f"WHERE e.org_id = {table}.org_id "
-            f"AND e.workspace_id = {table}.workspace_id "
-            f"AND e.{resource_column} = {table}.id "
-            "AND agency_os_private.worker_has_execution_context("
-            "e.org_id, e.workspace_id, e.id)) "
-            "OR agency_os_private.worker_has_workspace_context("
-            f"{table}.org_id, {table}.workspace_id)))"
+            "(session_user = 'agency_os_worker' AND workspace_id IS NOT NULL "
+            "AND agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
         )
+
+    non_null = "workspace_id IS NOT NULL AND " if table == "outbox_events" else ""
     return (
         f"(session_user = 'agency_os_worker' AND {non_null}("
         "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
         "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
     )
-
 
 def workspace_select_predicate() -> str:
     user_id = "nullif(current_setting('agency_os.user_id', true), '')"
