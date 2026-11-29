@@ -75,9 +75,9 @@ def enqueue_artifact_operation(
 
     # Resolve an earlier accepted request before checking mutable artifact state.
     # A retry after the artifact transitions must return the original event.
-    existing = db.query(OutboxEvent).filter_by(idempotency_key=key).one_or_none()
-    if existing is not None:
-        if (
+    def existing_request() -> OutboxEvent | None:
+        existing = db.query(OutboxEvent).filter_by(idempotency_key=key).one_or_none()
+        if existing is not None and (
             existing.org_id != org_id
             or existing.workspace_id != workspace_id
             or existing.event_type != event_type
@@ -87,13 +87,25 @@ def enqueue_artifact_operation(
             raise ArtifactOperationError("idempotency key conflicts with another operation")
         return existing
 
+    existing = existing_request()
+    if existing is not None:
+        return existing
+
+    # Serialize lifecycle changes in PostgreSQL. A second caller for the same
+    # artifact waits, then sees the first caller's committed state. Re-check
+    # idempotency after the lock so a same-key retry returns the first event,
+    # while a different-key duplicate delete/scan cannot enqueue parallel work.
     artifact = (
         db.query(Artifact)
         .filter_by(id=artifact_id, org_id=org_id, workspace_id=workspace_id)
+        .with_for_update()
         .one_or_none()
     )
     if artifact is None:
         raise ArtifactOperationError("artifact does not exist in the requested workspace")
+    existing = existing_request()
+    if existing is not None:
+        return existing
     if artifact.scope_type != "workspace" or artifact.scope_id != workspace_id:
         raise ArtifactOperationError("thread-scoped artifacts are not enabled")
     if operation == "store" and artifact.status != "initiated":
