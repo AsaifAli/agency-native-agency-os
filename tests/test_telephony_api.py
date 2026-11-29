@@ -340,3 +340,33 @@ def test_transcript_requires_auditable_recording_consent_and_honors_withdrawal(c
         json=transcript_body,
     )
     assert rejected_after_withdrawal.status_code == 403
+
+    hidden_after_withdrawal = client.get(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/transcripts",
+        headers=headers(),
+    )
+    assert hidden_after_withdrawal.status_code == 403
+
+
+
+def test_recording_consent_evidence_reference_cannot_be_blank(client):
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls",
+        headers=headers(),
+        json={
+            "workspace_id": client.ws_id,
+            "direction": "inbound",
+            "phone_number": "+919999999999",
+        },
+    )
+    assert created.status_code == 201, created.text
+    rejected = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{created.json()['id']}/recording-consent",
+        headers=headers(),
+        json={
+            "status": "granted",
+            "source": "verbal",
+            "evidence_reference": "   ",
+        },
+    )
+    assert rejected.status_code == 422
