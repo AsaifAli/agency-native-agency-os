@@ -11,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.db import get_db
@@ -139,8 +140,14 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 request_hash="3" * 64, request_payload={"synthetic": True},
                 result={"ok": True}, status="succeeded",
             )
-            db.add_all([invocation_a, invocation_b, invocation_mismatch])
+            db.add_all([invocation_a, invocation_b])
             db.flush()
+            # The composite identity/session FK rejects cross-identity binding
+            # before RLS can ever expose or hide the malformed invocation.
+            with pytest.raises(IntegrityError):
+                with db.begin_nested():
+                    db.add(invocation_mismatch)
+                    db.flush()
             session_a_id = session_a.id
             session_b_id = session_b.id
             invocation_a_id = invocation_a.id
