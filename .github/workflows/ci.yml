@@ -76,7 +76,17 @@ jobs:
           PGPASSWORD: agency_os_test_password
         run: psql -h localhost -U agency_os -d agency_os_worker_test -v ON_ERROR_STOP=1 -f docker/postgres/test-init.sql
       - name: Validate migration graph
-        run: alembic heads
+        run: |
+          alembic heads
+          python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+
+          heads = ScriptDirectory.from_config(Config("alembic.ini")).get_heads()
+          print(f"Alembic heads: {heads}")
+          if len(heads) != 1:
+              raise SystemExit(f"Expected exactly one Alembic head, found {len(heads)}")
+          PY
       - name: Diagnose Alembic revision graph without traversal
         run: |
           python - <<'PY'
