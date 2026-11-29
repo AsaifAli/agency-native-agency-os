@@ -1154,7 +1154,7 @@ def test_skill_catalog_api_is_authenticated_and_tool_free(app_client):
     assert response.status_code == 200, response.text
     payload = response.json()
     assert len(payload["skills"]) == 26
-    assert any(skill["id"] == "ai-red-team-assessment" for skill in payload["skills"])
+    assert any(skill["name"] == "ai-red-team-assessment" for skill in payload["skills"])
     assert all(skill["enabled"] is False for skill in payload["skills"])
     assert all(skill["allowed_tools"] == [] for skill in payload["skills"])
 

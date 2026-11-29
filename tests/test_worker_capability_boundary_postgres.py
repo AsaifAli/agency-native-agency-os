@@ -1623,21 +1623,28 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
             assert claimed_b.attempt_id == attempt_ids[1]
             assert claimed_b.scenario_id == scenario_id
             assert claimed_b.lease_generation == 1
-            with Admin() as admin_db:
-                workspace_expiry = admin_db.execute(text("""
-                    SELECT expires_at
-                    FROM agency_os_private.worker_workspace_capabilities
-                    WHERE token_hash = :token_hash
-                """), {
-                    "token_hash": hashlib.sha256(capability_b.token).digest(),
-                }).scalar_one()
-                attempt_expiry = admin_db.execute(text("""
-                    SELECT lease_expires_at
-                    FROM public.red_team_scenario_attempts
-                    WHERE id = :attempt_id
-                """), {"attempt_id": attempt_ids[1]}).scalar_one()
-                assert attempt_expiry <= workspace_expiry
-                assert attempt_expiry > datetime.now(timezone.utc)
+            db.commit()
+
+        # The claim must be durable before a separate administrative connection
+        # can inspect its persisted expiry.
+        with Admin() as admin_db:
+            workspace_expiry = admin_db.execute(text("""
+                SELECT expires_at
+                FROM agency_os_private.worker_workspace_capabilities
+                WHERE token_hash = :token_hash
+            """), {
+                "token_hash": hashlib.sha256(capability_b.token).digest(),
+            }).scalar_one()
+            attempt_expiry = admin_db.execute(text("""
+                SELECT lease_expires_at
+                FROM public.red_team_scenario_attempts
+                WHERE id = :attempt_id
+            """), {"attempt_id": attempt_ids[1]}).scalar_one()
+            assert attempt_expiry is not None
+            assert attempt_expiry <= workspace_expiry
+            assert attempt_expiry > datetime.now(timezone.utc)
+
+        with factory_b() as db:
             assert claim_red_team_attempt(
                 db, worker_id=worker_b, lease_seconds=300,
             ) is None

@@ -154,6 +154,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     # This test covers worker orchestration, not SQLAlchemy outbox delivery.
     # The dispatcher has its own lease/ack/retry tests and needs a real DB session.
     monkeypatch.setattr(runner, "dispatch_outbox_batch", Mock(return_value=(0, 0, 0)))
+    monkeypatch.setattr(runner, "_run_outbox_alert_reconciliation", Mock(return_value={}))
 
     red_team_processed = Mock(return_value=1)
     monkeypatch.setattr(runner, "_run_red_team_attempts", red_team_processed)
@@ -191,7 +192,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     assert runner.claim_worker_maintenance_scope.call_args_list[0].kwargs["after_workspace_id"] is None
     assert runner.claim_worker_maintenance_scope.call_args_list[1].kwargs["after_workspace_id"] == "workspace-1"
     release_scope.assert_called_once()
-    assert len(sessions) == 9
+    assert len(sessions) == 8
     assert all(session.committed for session in sessions)
     expire_sessions.assert_called_once_with(sessions[4], limit=10)
     purge_retention.assert_called_once_with(
@@ -201,7 +202,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         tool_invocation_payload_days=runner.settings.tool_invocation_payload_retention_days,
     )
     assert sessions[6].committed  # outbox reconciliation
-    assert sessions[8].committed  # bounded SECURITY DEFINER browser-session retention
+    assert sessions[7].committed  # provider-usage reconciliation
 
 
 def test_run_worker_propagates_processor_failure(monkeypatch):
