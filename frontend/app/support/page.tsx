@@ -12,7 +12,8 @@ type SupportCase = {
   id: string; workspace_id: string; client_id: string; contract_id: string;
   project_id: string | null; task_id: string | null; title: string; description: string;
   category: string; priority: string; status: string; assigned_to_user_id: string | null;
-  response_sla_hours: number | null;
+  escalation_level: number; escalation_reason: string; escalated_at: string | null;
+  escalated_by_user_id: string | null; response_sla_hours: number | null;
   response_due_at: string | null; first_response_at: string | null;
   resolved_at: string | null; closed_at: string | null; resolution_note: string;
   created_at: string; updated_at: string;
@@ -67,6 +68,7 @@ export default function SupportPage() {
   const [messageBody, setMessageBody] = useState("");
   const [externalReference, setExternalReference] = useState("");
   const [resolutionNote, setResolutionNote] = useState("");
+  const [escalationReason, setEscalationReason] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -163,6 +165,30 @@ export default function SupportPage() {
         body: JSON.stringify({ workspace_id: workspace, assignee_user_id: assigneeUserId || null }),
       });
       await loadCases();
+    } catch (e) { setError((e as Error).message); }
+    finally { setSaving(false); }
+  }
+
+  async function escalateCase() {
+    if (!selected || !activeCase || activeCase.escalation_level >= 3) return;
+    setSaving(true); setError("");
+    try {
+      await api<SupportCase>(`/v1/orgs/${orgId()}/operations/support-cases/${selected}/escalate`, {
+        method: "POST",
+        body: JSON.stringify({
+          workspace_id: workspace,
+          level: activeCase.escalation_level + 1,
+          reason: escalationReason.trim(),
+        }),
+      });
+      setEscalationReason("");
+      await loadCases();
+      if (historyOpen) {
+        const rows = await api<HistoryEvent[]>(
+          `/v1/orgs/${orgId()}/operations/support-cases/${selected}/history?workspace_id=${encodeURIComponent(workspace)}`
+        );
+        setHistory(rows);
+      }
     } catch (e) { setError((e as Error).message); }
     finally { setSaving(false); }
   }
@@ -276,7 +302,7 @@ export default function SupportPage() {
                   <span className="activity-dot" />
                   <span style={{ display: "grid", minWidth: 0, flex: 1 }}>
                     <strong>{item.title}</strong>
-                    <span className="activity-meta">{item.category} · {item.priority} · {item.status} · {assignees.find(person => person.id === item.assigned_to_user_id)?.display_name || "Unassigned"}</span>
+                    <span className="activity-meta">{item.category} · {item.priority} · {item.status} · {assignees.find(person => person.id === item.assigned_to_user_id)?.display_name || "Unassigned"} · Escalation L{item.escalation_level}</span>
                     <span className="activity-meta">Response due {date(item.response_due_at)} {item.response_sla_hours ? `· ${item.response_sla_hours}h elapsed SLA` : "· No response SLA in contract"}</span>
                   </span>
                   {isOverdue(item) && <span className="status rejected">Overdue</span>}
@@ -304,10 +330,23 @@ export default function SupportPage() {
               </div>
               <div className="two-col">
                 <div><span className="activity-meta">Priority</span><strong>{activeCase.priority}</strong></div>
+                <div><span className="activity-meta">Escalation</span><strong>Level {activeCase.escalation_level} / 3</strong></div>
+                <div><span className="activity-meta">Last escalation</span><strong>{date(activeCase.escalated_at)}</strong></div>
                 <div><span className="activity-meta">Response SLA</span><strong>{activeCase.response_sla_hours ? `${activeCase.response_sla_hours} elapsed hours` : "Not specified"}</strong></div>
                 <div><span className="activity-meta">First response</span><strong>{date(activeCase.first_response_at)}</strong></div>
                 <div><span className="activity-meta">Resolved</span><strong>{date(activeCase.resolved_at)}</strong></div>
               </div>
+              {activeCase.status !== "closed" && activeCase.escalation_level < 3 && (
+                <div className="panel" style={{ marginTop: 16 }}>
+                  <div className="panel-title">Manual escalation</div>
+                  <div className="activity-meta">Escalation is an explicit, audited action. SLA overdue status does not automatically escalate or notify anyone.</div>
+                  <label className="field-label">Reason for level {activeCase.escalation_level + 1}
+                    <textarea className="field" rows={3} minLength={10} maxLength={4000} value={escalationReason} onChange={e => setEscalationReason(e.target.value)} placeholder="Explain why this case needs a higher level of intervention." />
+                  </label>
+                  <button type="button" className="button secondary" disabled={saving || escalationReason.trim().length < 10} onClick={() => void escalateCase()}>Escalate to level {activeCase.escalation_level + 1}</button>
+                  {activeCase.escalation_level > 0 && <div className="activity-meta">Latest reason: {activeCase.escalation_reason}</div>}
+                </div>
+              )}
               {nextStatuses[activeCase.status].length > 0 && (
                 <div className="form-grid">
                   {nextStatuses[activeCase.status].includes("resolved") && <label className="field-label full">Resolution evidence
