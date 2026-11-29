@@ -271,6 +271,38 @@ def renew_red_team_attempt_lease(
     return expires_at
 
 
+def recover_expired_red_team_attempts(
+    db: Session, *, batch_size: int = 20,
+) -> int:
+    """Recover expired Red Team leases in the active workspace only.
+
+    Call inside scoped_worker_workspace_session_factory. The database fences
+    the request to the live workspace transaction, invalidates stale attempt
+    capabilities, and records each recovery before returning.
+    """
+    if (
+        not isinstance(batch_size, int)
+        or isinstance(batch_size, bool)
+        or not 1 <= batch_size <= 100
+    ):
+        raise ValueError("Red Team recovery batch_size must be an integer between 1 and 100")
+    if db.get_bind().dialect.name != "postgresql":
+        raise RuntimeError("Red Team lease recovery requires PostgreSQL")
+
+    result = db.execute(
+        text("""
+            SELECT agency_os_private.recover_expired_red_team_attempts(
+                :batch_size
+            )
+        """),
+        {"batch_size": batch_size},
+    )
+    recovered = result.scalar_one()
+    if not isinstance(recovered, int) or recovered < 0 or recovered > batch_size:
+        raise WorkerServiceError("Database returned an invalid Red Team recovery count")
+    return recovered
+
+
 def claim_red_team_attempt(
     db: Session, *, worker_id: str, lease_seconds: int = 120,
 ) -> RedTeamAttemptCapability | None:

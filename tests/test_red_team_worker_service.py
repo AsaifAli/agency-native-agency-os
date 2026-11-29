@@ -9,6 +9,7 @@ from app.worker_service import (
     WorkerServiceError,
     claim_red_team_attempt,
     renew_red_team_attempt_lease,
+    recover_expired_red_team_attempts,
 )
 
 
@@ -179,3 +180,42 @@ def test_renew_red_team_attempt_lease_rejects_naive_database_expiry():
             _DB({"lease_expires_at": datetime(2026, 11, 29, 20, 0)}),
             capability,
         )
+
+
+
+class _ScalarResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one(self):
+        return self.value
+
+
+class _RecoveryDB(_DB):
+    def execute(self, statement, params):
+        self.calls.append((str(statement), params))
+        return _ScalarResult(self.row)
+
+
+def test_recover_expired_red_team_attempts_calls_workspace_scoped_rpc():
+    db = _RecoveryDB(2)
+
+    assert recover_expired_red_team_attempts(db, batch_size=10) == 2
+    assert "agency_os_private.recover_expired_red_team_attempts" in db.calls[0][0]
+    assert db.calls[0][1] == {"batch_size": 10}
+
+
+@pytest.mark.parametrize("batch_size", [True, 0, 101, 1.5, None])
+def test_recover_expired_red_team_attempts_rejects_invalid_batch_size(batch_size):
+    with pytest.raises(ValueError):
+        recover_expired_red_team_attempts(_RecoveryDB(0), batch_size=batch_size)
+
+
+def test_recover_expired_red_team_attempts_requires_postgresql():
+    with pytest.raises(RuntimeError, match="requires PostgreSQL"):
+        recover_expired_red_team_attempts(_RecoveryDB(0, dialect="sqlite"))
+
+
+def test_recover_expired_red_team_attempts_rejects_invalid_database_count():
+    with pytest.raises(WorkerServiceError, match="invalid Red Team recovery count"):
+        recover_expired_red_team_attempts(_RecoveryDB(101), batch_size=10)
