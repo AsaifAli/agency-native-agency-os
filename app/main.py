@@ -18,7 +18,7 @@ from app.oidc_auth import configure_oidc, link_provisioned_user, oidc_client, ve
 from app.config import settings
 from app.workforce_service import initialize_workforce
 from app.auth import (
-from app.user_identity import get_user_by_email
+from app.user_identity import get_user_by_email, get_user_by_id
     get_principal,
     require_membership,
     require_workspace_access_from_context,
@@ -471,7 +471,9 @@ def create_workspace_grant(
         workspace = db.query(Workspace).filter_by(org_id=org_id, id=workspace_id).first()
         if workspace is None:
             raise HTTPException(404, "Workspace not found")
-    target = db.query(User).filter_by(id=user_id, active=True).first()
+    target = get_user_by_id(db, user_id)
+    if target is not None and not target.active:
+        target = None
     if target is None or not db.query(Membership.id).filter_by(
         org_id=org_id, user_id=user_id
     ).first():
