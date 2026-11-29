@@ -1,6 +1,6 @@
 # Audit checkpoint operations runbook
 
-**Status:** Procedure specification; not evidence of a completed provider-backed restore or key-rotation drill.
+**Status:** Provider-neutral snapshot-building and sign/persist orchestration helpers are implemented, but no production signer/store adapters, transactional outbox request producer, checkpoint worker, or provider-backed restore/key-rotation drill is implemented.
 **Scope:** Issue #77. This runbook is provider-neutral. It does not configure a signer, key registry, immutable store, scheduler, or production checkpoint worker.
 
 ## Security invariants
