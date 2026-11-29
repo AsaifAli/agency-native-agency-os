@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class CallCreate(BaseModel):
@@ -16,7 +16,15 @@ class RecordingConsentUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: str = Field(pattern="^(granted|declined|withdrawn)$")
     source: str = Field(pattern="^(verbal|written|provider_dtmf)$")
-    evidence_reference: str = Field(min_length=1, max_length=512, pattern=r"^(?=.*\\S).+$")
+    evidence_reference: str = Field(min_length=1, max_length=512)
+
+    @field_validator("evidence_reference")
+    @classmethod
+    def evidence_reference_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("evidence_reference must not be blank")
+        return value
 
 
 class CallStatusUpdate(BaseModel):
