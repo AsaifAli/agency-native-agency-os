@@ -321,3 +321,56 @@ def test_store_rejects_second_distinct_request_key_for_same_artifact(artifact_co
 
     assert ctx["db"].query(OutboxEvent).count() == 1
     assert ctx["db"].query(OutboxEvent).one().id == first.id
+
+
+def test_scan_rejects_noncanonical_object_key_without_mutation(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "quarantined"
+    artifact.object_key = "another-org/another-workspace/another-artifact"
+    artifact.object_version = "object-version-1"
+    artifact.sha256 = "f" * 64
+    artifact.byte_size = 10
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError, match="canonical tenant-scoped object key"):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="scan", request_key="scan-wrong-key",
+        )
+
+    ctx["db"].refresh(artifact)
+    assert artifact.status == "quarantined"
+    assert artifact.version == 1
+    assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_delete_rejects_noncanonical_object_key_without_mutation(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "available"
+    artifact.object_key = "another-org/another-workspace/another-artifact"
+    artifact.object_version = "object-version-1"
+    artifact.sha256 = "1" * 64
+    artifact.scanner_sha256 = "1" * 64
+    artifact.scanner_byte_size = 10
+    artifact.byte_size = 10
+    artifact.scan_result = "clean"
+    artifact.scanner_name = "test-scanner"
+    artifact.scanner_version = "1"
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError, match="canonical tenant-scoped object key"):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-wrong-key",
+        )
+
+    ctx["db"].refresh(artifact)
+    assert artifact.status == "available"
+    assert artifact.version == 1
+    assert ctx["db"].query(OutboxEvent).count() == 0
