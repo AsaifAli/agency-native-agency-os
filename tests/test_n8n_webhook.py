@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from contextlib import contextmanager
 
 import pytest
 
@@ -64,9 +65,10 @@ def test_handler_signs_canonical_minimized_body_and_disables_redirects():
         def __init__(self, **kwargs): captured["client"] = kwargs
         def __enter__(self): return self
         def __exit__(self, *_args): return False
-        def post(self, url, *, content, headers):
-            captured.update(url=url, body=content, headers=headers)
-            return Response()
+        @contextmanager
+        def stream(self, method, url, *, content, headers):
+            captured.update(method=method, url=url, body=content, headers=headers)
+            yield Response()
 
     handler = create_n8n_webhook_handler(
         url="https://hooks.example.com/webhook/test", secret="s" * 40,
@@ -75,6 +77,7 @@ def test_handler_signs_canonical_minimized_body_and_disables_redirects():
     )
     handler(message())
     expected = hmac.new(("s" * 40).encode(), b"1700000000." + captured["body"], hashlib.sha256).hexdigest()
+    assert captured["method"] == "POST"
     assert captured["headers"]["X-AgencyOS-Signature"] == expected
     assert captured["headers"]["X-AgencyOS-Timestamp"] == "1700000000"
     assert captured["headers"]["Idempotency-Key"] == message().idempotency_key
@@ -91,7 +94,8 @@ def test_handler_fails_on_non_2xx_without_exposing_response_body():
         def __init__(self, **_kwargs): pass
         def __enter__(self): return self
         def __exit__(self, *_args): return False
-        def post(self, *_args, **_kwargs): return Response()
+        @contextmanager
+        def stream(self, *_args, **_kwargs): yield Response()
     handler = create_n8n_webhook_handler(
         url="https://hooks.example.com/webhook/test", secret="s" * 40,
         key_id="agency-key", client_factory=Client,
