@@ -385,19 +385,11 @@ def test_audit_checkpoint_capability_rpcs_follow_the_current_worker_security_hea
 
 
 
-def test_checkpoint_finalization_idempotency_migration_follows_lease_revocation():
-    config = Config("alembic.ini")
-    script = ScriptDirectory.from_config(config)
-
     revision = script.get_revision("e5a7c9d1f3b5")
     assert revision.down_revision == "d3f5a7b9c1e4"
     assert _is_ancestor(script, "d3f5a7b9c1e4", "e5a7c9d1f3b5")
     assert script.get_heads() == ["e5a7c9d1f3b5"]
 
-
-def test_checkpoint_finalization_idempotency_migration_follows_capability_revocation():
-    config = Config("alembic.ini")
-    script = ScriptDirectory.from_config(config)
 
     revision = script.get_revision("e5a7c9d1f3b5")
     assert revision.down_revision == "d3f5a7b9c1e4"
