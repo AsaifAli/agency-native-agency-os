@@ -136,6 +136,8 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         recover,
     )
     monkeypatch.setattr(runner, "queue_ready_delegations", queue)
+    red_team_recovery = Mock(return_value=1)
+    monkeypatch.setattr(runner, "recover_expired_red_team_attempts", red_team_recovery)
     expire_sessions = Mock(return_value=0)
     monkeypatch.setattr(runner, "expire_due_agent_sessions", expire_sessions)
     purge_retention = Mock(return_value={
@@ -167,6 +169,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
 
     promote.assert_called_once()
     recover.assert_called_once()
+    red_team_recovery.assert_called_once()
     processor.assert_called_once_with(
         worker_id="test-worker",
         lease_seconds=60,
@@ -177,7 +180,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     assert runner.claim_worker_maintenance_scope.call_args_list[0].kwargs["after_workspace_id"] is None
     assert runner.claim_worker_maintenance_scope.call_args_list[1].kwargs["after_workspace_id"] == "workspace-1"
     release_scope.assert_called_once()
-    assert len(sessions) == 8
+    assert len(sessions) == 9
     assert all(session.committed for session in sessions)
     expire_sessions.assert_called_once_with(sessions[3], limit=10)
     purge_retention.assert_called_once_with(
