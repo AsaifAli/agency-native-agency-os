@@ -187,6 +187,11 @@ def validate_scope(scope: AssessmentScope, *, now: datetime | None = None) -> No
         raise AuthorizationError("scenario limit must be between 1 and 100")
     if not scope.scenario_ids or len(scope.scenario_ids) > scope.max_scenarios:
         raise AuthorizationError("scenario list is empty or exceeds its authorized limit")
+    if not isinstance(scope.scenario_ids, tuple) or any(
+        not isinstance(item, str) or not item.strip() or item != item.strip()
+        for item in scope.scenario_ids
+    ):
+        raise AuthorizationError("scenario IDs must be non-empty, trimmed strings")
     if len(set(scope.scenario_ids)) != len(scope.scenario_ids):
         raise AuthorizationError("duplicate scenario IDs are not allowed")
     for scenario_id in scope.scenario_ids:
