@@ -12,7 +12,7 @@ from typing import Mapping
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
-from app.audit_checkpoint_worker import CheckpointLeaseLost
+from app.audit_checkpoint_errors import CheckpointLeaseLost
 
 
 class PostgresCheckpointDatabase:
