@@ -145,7 +145,7 @@ def _validate_claim(claim: Mapping, *, worker_id: str) -> None:
         raise ValueError("checkpoint claim creation timestamp must be timezone-aware")
 
 
-def _validate_snapshot(claim: Mapping, snapshot: Mapping) -> CheckpointPayload:
+def _validate_snapshot(\n    claim: Mapping, snapshot: Mapping, *, signing_key_id: str, signature_algorithm: str,\n) -> CheckpointPayload:
     if not isinstance(snapshot, Mapping):
         raise ValueError("checkpoint snapshot response is invalid")
     if snapshot.get("chain_valid") is not True:
@@ -248,7 +248,7 @@ def process_one_audit_checkpoint(
     try:
         snapshot = database.verify_snapshot(claim)
         heartbeat.assert_healthy()
-        payload = _validate_snapshot(claim, snapshot)
+        payload = _validate_snapshot(\n            claim, snapshot, signing_key_id=signing_key_id,\n            signature_algorithm=signature_algorithm,\n        )
         # Signing and immutable storage are external calls. The database adapter
         # must have closed the stable snapshot transaction before returning.
         record, persistence = sign_and_persist_checkpoint(
