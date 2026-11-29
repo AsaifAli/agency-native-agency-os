@@ -305,6 +305,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             )
             db.add(workforce_capability)
             db.flush()
+            workforce_capability = WorkforceCapability(
+                org_id=org.id, workspace_id=workspace_a.id,
+                member_id=workforce_member.id, capability_key="task.execute",
+                scope="workspace", allowed_data_classes=["synthetic"],
+                allowed_actions=["task.execute"], tool_allowlist=[],
+                budget_minor=1000, currency="INR", enabled=True,
+            )
+            db.add(workforce_capability)
+            db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
                 name=f"Agent identity A {suffix}", subject_type="agent",
@@ -381,6 +390,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
                 idempotency_key=f"worker-capability-{suffix}",
             )
+            execution_id = execution.id
             # Exercise the compatibility path for executions created before
             # workforce_member_id was pinned: runtime resolves the member by agent.
             execution.workforce_member_id = None
