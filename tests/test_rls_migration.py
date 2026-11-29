@@ -413,3 +413,20 @@ def test_support_case_additive_migration_enforces_workspace_rls_and_restricted_w
     assert 'for table in ("support_cases", "support_case_messages")' in source
     assert "REVOKE UPDATE, DELETE ON TABLE public.support_case_messages FROM agency_os_app" in source
     assert "enforce_support_case_transition" in source
+
+
+def test_revenue_qualification_and_attribution_migration_is_workspace_scoped_and_append_only():
+    path = PATH.with_name("z7a1c9e3f5b2_revenue_qualification_attribution.py")
+    source = path.read_text()
+    from app.db import REQUIRED_RLS_TABLES
+
+    assert {"lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence"} <= REQUIRED_RLS_TABLES
+    assert source.count("ENABLE ROW LEVEL SECURITY") >= 3
+    assert source.count("FORCE ROW LEVEL SECURITY") >= 3
+    assert source.count("user_has_workspace_access") >= 3
+    assert "lead_attribution_append_only" in source
+    assert "lead_qualification_decision_guard" in source
+    assert "lead_qualification_evidence_append_only" in source
+    assert "founder_authorities" in source
+    assert "uq_lead_research_scope_lead_id" in source
+    assert "fk_lead_qualification_evidence_research_scope" in source

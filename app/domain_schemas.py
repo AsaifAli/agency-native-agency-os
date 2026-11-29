@@ -155,6 +155,58 @@ class LeadResearchOut(BaseModel):
     created_at: datetime
 
 
+class LeadAttributionCreate(BaseModel):
+    workspace_id: str
+    idempotency_key: str = Field(min_length=8, max_length=160, pattern="^[A-Za-z0-9._:-]+$")
+    source: str = Field(min_length=1, max_length=120)
+    medium: str = Field(default="", max_length=80)
+    campaign: str = Field(default="", max_length=160)
+    campaign_id: str = Field(default="", max_length=160)
+    referrer_url: str = Field(default="", max_length=2000)
+    landing_page_url: str = Field(default="", max_length=2000)
+    occurred_at: datetime | None = None
+
+class LeadAttributionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    lead_id: str
+    idempotency_key: str
+    source: str
+    medium: str
+    campaign: str
+    campaign_id: str
+    referrer_url: str
+    landing_page_url: str
+    occurred_at: datetime
+    created_at: datetime
+
+class LeadQualificationAssessmentCreate(BaseModel):
+    workspace_id: str
+    research_record_ids: list[str] = Field(min_length=1, max_length=30)
+
+class LeadQualificationDecision(BaseModel):
+    workspace_id: str
+    decision: str = Field(pattern="^(accepted|rejected)$")
+    rationale: str = Field(min_length=5, max_length=2000)
+
+class LeadQualificationAssessmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    workspace_id: str
+    lead_id: str
+    score: int
+    confidence_score: int
+    recommendation: str
+    score_components: dict
+    research_record_ids: list
+    decision: str | None
+    rationale: str
+    decided_by_user_id: str | None
+    decided_at: datetime | None
+    created_by: str
+    created_at: datetime
+
 class OutreachDraftCreate(BaseModel):
     workspace_id: str
     lead_id: str

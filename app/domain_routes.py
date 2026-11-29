@@ -1,9 +1,9 @@
 """Workspace-scoped Revenue and Delivery API routes."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from sqlalchemy import Numeric, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.auth import get_principal, has_founder_authority, require_membership, require_role, require_founder_authority, require_workspace_access_from_context, Principal
@@ -12,9 +12,9 @@ from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import Role, EvaluationRun, Workspace
 from app.audit import record_event
 from app.telephony.models import OutboxEvent
-from app.domain_models import Client, Contact, ContactActivity, Lead, LeadResearchRecord, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
+from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, LeadQualificationAssessment, LeadQualificationEvidence, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
 from app.domain_schemas import (
-    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadResearchCreate, LeadResearchOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
+    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, LeadQualificationAssessmentCreate, LeadQualificationDecision, LeadQualificationAssessmentOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
     LeadStageUpdate, OpportunityCreate, OpportunityOut, OpportunityStageUpdate,
     ProjectCreate, ProjectOut, ProjectStatusUpdate, MilestoneCreate,
     MilestoneOut, MilestoneStatusUpdate, ProjectOutcomeCreate, ProjectOutcomeOut,
@@ -882,3 +882,504 @@ def update_milestone_status(
     db.commit()
     db.refresh(item)
     return item
+
+
+def _safe_attribution_url(value: str) -> str:
+    if not value.strip():
+        return ""
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("unsafe URL")
+        # Query strings and fragments can contain personal data or tracking tokens.
+        normalized = f"https://{parsed.netloc}{parsed.path or '/'}"
+        if len(normalized) > 500:
+            raise ValueError("URL too long after normalization")
+        return normalized
+    except ValueError as exc:
+        raise HTTPException(422, "Attribution URLs must be valid HTTPS URLs without credentials") from exc
+
+
+def _qualification_assessment_payload(db: Session, item: LeadQualificationAssessment) -> dict:
+    """Serialize assessment fields with ordered, relationally stored evidence IDs."""
+    payload = {
+        column.name: getattr(item, column.name)
+        for column in item.__table__.columns
+    }
+    payload["research_record_ids"] = [
+        row[0] for row in (
+            db.query(LeadQualificationEvidence.research_record_id)
+            .filter_by(
+                org_id=item.org_id, workspace_id=item.workspace_id,
+                assessment_id=item.id,
+            )
+            .order_by(LeadQualificationEvidence.position.asc())
+            .all()
+        )
+    ]
+    return payload
+
+
+@router.get("/leads/{lead_id}/attribution", response_model=list[LeadAttributionOut])
+def list_lead_attribution(
+    org_id: str, lead_id: str,
+    workspace_id: str = Query(min_length=1),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+    _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
+                   workspace_id=workspace_id, label="Lead")
+    return (db.query(LeadAttributionTouchpoint).filter_by(
+        org_id=org_id, workspace_id=workspace_id, lead_id=lead_id,
+    ).order_by(
+        LeadAttributionTouchpoint.occurred_at.desc(),
+        LeadAttributionTouchpoint.created_at.desc(),
+    ).limit(limit).all())
+
+
+@router.post(
+    "/leads/{lead_id}/attribution",
+    response_model=LeadAttributionOut,
+    status_code=201,
+)
+def create_lead_attribution(
+    org_id: str, lead_id: str, body: LeadAttributionCreate,
+    response: Response,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write_access(org_id, p, db, body.workspace_id)
+    lead = _scoped_parent(
+        db, Lead, object_id=lead_id, org_id=org_id,
+        workspace_id=body.workspace_id, label="Lead",
+    )
+    # Lock the parent so concurrent submissions for this lead serialize before
+    # checking the idempotency key and inserting the immutable touchpoint.
+    lead = db.query(Lead).filter_by(
+        id=lead_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().one()
+    existing = db.query(LeadAttributionTouchpoint).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead_id,
+        idempotency_key=body.idempotency_key,
+    ).first()
+    occurred_at = body.occurred_at or datetime.now(timezone.utc)
+    if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+        raise HTTPException(422, "Attribution timestamps must include a timezone")
+    if occurred_at > datetime.now(timezone.utc):
+        raise HTTPException(422, "Attribution timestamps cannot be future-dated")
+    source = body.source.strip()
+    if not source:
+        raise HTTPException(422, "Attribution source must not be blank")
+    medium = body.medium.strip()
+    campaign = body.campaign.strip()
+    campaign_id = body.campaign_id.strip()
+    referrer_url = _safe_attribution_url(body.referrer_url)
+    landing_page_url = _safe_attribution_url(body.landing_page_url)
+    values = {
+        "source": source, "medium": medium, "campaign": campaign,
+        "campaign_id": campaign_id, "referrer_url": referrer_url,
+        "landing_page_url": landing_page_url, "occurred_at": occurred_at,
+    }
+    if existing is not None:
+        stored_occurred_at = existing.occurred_at
+        if stored_occurred_at.tzinfo is None or stored_occurred_at.utcoffset() is None:
+            stored_occurred_at = stored_occurred_at.replace(tzinfo=timezone.utc)
+        if any(
+            (stored_occurred_at != value if key == "occurred_at" else getattr(existing, key) != value)
+            for key, value in values.items()
+        ):
+            raise HTTPException(409, "Idempotency key was already used for a different attribution touchpoint")
+        response.status_code = 200
+        return existing
+
+    item = LeadAttributionTouchpoint(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+        idempotency_key=body.idempotency_key, created_by=p.user.id, **values,
+    )
+    db.add(item)
+    db.flush()
+    _event(
+        db, org_id, p.user.id, "lead.attribution_recorded",
+        "lead_attribution_touchpoint", item.id, body.workspace_id,
+        {"lead_id": lead.id, "source": source, "medium": medium,
+         "campaign": campaign, "campaign_id": campaign_id},
+    )
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.patch("/leads/{lead_id}", response_model=LeadOut)
+def update_lead_stage(
+    org_id: str, lead_id: str, body: LeadStageUpdate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    item = db.query(Lead).filter_by(id=lead_id, org_id=org_id).first()
+    if item is None:
+        raise HTTPException(404, "Lead not found")
+    _write_access(org_id, p, db, item.workspace_id)
+    if body.stage == "suppressed" and not body.suppression_reason.strip():
+        raise HTTPException(422, "A suppression reason is required")
+    item.stage = body.stage
+    item.suppression_reason = body.suppression_reason if body.stage == "suppressed" else ""
+    _event(db, org_id, p.user.id, "lead.stage_changed", "lead", item.id,
+           item.workspace_id, {"stage": item.stage})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.get("/leads/{lead_id}/research", response_model=list[LeadResearchOut])
+def list_lead_research(
+    org_id: str, lead_id: str, workspace_id: str = Query(min_length=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+    _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
+                   workspace_id=workspace_id, label="Lead")
+    return (db.query(LeadResearchRecord).filter_by(
+        org_id=org_id, workspace_id=workspace_id, lead_id=lead_id,
+    ).order_by(LeadResearchRecord.researched_at.desc()).limit(limit).all())
+
+
+@router.post("/lead-research", response_model=LeadResearchOut, status_code=201)
+def create_lead_research(
+    org_id: str, body: LeadResearchCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write_access(org_id, p, db, body.workspace_id)
+    lead = _scoped_parent(db, Lead, object_id=body.lead_id, org_id=org_id,
+                          workspace_id=body.workspace_id, label="Lead")
+    if lead.stage == "suppressed":
+        raise HTTPException(409, "Suppressed leads cannot receive new research activity")
+    now = datetime.now(timezone.utc)
+    researched_at = body.researched_at or now
+    if researched_at.tzinfo is None or researched_at > now:
+        raise HTTPException(422, "Research timestamp must be timezone-aware and cannot be in the future")
+    references = []
+    for source in body.source_references:
+        parsed = urlsplit(source.url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise HTTPException(422, "Research source references must be valid HTTPS URLs without embedded credentials")
+        if source.accessed_at.tzinfo is None or source.accessed_at > now:
+            raise HTTPException(422, "Source access timestamps must be timezone-aware and cannot be in the future")
+        if source.published_at and source.published_at.tzinfo is None:
+            raise HTTPException(422, "Source publication timestamps must include a timezone")
+        references.append(source.model_dump(mode="json"))
+    item = LeadResearchRecord(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+        summary=body.summary, fit_score=body.fit_score,
+        confidence_score=body.confidence_score, buying_signals=body.buying_signals,
+        risks=body.risks, source_references=references,
+        researched_at=researched_at,
+        created_by=p.user.id,
+    )
+    db.add(item)
+    db.flush()
+    _event(db, org_id, p.user.id, "lead.research_recorded", "lead_research", item.id,
+           body.workspace_id, {"lead_id": lead.id, "fit_score": item.fit_score,
+                               "confidence_score": item.confidence_score,
+                               "source_count": len(references)})
+    db.add(OutboxEvent(
+        org_id=org_id, workspace_id=body.workspace_id,
+        event_type="revenue.lead_research_recorded", schema_version=1,
+        aggregate_type="lead_research", aggregate_id=item.id,
+        idempotency_key="lead-research-recorded:" + item.id,
+        payload={"lead_id": lead.id, "fit_score": item.fit_score},
+    ))
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.post(
+    "/leads/{lead_id}/qualification-assessments",
+    response_model=LeadQualificationAssessmentOut,
+    status_code=201,
+)
+def create_lead_qualification_assessment(
+    org_id: str, lead_id: str, body: LeadQualificationAssessmentCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write_access(org_id, p, db, body.workspace_id)
+    lead = _scoped_parent(
+        db, Lead, object_id=lead_id, org_id=org_id,
+        workspace_id=body.workspace_id, label="Lead",
+    )
+    if lead.stage == "suppressed":
+        raise HTTPException(409, "Suppressed leads cannot be qualified")
+    if len(set(body.research_record_ids)) != len(body.research_record_ids):
+        raise HTTPException(422, "Research record IDs must be unique")
+    records = (
+        db.query(LeadResearchRecord)
+        .filter(
+            LeadResearchRecord.org_id == org_id,
+            LeadResearchRecord.workspace_id == body.workspace_id,
+            LeadResearchRecord.lead_id == lead.id,
+            LeadResearchRecord.id.in_(body.research_record_ids),
+        )
+        .all()
+    )
+    if len(records) != len(body.research_record_ids):
+        raise HTTPException(404, "One or more research records were not found for this lead and workspace")
+    fit_score = round(sum(row.fit_score for row in records) / len(records))
+    confidence_score = round(sum(row.confidence_score for row in records) / len(records))
+    score = round((fit_score * 70 + confidence_score * 30) / 100)
+    recommendation = (
+        "qualified" if score >= 70 and confidence_score >= 70
+        else "not_qualified" if score < 40
+        else "review_required"
+    )
+    item = LeadQualificationAssessment(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+        score=score, confidence_score=confidence_score,
+        recommendation=recommendation,
+        score_components={
+            "fit_score": {"value": fit_score, "weight": 70},
+            "confidence_score": {"value": confidence_score, "weight": 30},
+        },
+        created_by=p.user.id,
+    )
+    db.add(item)
+    db.flush()
+    db.add_all([
+        LeadQualificationEvidence(
+            org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+            assessment_id=item.id, research_record_id=research_id, position=position,
+        )
+        for position, research_id in enumerate(body.research_record_ids)
+    ])
+    db.flush()
+    _event(db, org_id, p.user.id, "lead.qualification_assessed",
+           "lead_qualification_assessment", item.id, body.workspace_id,
+           {"lead_id": lead.id, "score": score,
+            "confidence_score": confidence_score,
+            "recommendation": recommendation,
+            "research_record_count": len(records)})
+    db.commit()
+    db.refresh(item)
+    return _qualification_assessment_payload(db, item)
+
+
+@router.get(
+    "/leads/{lead_id}/qualification-assessments",
+    response_model=list[LeadQualificationAssessmentOut],
+)
+def list_lead_qualification_assessments(
+    org_id: str, lead_id: str, workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
+                   workspace_id=workspace_id, label="Lead")
+    items = (
+        db.query(LeadQualificationAssessment)
+        .filter_by(org_id=org_id, workspace_id=workspace_id, lead_id=lead_id)
+        .order_by(LeadQualificationAssessment.created_at.asc(),
+                  LeadQualificationAssessment.id.asc())
+        .all()
+    )
+    return [_qualification_assessment_payload(db, item) for item in items]
+
+
+@router.post(
+    "/qualification-assessments/{assessment_id}/decision",
+    response_model=LeadQualificationAssessmentOut,
+    status_code=201,
+)
+def decide_lead_qualification_assessment(
+    org_id: str, assessment_id: str, body: LeadQualificationDecision,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_founder_authority(db, org_id, p.user.id)
+    _workspace(db, org_id, body.workspace_id)
+    item = (
+        db.query(LeadQualificationAssessment)
+        .filter_by(id=assessment_id, org_id=org_id, workspace_id=body.workspace_id)
+        .with_for_update()
+        .first()
+    )
+    if item is None:
+        raise HTTPException(404, "Qualification assessment not found")
+    if item.decision is not None:
+        raise HTTPException(409, "Qualification assessment already has a founder decision")
+    try:
+        rationale, redaction_counts = sanitize_text(body.rationale.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Decision rationale blocked by data-protection policy") from exc
+    if not rationale:
+        raise HTTPException(422, "Decision rationale is required")
+    item.decision = body.decision
+    item.rationale = rationale
+    item.decided_by_user_id = p.user.id
+    item.decided_at = datetime.now(timezone.utc)
+    _event(db, org_id, p.user.id, "lead.qualification_decided",
+           "lead_qualification_assessment", item.id, body.workspace_id,
+           {"decision": body.decision, "redaction_counts": redaction_counts})
+    db.commit()
+    db.refresh(item)
+    return _qualification_assessment_payload(db, item)
+
+
+@router.get("/revenue/research-freshness")
+def revenue_research_freshness(
+    org_id: str,
+    workspace_id: str = Query(min_length=1),
+    stale_after_days: int = Query(default=90, ge=1, le=3650),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    """Report lead research freshness without mutating CRM or triggering research jobs."""
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+
+    latest_research = (
+        db.query(
+            LeadResearchRecord.lead_id.label("lead_id"),
+            func.max(LeadResearchRecord.researched_at).label("last_researched_at"),
+        )
+        .filter(
+            LeadResearchRecord.org_id == org_id,
+            LeadResearchRecord.workspace_id == workspace_id,
+        )
+        .group_by(LeadResearchRecord.lead_id)
+        .subquery()
+    )
+    rows = (
+        db.query(Lead, latest_research.c.last_researched_at)
+        .outerjoin(latest_research, latest_research.c.lead_id == Lead.id)
+        .filter(Lead.org_id == org_id, Lead.workspace_id == workspace_id)
+        .order_by(Lead.updated_at.desc(), Lead.id.asc())
+        .limit(limit)
+        .all()
+    )
+
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=stale_after_days)
+    items = []
+    never_researched = 0
+    stale_count = 0
+    for lead, researched_at in rows:
+        if researched_at is None:
+            never_researched += 1
+            stale = True
+            age_days = None
+        else:
+            if researched_at.tzinfo is None:
+                researched_at = researched_at.replace(tzinfo=timezone.utc)
+            age_days = max(0, (now - researched_at).days)
+            stale = researched_at < cutoff
+            if stale:
+                stale_count += 1
+        items.append({
+            "lead_id": lead.id,
+            "company_name": lead.company_name,
+            "source": lead.source or "unspecified",
+            "stage": lead.stage,
+            "last_researched_at": researched_at,
+            "research_age_days": age_days,
+            "stale": stale,
+        })
+
+    return {
+        "workspace_id": workspace_id,
+        "stale_after_days": stale_after_days,
+        "total_leads": len(items),
+        "never_researched": never_researched,
+        "stale_researched": stale_count,
+        "fresh_researched": len(items) - never_researched - stale_count,
+        "items": items,
+    }
+
+
+@router.get("/revenue/pipeline-summary")
+def revenue_pipeline_summary(
+    org_id: str,
+    workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    """Workspace-scoped, read-only pipeline metrics; amounts remain separated by currency."""
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+
+    lead_rows = (
+        db.query(Lead.stage, Lead.source, func.count(Lead.id))
+        .filter(Lead.org_id == org_id, Lead.workspace_id == workspace_id)
+        .group_by(Lead.stage, Lead.source)
+        .all()
+    )
+    leads_by_stage = {}
+    leads_by_source = {}
+    total_leads = 0
+    converted_leads = 0
+    for stage, source, count in lead_rows:
+        count = int(count)
+        total_leads += count
+        if stage == "converted":
+            converted_leads += count
+        leads_by_stage[stage] = leads_by_stage.get(stage, 0) + count
+        source_key = source.strip() or "unspecified"
+        leads_by_source[source_key] = leads_by_source.get(source_key, 0) + count
+
+    opportunity_rows = (
+        db.query(
+            Opportunity.currency,
+            Opportunity.stage,
+            func.count(Opportunity.id),
+            func.coalesce(func.sum(Opportunity.amount_minor), 0),
+            func.coalesce(func.sum(cast(Opportunity.amount_minor, Numeric(20, 0)) * Opportunity.probability), 0),
+        )
+        .filter(Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id)
+        .group_by(Opportunity.currency, Opportunity.stage)
+        .all()
+    )
+    by_currency = {}
+    total_opportunities = 0
+    opportunities_by_stage = {}
+    won_opportunities = 0
+    lost_opportunities = 0
+    for currency, stage, count, amount_minor, weighted_numerator in opportunity_rows:
+        count, amount_minor, weighted_numerator = int(count), int(amount_minor), int(weighted_numerator)
+        total_opportunities += count
+        opportunities_by_stage[stage] = opportunities_by_stage.get(stage, 0) + count
+        if stage == "won":
+            won_opportunities += count
+        elif stage == "lost":
+            lost_opportunities += count
+        bucket = by_currency.setdefault(currency, {
+            "open_pipeline_minor": 0,
+            "weighted_open_pipeline_minor": 0,
+            "won_amount_minor": 0,
+            "lost_amount_minor": 0,
+        })
+        if stage in {"won", "lost"}:
+            bucket["won_amount_minor" if stage == "won" else "lost_amount_minor"] += amount_minor
+        else:
+            bucket["open_pipeline_minor"] += amount_minor
+            bucket["weighted_open_pipeline_minor"] += weighted_numerator // 100
+
+    closed_opportunities = won_opportunities + lost_opportunities
+    return {
+        "workspace_id": workspace_id,
+        "leads": {
+            "total": total_leads,
+            "converted": converted_leads,
+            "conversion_rate_percent": round(converted_leads * 100 / total_leads, 2) if total_leads else 0.0,
+            "by_stage": leads_by_stage,
+            "by_source": leads_by_source,
+        },
+        "opportunities": {
+            "total": total_opportunities,
+            "by_stage": opportunities_by_stage,
+            "won": won_opportunities,
+            "lost": lost_opportunities,
+            "closed_win_rate_percent": round(won_opportunities * 100 / closed_opportunities, 2) if closed_opportunities else 0.0,
+            "by_currency": by_currency,
+        },
+    }
+
+
+@router.get("/opportunities", response_model=list[OpportunityOut])

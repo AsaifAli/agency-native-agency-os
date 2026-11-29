@@ -168,6 +168,8 @@ class LeadResearchRecord(Base):
     """Append-only, source-backed research findings prepared by a human or agent."""
     __tablename__ = "lead_research_records"
     __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "lead_id", "id", name="uq_lead_research_scope_lead_id"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "lead_id"], ["leads.org_id", "leads.workspace_id", "leads.id"], ondelete="CASCADE", name="fk_lead_research_lead_scope"),
         Index("ix_lead_research_scope_lead_time", "org_id", "workspace_id", "lead_id", "researched_at"),
         CheckConstraint("fit_score BETWEEN 0 AND 100", name="ck_lead_research_fit_score"),
         CheckConstraint("confidence_score BETWEEN 0 AND 100", name="ck_lead_research_confidence_score"),
@@ -188,6 +190,126 @@ class LeadResearchRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+
+class LeadAttributionTouchpoint(Base):
+    """Immutable, workspace-scoped acquisition and campaign attribution history."""
+    __tablename__ = "lead_attribution_touchpoints"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id"],
+            ["leads.org_id", "leads.workspace_id", "leads.id"],
+            ondelete="CASCADE",
+            name="fk_lead_attribution_lead_scope",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "lead_id", "idempotency_key",
+            name="uq_lead_attribution_idempotency",
+        ),
+        Index(
+            "ix_lead_attribution_scope_lead_time",
+            "org_id", "workspace_id", "lead_id", "occurred_at",
+        ),
+        CheckConstraint("length(trim(source)) > 0", name="ck_lead_attribution_source_nonempty"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    source: Mapped[str] = mapped_column(String(120), nullable=False)
+    medium: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
+    campaign: Mapped[str] = mapped_column(String(160), nullable=False, default="", server_default="")
+    campaign_id: Mapped[str] = mapped_column(String(160), nullable=False, default="", server_default="")
+    referrer_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    landing_page_url: Mapped[str] = mapped_column(String(500), nullable=False, default="", server_default="")
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+class LeadQualificationAssessment(Base):
+    """Evidence-backed lead qualification; founder decision is separate from scoring."""
+    __tablename__ = "lead_qualification_assessments"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_lead_qualification_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "lead_id", "id", name="uq_lead_qualification_scope_lead_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE", name="fk_lead_qualification_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id"],
+            ["leads.org_id", "leads.workspace_id", "leads.id"],
+            ondelete="CASCADE", name="fk_lead_qualification_lead_scope",
+        ),
+        CheckConstraint("score BETWEEN 0 AND 100", name="ck_lead_qualification_score"),
+        CheckConstraint("confidence_score BETWEEN 0 AND 100", name="ck_lead_qualification_confidence"),
+        CheckConstraint(
+            "recommendation IN ('qualified','review_required','not_qualified')",
+            name="ck_lead_qualification_recommendation",
+        ),
+        CheckConstraint(
+            "decision IS NULL OR decision IN ('accepted','rejected')",
+            name="ck_lead_qualification_decision",
+        ),
+        CheckConstraint(
+            "(decision IS NULL AND decided_by_user_id IS NULL AND decided_at IS NULL) OR "
+            "(decision IS NOT NULL AND decided_by_user_id IS NOT NULL AND decided_at IS NOT NULL)",
+            name="ck_lead_qualification_decision_metadata",
+        ),
+        Index("ix_lead_qualification_scope_lead_created", "org_id", "workspace_id", "lead_id", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    confidence_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    recommendation: Mapped[str] = mapped_column(String(24), nullable=False)
+    score_components: Mapped[dict] = mapped_column(JSON, nullable=False)
+    decision: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    rationale: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    decided_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+class LeadQualificationEvidence(Base):
+    """Immutable link from an assessment to same-lead, same-workspace research evidence."""
+    __tablename__ = "lead_qualification_evidence"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id", "assessment_id"],
+            ["lead_qualification_assessments.org_id",
+             "lead_qualification_assessments.workspace_id",
+             "lead_qualification_assessments.lead_id",
+             "lead_qualification_assessments.id"],
+            ondelete="CASCADE", name="fk_lead_qualification_evidence_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "lead_id", "research_record_id"],
+            ["lead_research_records.org_id", "lead_research_records.workspace_id",
+             "lead_research_records.lead_id", "lead_research_records.id"],
+            ondelete="RESTRICT", name="fk_lead_qualification_evidence_research_scope",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "assessment_id", "research_record_id",
+            name="uq_lead_qualification_evidence_pair",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "assessment_id", "position",
+            name="uq_lead_qualification_evidence_position",
+        ),
+        CheckConstraint("position >= 0", name="ck_lead_qualification_evidence_position"),
+        Index("ix_lead_qualification_evidence_research", "org_id", "workspace_id", "research_record_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    lead_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    research_record_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
 class OutreachDraft(Base):
     """Agent-prepared communication draft; never sends or schedules a message."""
     __tablename__ = "outreach_drafts"

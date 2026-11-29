@@ -1,4 +1,5 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -790,3 +791,360 @@ def test_same_org_ungranted_workspace_objects_are_hidden_and_immutable(client):
     finally:
         db.close()
 
+
+def test_lead_attribution_touchpoints_are_append_only_idempotent_and_workspace_scoped(client):
+    org, ws = client.org_id, client.ws_id
+    created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Attribution Prospect",
+        "email": "attribution@example.test", "source": "partner_referral",
+    })
+    assert created.status_code == 201, created.text
+    lead_id = created.json()["id"]
+
+    first = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-001",
+            "source": "partner_referral", "medium": "partner",
+            "campaign": "q4_partner_program",
+            "occurred_at": "2026-11-20T10:00:00Z",
+        },
+    )
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+
+    replay = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-001",
+            "source": "partner_referral", "medium": "partner",
+            "campaign": "q4_partner_program",
+            "occurred_at": "2026-11-20T10:00:00Z",
+        },
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first_id
+
+    second = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-002",
+            "source": "website", "medium": "organic",
+            "campaign": "founder_blog",
+            "occurred_at": "2026-11-22T10:00:00Z",
+        },
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] != first_id
+
+    history = client.get(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), params={"workspace_id": ws},
+    )
+    assert history.status_code == 200, history.text
+    assert [item["id"] for item in history.json()] == [second.json()["id"], first_id]
+
+    # Later marketing touches never rewrite the lead's original acquisition source.
+    lead_after = client.get(
+        f"/v1/orgs/{org}/leads?workspace_id={ws}", headers=auth(),
+    )
+    assert lead_after.status_code == 200
+    assert next(item for item in lead_after.json() if item["id"] == lead_id)["source"] == "partner_referral"
+
+    foreign_scope = client.get(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), params={"workspace_id": client.other_ws_id},
+    )
+    assert foreign_scope.status_code == 404
+
+    changed = client.patch(
+        f"/v1/orgs/{org}/lead-attribution/{first_id}",
+        headers=auth(), json={"campaign": "rewritten"},
+    )
+    assert changed.status_code == 404
+
+
+def test_lead_attribution_conflicting_replay_is_rejected_and_urls_are_minimized(client):
+    org, ws = client.org_id, client.ws_id
+    created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Attribution Replay Prospect",
+        "email": "replay@example.test", "source": "website",
+    })
+    assert created.status_code == 201, created.text
+    lead_id = created.json()["id"]
+
+    payload = {
+        "workspace_id": ws,
+        "idempotency_key": "touch-conflict-001",
+        "source": "website",
+        "medium": "organic",
+        "campaign": "launch",
+        "referrer_url": "https://example.test/ref?email=person@example.test&token=secret#private",
+        "landing_page_url": "https://example.test/pricing?utm_source=private#section",
+        "occurred_at": "2026-11-20T10:00:00Z",
+    }
+    first = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=payload,
+    )
+    assert first.status_code == 201, first.text
+    assert first.json()["referrer_url"] == "https://example.test/ref"
+    assert first.json()["landing_page_url"] == "https://example.test/pricing"
+
+    conflicting = {**payload, "campaign": "different-campaign"}
+    replay = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=conflicting,
+    )
+    assert replay.status_code == 409, replay.text
+
+    unsafe = {**payload, "idempotency_key": "touch-unsafe-001", "referrer_url": "http://example.test/ref"}
+    rejected = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=unsafe,
+    )
+    assert rejected.status_code == 422, rejected.text
+
+    credentialed = {
+        **payload, "idempotency_key": "touch-credentialed-001",
+        "referrer_url": "https://user:password@example.test/ref",
+    }
+    rejected_credentials = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=credentialed,
+    )
+    assert rejected_credentials.status_code == 422, rejected_credentials.text
+
+
+def test_lead_qualification_assessment_is_explainable_and_decisions_require_founder(client):
+    org, ws = client.org_id, client.ws_id
+    lead_response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Qualification Evidence Ltd",
+        "source": "website", "score": 11, "qualification_notes": "Original notes",
+    })
+    assert lead_response.status_code == 201, lead_response.text
+    lead = lead_response.json()
+
+    research_response = client.post(f"/v1/orgs/{org}/lead-research", headers=auth(), json={
+        "workspace_id": ws, "lead_id": lead["id"],
+        "summary": "The company has a funded automation initiative and a named operations sponsor.",
+        "fit_score": 80, "confidence_score": 60,
+        "buying_signals": ["funded initiative", "named sponsor"],
+        "risks": ["procurement timing"],
+        "source_references": [{
+            "label": "Company announcement",
+            "url": "https://example.test/announcement",
+            "accessed_at": datetime.now(timezone.utc).isoformat(),
+        }],
+    })
+    assert research_response.status_code == 201, research_response.text
+    research_id = research_response.json()["id"]
+
+    assessment_response = client.post(
+        f"/v1/orgs/{org}/leads/{lead['id']}/qualification-assessments",
+        headers=auth(), json={"workspace_id": ws, "research_record_ids": [research_id]},
+    )
+    assert assessment_response.status_code == 201, assessment_response.text
+    assessment = assessment_response.json()
+    assert assessment["score"] == 74
+    assert assessment["confidence_score"] == 60
+    assert assessment["recommendation"] == "review_required"
+    assert assessment["score_components"] == {
+        "fit_score": {"value": 80, "weight": 70},
+        "confidence_score": {"value": 60, "weight": 30},
+    }
+    assert assessment["research_record_ids"] == [research_id]
+
+    history = client.get(
+        f"/v1/orgs/{org}/leads/{lead['id']}/qualification-assessments",
+        headers=auth(), params={"workspace_id": ws},
+    )
+    assert history.status_code == 200
+    assert [row["id"] for row in history.json()] == [assessment["id"]]
+
+    denied = client.post(
+        f"/v1/orgs/{org}/qualification-assessments/{assessment['id']}/decision",
+        headers=auth(), json={"workspace_id": ws, "decision": "accepted", "rationale": "Looks good"},
+    )
+    assert denied.status_code == 403
+
+    session = client.testing_session_factory()
+    try:
+        session.add(FounderAuthority(
+            org_id=org, user_id=client.user_id, active=True, grant_source="test",
+        ))
+        session.commit()
+    finally:
+        session.close()
+
+    accepted = client.post(
+        f"/v1/orgs/{org}/qualification-assessments/{assessment['id']}/decision",
+        headers=auth(), json={"workspace_id": ws, "decision": "accepted", "rationale": "Founder reviewed the evidence"},
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["decision"] == "accepted"
+    assert accepted.json()["rationale"] == "Founder reviewed the evidence"
+
+    lead_after = client.get(
+        f"/v1/orgs/{org}/leads", headers=auth(), params={"workspace_id": ws},
+    )
+    assert lead_after.status_code == 200
+    persisted_lead = next(row for row in lead_after.json() if row["id"] == lead["id"])
+    assert persisted_lead["stage"] == "new"
+    assert persisted_lead["score"] == 11
+    assert persisted_lead["source"] == "website"
+
+
+def test_lead_qualification_rejects_research_evidence_from_another_workspace(client):
+    org, ws = client.org_id, client.ws_id
+    lead_response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Scoped Qualification Ltd",
+    })
+    assert lead_response.status_code == 201, lead_response.text
+    response = client.post(
+        f"/v1/orgs/{org}/leads/{lead_response.json()['id']}/qualification-assessments",
+        headers=auth(), json={"workspace_id": ws, "research_record_ids": ["foreign-research-record"]},
+    )
+    assert response.status_code == 404
+
+
+def test_revenue_pipeline_summary_is_workspace_scoped_and_currency_safe(client):
+    org, ws = client.org_id, client.ws_id
+    for company, source, stage in [
+        ("Northstar Analytics", "website", "converted"),
+        ("Bluebird Systems", "referral", "new"),
+        ("Cedar Labs", "website", "qualified"),
+    ]:
+        created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+            "workspace_id": ws, "company_name": company, "source": source,
+        })
+        assert created.status_code == 201, created.text
+        if stage != "new":
+            changed = client.patch(
+                f"/v1/orgs/{org}/leads/{created.json()['id']}",
+                headers=auth(), json={"stage": stage},
+            )
+            assert changed.status_code == 200, changed.text
+
+    created_opportunities = []
+    for title, amount, currency, probability in [
+        ("Open INR deal", 1_000_000, "INR", 50),
+        ("Won INR deal", 2_000_000, "INR", 50),
+        ("Lost INR deal", 3_000_000, "INR", 20),
+        ("Open USD deal", 1_000, "USD", 20),
+    ]:
+        created = client.post(f"/v1/orgs/{org}/opportunities", headers=auth(), json={
+            "workspace_id": ws, "title": title, "amount_minor": amount,
+            "currency": currency, "probability": probability,
+        })
+        assert created.status_code == 201, created.text
+        created_opportunities.append((created.json()["id"], title))
+
+    for opportunity_id, title in created_opportunities:
+        if title.startswith("Won"):
+            stage = "won"
+        elif title.startswith("Lost"):
+            stage = "lost"
+        else:
+            continue
+        changed = client.patch(
+            f"/v1/orgs/{org}/opportunities/{opportunity_id}",
+            headers=auth(), json={"stage": stage},
+        )
+        assert changed.status_code == 200, changed.text
+
+    summary = client.get(
+        f"/v1/orgs/{org}/revenue/pipeline-summary?workspace_id={ws}",
+        headers=auth(),
+    )
+    assert summary.status_code == 200, summary.text
+    payload = summary.json()
+    assert payload["leads"] == {
+        "total": 3,
+        "converted": 1,
+        "conversion_rate_percent": 33.33,
+        "by_stage": {"converted": 1, "new": 1, "qualified": 1},
+        "by_source": {"website": 2, "referral": 1},
+    }
+    assert payload["opportunities"]["total"] == 4
+    assert payload["opportunities"]["by_stage"] == {"qualification": 2, "won": 1, "lost": 1}
+    assert payload["opportunities"]["won"] == 1
+    assert payload["opportunities"]["lost"] == 1
+    assert payload["opportunities"]["closed_win_rate_percent"] == 50.0
+    assert payload["opportunities"]["by_currency"]["INR"] == {
+        "open_pipeline_minor": 1_000_000,
+        "weighted_open_pipeline_minor": 500_000,
+        "won_amount_minor": 2_000_000,
+        "lost_amount_minor": 3_000_000,
+    }
+    assert payload["opportunities"]["by_currency"]["USD"] == {
+        "open_pipeline_minor": 1_000,
+        "weighted_open_pipeline_minor": 200,
+        "won_amount_minor": 0,
+        "lost_amount_minor": 0,
+    }
+
+    foreign_workspace = client.get(
+        f"/v1/orgs/{org}/revenue/pipeline-summary?workspace_id={client.other_ws_id}",
+        headers=auth(),
+    )
+    assert foreign_workspace.status_code == 404
+
+
+def test_revenue_research_freshness_reports_old_fresh_and_missing_evidence(client):
+    org, ws = client.org_id, client.ws_id
+    leads = {}
+    for name in ["Stale Research Co", "Fresh Research Co", "Unresearched Co"]:
+        response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+            "workspace_id": ws, "company_name": name, "source": "website",
+        })
+        assert response.status_code == 201, response.text
+        leads[name] = response.json()["id"]
+
+    now = datetime.now(timezone.utc)
+    for name, age in [("Stale Research Co", 120), ("Fresh Research Co", 10)]:
+        researched_at = now - timedelta(days=age)
+        recorded = client.post(f"/v1/orgs/{org}/lead-research", headers=auth(), json={
+            "workspace_id": ws, "lead_id": leads[name],
+            "summary": f"Research evidence for {name} with a documented source and current business context.",
+            "fit_score": 70, "confidence_score": 80,
+            "researched_at": researched_at.isoformat(),
+            "source_references": [{
+                "label": "Company website",
+                "url": "https://example.test/company",
+                "accessed_at": researched_at.isoformat(),
+            }],
+        })
+        assert recorded.status_code == 201, recorded.text
+
+    response = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": ws, "stale_after_days": 90},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["total_leads"] == 3
+    assert payload["never_researched"] == 1
+    assert payload["stale_researched"] == 1
+    assert payload["fresh_researched"] == 1
+    by_name = {item["company_name"]: item for item in payload["items"]}
+    assert by_name["Stale Research Co"]["stale"] is True
+    assert by_name["Stale Research Co"]["research_age_days"] >= 119
+    assert by_name["Fresh Research Co"]["stale"] is False
+    assert by_name["Unresearched Co"]["stale"] is True
+    assert by_name["Unresearched Co"]["last_researched_at"] is None
+
+    foreign_scope = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": client.other_ws_id},
+    )
+    assert foreign_scope.status_code == 404
+
+    invalid_threshold = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": ws, "stale_after_days": 0},
+    )
+    assert invalid_threshold.status_code == 422
