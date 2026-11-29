@@ -14,7 +14,9 @@ from app.models import (
     Role, User, Workspace, Task, WorkspaceGrant,
 )
 from app.domain_models import Project, Opportunity, Client
-from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod
+from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod, OperationalAlert
+from app.operational_alert_routes import router as operational_alert_router
+from app.models import AuditEvent
 from app.operations_routes import router
 from app.telephony.models import OutboxEvent
 
@@ -65,6 +67,7 @@ def client():
 
     app = FastAPI()
     app.include_router(router)
+    app.include_router(operational_alert_router)
     principal = {"user": user}
 
     def override_db():
@@ -2195,3 +2198,113 @@ def test_canonical_outbox_summary_denies_member_without_founder_authority(client
     finally:
         db.close()
 
+
+
+
+def _create_operational_alert(client, *, workspace_id=None, status="active"):
+    now = datetime.now(timezone.utc)
+    db = client.session_factory()
+    try:
+        alert = OperationalAlert(
+            org_id=client.org_id,
+            workspace_id=workspace_id or client.ws_id,
+            source="outbox",
+            alert_key="pending_age_exceeded",
+            severity="warning",
+            status=status,
+            facts={"oldest_pending_age_seconds": 1200},
+            occurrence_count=1,
+            first_observed_at=now,
+            last_observed_at=now,
+            resolved_at=now if status == "resolved" else None,
+        )
+        db.add(alert)
+        db.commit()
+        return alert.id
+    finally:
+        db.close()
+
+
+def test_founder_can_list_and_acknowledge_workspace_alert_once(client):
+    alert_id = _create_operational_alert(client)
+    url = (
+        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}"
+        "/operational-alerts"
+    )
+    listed = client.get(url, headers=headers())
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()["items"]) == 1
+    assert listed.json()["items"][0]["id"] == alert_id
+
+    acknowledged = client.post(
+        f"{url}/{alert_id}/acknowledge", headers=headers(),
+    )
+    assert acknowledged.status_code == 200, acknowledged.text
+    assert acknowledged.json()["status"] == "acknowledged"
+    assert acknowledged.json()["acknowledged_by_user_id"] == client.user_id
+    assert acknowledged.json()["acknowledged_at"] is not None
+
+    repeated = client.post(
+        f"{url}/{alert_id}/acknowledge", headers=headers(),
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["status"] == "acknowledged"
+
+    db = client.session_factory()
+    try:
+        events = db.query(AuditEvent).filter_by(
+            event_type="operational_alert.acknowledged",
+            resource_id=alert_id,
+        ).all()
+        assert len(events) == 1
+        assert events[0].actor_user_id == client.user_id
+        assert events[0].workspace_id == client.ws_id
+    finally:
+        db.close()
+
+
+def test_operational_alert_routes_enforce_exact_workspace_and_founder_authority(client):
+    other_workspace_alert = _create_operational_alert(
+        client, workspace_id=client.other_ws_id,
+    )
+    url = (
+        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}"
+        f"/operational-alerts/{other_workspace_alert}/acknowledge"
+    )
+    response = client.post(url, headers=headers())
+    assert response.status_code == 404
+
+    db = client.session_factory()
+    try:
+        member = User(
+            email="alert-reader@example.test",
+            display_name="Alert Reader",
+        )
+        db.add(member)
+        db.flush()
+        db.add(Membership(
+            org_id=client.org_id, user_id=member.id, role=Role.operator,
+        ))
+        db.add(WorkspaceGrant(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            user_id=member.id, granted_by=client.user_id,
+        ))
+        db.commit()
+        client.set_principal(member)
+        denied = client.get(
+            f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/operational-alerts",
+            headers=headers(),
+        )
+        assert denied.status_code == 403
+    finally:
+        db.close()
+
+
+def test_resolved_operational_alert_cannot_be_acknowledged(client):
+    alert_id = _create_operational_alert(client, status="resolved")
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}"
+        f"/operational-alerts/{alert_id}/acknowledge",
+        headers=headers(),
+    )
+    assert response.status_code == 409
