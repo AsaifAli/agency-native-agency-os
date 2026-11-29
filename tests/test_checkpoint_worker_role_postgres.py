@@ -193,7 +193,7 @@ def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
                       VALUES ('USAGE'), ('SELECT'), ('UPDATE')
                   ) AS requested(privilege_name)
                  WHERE relation.relkind = 'S'
-                   AND schema.nspname IN ('public', 'agency_os_private')
+                   AND schema.nspname IN ('public', 'agency_os_private', 'agency_os_checkpoint')
             """)).scalar_one()
             assert sequence_privileges is False
 
