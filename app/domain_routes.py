@@ -9,13 +9,14 @@ from sqlalchemy.orm import Session
 from app.auth import get_principal, has_founder_authority, require_membership, require_role, require_founder_authority, require_workspace_access_from_context, Principal
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
-from app.models import Role, EvaluationRun, Workspace
+from app.models import AuditEvent, Role, EvaluationRun, Workspace
 from app.audit import record_event
 from app.telephony.models import OutboxEvent
 from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, LeadQualificationAssessment, LeadQualificationEvidence, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
 from app.domain_schemas import (
     ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, LeadQualificationAssessmentCreate, LeadQualificationDecision, LeadQualificationAssessmentOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
     LeadStageUpdate, OpportunityCreate, OpportunityOut, OpportunityStageUpdate,
+    OpportunityStageHistoryOut,
     ProjectCreate, ProjectOut, ProjectStatusUpdate, MilestoneCreate,
     MilestoneOut, MilestoneStatusUpdate, ProjectOutcomeCreate, ProjectOutcomeOut,
     OutcomeMeasurementCreate, OutcomeMeasurementOut, OutcomeAcceptanceDecision,
@@ -503,6 +504,8 @@ def update_opportunity_stage(
     if item is None:
         raise HTTPException(404, "Opportunity not found")
     _write_access(org_id, p, db, item.workspace_id)
+    previous_stage = item.stage
+    previous_client_id = item.client_id
     if "client_id" in body.model_fields_set:
         if body.client_id is not None:
             _scoped_parent(db, Client, object_id=body.client_id, org_id=org_id,
@@ -513,12 +516,76 @@ def update_opportunity_stage(
         item.probability = 100
     elif body.stage == "lost":
         item.probability = 0
-    _event(db, org_id, p.user.id, "opportunity.stage_changed",
-           "opportunity", item.id, item.workspace_id,
-           {"stage": item.stage, "client_id": item.client_id})
+
+    if item.stage != previous_stage:
+        _event(
+            db, org_id, p.user.id, "opportunity.stage_changed",
+            "opportunity", item.id, item.workspace_id,
+            {
+                "from_stage": previous_stage,
+                "to_stage": item.stage,
+                "client_id": item.client_id,
+            },
+        )
+    elif item.client_id != previous_client_id:
+        _event(
+            db, org_id, p.user.id, "opportunity.updated",
+            "opportunity", item.id, item.workspace_id,
+            {"client_id": item.client_id},
+        )
     db.commit()
     db.refresh(item)
     return item
+
+
+@router.get(
+    "/opportunities/{opportunity_id}/stage-history",
+    response_model=list[OpportunityStageHistoryOut],
+)
+def list_opportunity_stage_history(
+    org_id: str,
+    opportunity_id: str,
+    workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+    opportunity = db.query(Opportunity).filter_by(
+        id=opportunity_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if opportunity is None:
+        raise HTTPException(404, "Opportunity not found")
+
+    events = (
+        db.query(AuditEvent)
+        .filter(
+            AuditEvent.org_id == org_id,
+            AuditEvent.workspace_id == workspace_id,
+            AuditEvent.resource_type == "opportunity",
+            AuditEvent.resource_id == opportunity_id,
+            AuditEvent.event_type.in_(
+                ("opportunity.created", "opportunity.stage_changed")
+            ),
+        )
+        .order_by(AuditEvent.created_at.asc(), AuditEvent.id.asc())
+        .all()
+    )
+    history = []
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        created = event.event_type == "opportunity.created"
+        history.append({
+            "id": event.id,
+            "workspace_id": workspace_id,
+            "opportunity_id": opportunity_id,
+            "transition_type": "created" if created else "changed",
+            "from_stage": None if created else payload.get("from_stage"),
+            "to_stage": payload.get("to_stage") or payload.get("stage"),
+            "actor_user_id": event.actor_user_id,
+            "created_at": event.created_at,
+        })
+    return history
 
 
 

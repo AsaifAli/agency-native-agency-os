@@ -273,6 +273,17 @@ class OpportunityOut(BaseModel):
     created_at: datetime
 
 
+class OpportunityStageHistoryOut(BaseModel):
+    id: str
+    workspace_id: str
+    opportunity_id: str
+    transition_type: str = Field(pattern="^(created|changed)$")
+    from_stage: str | None
+    to_stage: str
+    actor_user_id: str | None
+    created_at: datetime
+
+
 class ProjectCreate(BaseModel):
     workspace_id: str
     client_id: str | None = None
