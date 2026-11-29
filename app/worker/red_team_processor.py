@@ -104,6 +104,7 @@ def process_one_red_team_attempt(
                 assessment_id=capability.assessment_id,
                 attempt_id=capability.attempt_id,
                 scenario_id=capability.scenario_id,
+                data_class=capability.data_class,
                 evidence=scenario_result.evidence or {},
             )
             evidence_references = [evidence_receipt.reference]
