@@ -72,7 +72,7 @@ def _create_checkpoint_event(admin, *, suffix: str):
                     'organization_id', CAST(:payload_org_id AS text),
                     'chain_sequence', CAST(:chain_sequence AS bigint)
                 ),
-                'pending', 0, 8, clock_timestamp(), clock_timestamp()
+                'pending', 0, 8, '-infinity'::timestamptz, clock_timestamp()
             )
         """), {
             "id": event_id,
