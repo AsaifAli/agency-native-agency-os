@@ -223,12 +223,12 @@ def test_dispatch_renews_lease_during_long_running_handler(outbox_context):
     event_id = add_event(ctx)
 
     def long_handler(_message):
-        # Force the lease close to expiry while the handler is still active.
+        # Force the lease close to expiry while the handler remains active long enough for multiple heartbeat cycles.
         with ctx["Session"]() as db:
             row = db.query(OutboxEvent).filter_by(id=event_id).one()
-            row.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=0.1)
+            row.lease_expires_at = datetime.now(timezone.utc) + timedelta(seconds=1.0)
             db.commit()
-        time.sleep(0.25)
+        time.sleep(1.25)
 
     result = dispatch_outbox_batch(
         ctx["Session"],
