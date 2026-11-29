@@ -132,3 +132,20 @@ def test_machine_research_drafts_and_knowledge_are_identity_and_classification_b
     assert "tool:workspace.knowledge.search" in source
     assert "tool:revenue.lead.research.capture" in source
     assert "mi.allowed_data_classes::jsonb @> '[\"public\"]'::jsonb" in source
+
+
+def test_workspace_rls_migration_runs_after_the_complete_schema_head():
+    migration = _migration()
+    assert migration.revision == "ab1c2d3e4f56"
+    assert migration.down_revision == "c1d2e3f4a5b6"
+
+    merge_path = (
+        ROOT / "migrations" / "versions"
+        / "ab2c3d4e5f67_merge_workspace_rls_and_application_heads.py"
+    )
+    merge_spec = importlib.util.spec_from_file_location(
+        "workspace_rls_release_successor", merge_path
+    )
+    merge_module = importlib.util.module_from_spec(merge_spec)
+    merge_spec.loader.exec_module(merge_module)
+    assert merge_module.down_revision == "ab1c2d3e4f56"
