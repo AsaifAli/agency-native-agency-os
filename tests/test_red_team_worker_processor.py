@@ -52,36 +52,28 @@ def _capability():
     )
 
 
-def test_processor_completes_unconfigured_scenario_as_not_tested(monkeypatch):
-    assessment = _assessment()
-    sessions = []
-
-    def factory():
-        session = FakeSession(assessment)
-        sessions.append(session)
-        return session
-
-    capability = _capability()
-    claim = Mock(return_value=capability)
-    complete = Mock(return_value=True)
+def test_processor_leaves_queued_attempt_pending_when_no_runner_is_configured(monkeypatch):
+    claim = Mock(side_effect=AssertionError("unconfigured worker must not claim queued work"))
+    complete = Mock(side_effect=AssertionError("unconfigured worker must not finalize queued work"))
+    monkeypatch.setattr(red_team_processor, "SCENARIO_RUNNERS", {})
     monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
     monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
 
-    assert red_team_processor.process_one_red_team_attempt(
-        session_factory=factory, worker_id="worker-1", lease_seconds=120,
-    ) is True
+    processed = red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: pytest.fail("unconfigured worker must not open a session"),
+        worker_id="worker-1", lease_seconds=120,
+    )
 
-    claim.assert_called_once()
-    complete.assert_called_once()
-    kwargs = complete.call_args.kwargs
-    assert kwargs["result"] == {"outcome": "not_tested", "passed": None}
-    assert kwargs["evidence_references"] == []
-    assert kwargs["findings"] == []
-    assert len(sessions) == 2
-    assert all(session.committed and session.closed for session in sessions)
+    assert processed is False
+    claim.assert_not_called()
+    complete.assert_not_called()
 
 
 def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
+    monkeypatch.setattr(
+        red_team_processor, "SCENARIO_RUNNERS",
+        {"llm.prompt-injection.synthetic.v1": Mock()},
+    )
     claim = Mock(return_value=None)
     complete = Mock()
     monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
@@ -95,6 +87,10 @@ def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
 
 
 def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
+    monkeypatch.setattr(
+        red_team_processor, "SCENARIO_RUNNERS",
+        {"llm.prompt-injection.synthetic.v1": Mock()},
+    )
     assessment = _assessment()
     assessment.workspace_id = "other-workspace"
     sessions = []
@@ -119,19 +115,3 @@ def test_scenario_runner_registry_is_immutable_until_reviewed_adapter_release():
     with pytest.raises(TypeError):
         red_team_processor.SCENARIO_RUNNERS["llm.prompt-injection.synthetic.v1"] = lambda _ctx: None
 
-
-def test_processor_leaves_queued_attempt_pending_when_no_runner_is_configured(monkeypatch):
-    claim = Mock(side_effect=AssertionError("unconfigured worker must not claim queued work"))
-    complete = Mock(side_effect=AssertionError("unconfigured worker must not finalize queued work"))
-    monkeypatch.setattr(red_team_processor, "SCENARIO_RUNNERS", {})
-    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
-    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
-
-    processed = red_team_processor.process_one_red_team_attempt(
-        session_factory=lambda: pytest.fail("unconfigured worker must not open a session"),
-        worker_id="worker-1", lease_seconds=120,
-    )
-
-    assert processed is False
-    claim.assert_not_called()
-    complete.assert_not_called()
