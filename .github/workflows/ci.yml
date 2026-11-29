@@ -14,7 +14,7 @@ permissions:
 # supersedes older pending work, but must not cancel a suite already validating
 # a commit on main while parallel workstreams are pushing.
 concurrency:
-  group: agency-os-ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: agency-os-ci-v2-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
