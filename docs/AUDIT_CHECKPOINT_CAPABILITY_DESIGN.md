@@ -1,12 +1,12 @@
 # Audit checkpoint capability design
 
-**Status:** Role bootstrap, provider-neutral checkpoint payload/sign-persist helpers, and the transactional organization-scoped request producer are implemented. Migration `a2c4e6f8b0d2` backfills existing non-empty chains and emits null-workspace requests every 100 chain events. No organization-scoped checkpoint database capability, worker runtime/handler, concrete signer, or immutable storage adapter is enabled.
+**Status:** Role bootstrap, provider-neutral checkpoint payload/sign-persist helpers, transactional request production, and the first isolated PostgreSQL capability layer are implemented in source. Migration `a2c4e6f8b0d2` backfills existing non-empty chains and emits null-workspace requests every 100 chain events. Migration `b2d4f6a8c0e2` adds dedicated-login RPCs to claim one event, renew a fenced lease, and read capability-bound chain material. CI verification of the new migration/RPCs is pending. No completion/failure RPC, checkpoint worker runtime/handler, concrete signer, or immutable storage adapter is enabled.
 
 ## Database identity
 
 Use a dedicated login, `agency_os_checkpoint_worker`, with `NOINHERIT`, `NOBYPASSRLS`, and no elevated role attributes. It must not be a member of the app, ordinary worker, or migrator roles.
 
-The bootstrap intentionally grants no schema usage, table, sequence, or function privileges. A later reviewed migration may grant schema `USAGE` and `EXECUTE` only on the exact private capability functions. It must not grant direct table access.
+The bootstrap intentionally grants no schema usage, table, sequence, or function privileges. Migration `b2d4f6a8c0e2` grants the dedicated login schema `USAGE` and `EXECUTE` only on three `SECURITY DEFINER` RPCs in `agency_os_checkpoint`; it grants no direct table or sequence access. The RPCs are owned by `agency_os_migrator`, validate the login identity through `session_user`, and use a fixed search path. These controls still require a successful PostgreSQL CI run.
 
 The credential is passed only to the PostgreSQL initialization container. It is not mounted into API, worker, or migration services.
 
@@ -20,11 +20,12 @@ For an existing environment, provision the role through a separately reviewed, a
 
 The future checkpoint process must not query tenant inventory or arbitrary outbox rows. It receives one event-bound capability at a time, tied to an exact event, organization, worker identity, token digest, expiry, monotonic lease generation, and revocation state.
 
-The planned private functions are:
-- claim one due `security.audit_checkpoint.requested` schema-v1 event atomically using row locking and `SKIP LOCKED`;
-- renew only a live matching token and generation;
-- read canonical material for the authoritative current chain head, resolved from the capability rather than caller-supplied organization/event IDs;
-- complete or fail only the exact claimed event, with bounded retry and dead-letter behavior.
+The implemented RPCs are:
+- `agency_os_checkpoint.claim_audit_checkpoint`: claims one due schema-v1 request atomically using row locking and `SKIP LOCKED`, creates a token-digest capability and increments the lease generation on reclaim;
+- `agency_os_checkpoint.renew_audit_checkpoint`: renews only a live matching event, worker, token digest and generation;
+- `agency_os_checkpoint.read_audit_checkpoint_material`: returns the chain entry and current head only through the matching live capability.
+
+Still missing: a fenced completion/failure RPC that acknowledges only the exact active event and invalidates its capability, plus the checkpoint worker/handler that calls these RPCs. The generic workspace dispatcher must not be used for null-workspace checkpoint events.
 
 Every function must use a fixed safe `search_path`, be owned by the migration role, validate `session_user = 'agency_os_checkpoint_worker'`, and revoke default/public execute grants. Ordinary workspace workers must not execute these functions or see organization-level null-workspace checkpoint events. Existing workspace RLS must not be weakened.
 
@@ -45,7 +46,7 @@ External signer and immutable-store calls happen outside database transactions. 
 
 A dedicated-login denial suite exists at `tests/test_checkpoint_worker_role_postgres.py`. CI supplies `AGENCY_OS_TEST_CHECKPOINT_DATABASE_URL` using the isolated `agency_os_checkpoint_worker` login. The suite verifies the actual session identity, non-inheriting/no-membership role attributes, absence of public/private schema usage, absence of direct SELECT/INSERT/UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER privileges on the generic outbox and audit/chain tables, absence of sequence privileges in the public/private schemas, absence of EXECUTE on the producer trigger function, and denied direct reads from the outbox, audit events, chain ledger, and chain heads. A successful CI run is still required before treating these checks as passed.
 
-Before enabling the process, PostgreSQL 16 integration tests must prove:
+Current PostgreSQL integration tests cover successful event-bound claim/material access, event substitution and stale-generation rejection, ordinary-worker denial, and dedicated-login privilege isolation. CI is still running for the current revision. Before enabling the process, PostgreSQL 16 integration tests must additionally prove:
 - no direct checkpoint-role access to business, audit, private-chain, or generic outbox tables;
 - ordinary worker cannot execute checkpoint functions;
 - cross-organization and cross-event capability substitution fails;
