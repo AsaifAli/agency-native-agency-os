@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -92,6 +92,61 @@ class SignedAuditCheckpoint(BaseModel):
 
 
 @runtime_checkable
+
+class TrustedCheckpointKey(BaseModel):
+    """Public-key metadata from a separately trusted, versioned key registry."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    key_id: str
+    signature_algorithm: str
+    public_key_fingerprint: str
+    status: Literal["active", "retired", "revoked"]
+    valid_from: datetime
+    valid_until: datetime | None = None
+    retired_at: datetime | None = None
+    revoked_at: datetime | None = None
+    compromised_at: datetime | None = None
+
+    @field_validator(
+        "valid_from", "valid_until", "retired_at", "revoked_at", "compromised_at"
+    )
+    @classmethod
+    def normalize_key_timestamps(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("key lifecycle timestamps must be timezone-aware")
+        return value.astimezone(timezone.utc)
+
+    @field_validator("public_key_fingerprint")
+    @classmethod
+    def validate_public_key_fingerprint(cls, value: str) -> str:
+        if not _HASH_PATTERN.fullmatch(value):
+            raise ValueError("public_key_fingerprint must be lowercase SHA-256 hex")
+        return value
+
+    @model_validator(mode="after")
+    def validate_lifecycle_fields(self) -> "TrustedCheckpointKey":
+        if self.valid_until is not None and self.valid_until < self.valid_from:
+            raise ValueError("valid_until cannot precede valid_from")
+        if self.status == "retired" and self.retired_at is None:
+            raise ValueError("retired keys require retired_at")
+        if self.status == "revoked" and self.revoked_at is None:
+            raise ValueError("revoked keys require revoked_at")
+        if self.compromised_at is not None:
+            if self.revoked_at is None or self.compromised_at > self.revoked_at:
+                raise ValueError("compromised_at requires a later or equal revoked_at")
+        return self
+
+
+@runtime_checkable
+class CheckpointKeyRegistry(Protocol):
+    """Trusted registry retaining public-key metadata for historical verification."""
+
+    def resolve(self, key_id: str) -> TrustedCheckpointKey | None: ...
+
+
 class CheckpointSigner(Protocol):
     """Remote signer; implementations must never return private key material."""
 
@@ -136,6 +191,15 @@ class CheckpointConflictError(RuntimeError):
 
 class CheckpointMonotonicityError(RuntimeError):
     """A new checkpoint would move an organization's sequence backwards."""
+
+
+
+class CheckpointKeyNotTrustedError(RuntimeError):
+    """The checkpoint key is unknown, out of validity, or used outside policy."""
+
+
+class CheckpointKeyRevokedError(RuntimeError):
+    """The checkpoint was signed at or after the key's compromise boundary."""
 
 
 class CheckpointVerificationUnavailable(RuntimeError):
@@ -201,6 +265,41 @@ def _decode_signature(value: str) -> bytes | None:
         return None
     canonical = base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii")
     return decoded if decoded and canonical == value else None
+
+
+
+def validate_checkpoint_key_for_record(
+    record: SignedAuditCheckpoint,
+    key: TrustedCheckpointKey,
+) -> None:
+    """Apply key-registry lifecycle policy before cryptographic verification.
+
+    Routine retirement preserves verification of checkpoints created while
+    the key was valid. Administrative revocation rejects all records. For a
+    compromise revocation, records created before the recorded compromise
+    boundary remain historically verifiable; records at/after it are rejected.
+    The registry must be independently protected and retain retired public keys.
+    """
+    payload = record.payload
+    if key.key_id != payload.signing_key_id:
+        raise CheckpointKeyNotTrustedError("checkpoint key ID is not trusted")
+    if key.signature_algorithm != payload.signature_algorithm:
+        raise CheckpointKeyNotTrustedError("checkpoint signature algorithm is not trusted")
+
+    created_at = payload.checkpoint_created_at
+    if created_at < key.valid_from or (
+        key.valid_until is not None and created_at > key.valid_until
+    ):
+        raise CheckpointKeyNotTrustedError("checkpoint was created outside key validity")
+
+    if key.status == "retired":
+        if key.retired_at is None or created_at > key.retired_at:
+            raise CheckpointKeyNotTrustedError("retired key cannot sign new checkpoints")
+    elif key.status == "revoked":
+        if key.compromised_at is None:
+            raise CheckpointKeyRevokedError("checkpoint signing key was administratively revoked")
+        if created_at >= key.compromised_at:
+            raise CheckpointKeyRevokedError("checkpoint was created at or after key compromise")
 
 
 def verify_checkpoint_signature(
