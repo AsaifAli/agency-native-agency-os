@@ -1,6 +1,3 @@
-import hashlib
-import json
-
 import pytest
 
 from app.artifact_storage import InMemoryPrivateObjectStorage
@@ -17,8 +14,8 @@ def test_red_team_evidence_round_trips_through_exact_private_object_version():
         storage,
         org_id="org-1",
         workspace_id="workspace-1",
-        assessment_id="assessment-1",
-        attempt_id="attempt-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
         scenario_id="llm.prompt-injection.synthetic.v1",
         evidence={"probe": "synthetic canary", "blocked": True},
     )
