@@ -10,7 +10,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from app.db import set_rls_context, verify_postgres_role
-from app.domain_models import Lead, LeadResearchRecord, LeadQualificationAssessment
+from app.domain_models import Lead, LeadResearchRecord, LeadQualificationAssessment, LeadQualificationEvidence
 from app.models import (
     FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant,
 )
@@ -108,16 +108,30 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 lead_id=granted_lead.id, score=82, confidence_score=91,
                 recommendation="qualified",
                 score_components={"fit": 82, "confidence": 91},
-                research_record_ids=[granted_research.id], created_by=founder.id,
+                created_by=founder.id,
             )
             hidden_assessment = LeadQualificationAssessment(
                 org_id=org.id, workspace_id=hidden_workspace.id,
                 lead_id=hidden_lead.id, score=75, confidence_score=80,
                 recommendation="review_required",
                 score_components={"fit": 75, "confidence": 80},
-                research_record_ids=[hidden_research.id], created_by=founder.id,
+                created_by=founder.id,
             )
             db.add_all([granted_assessment, hidden_assessment])
+            db.flush()
+            granted_research_id = granted_research.id
+            db.add_all([
+                LeadQualificationEvidence(
+                    org_id=org.id, workspace_id=granted_workspace.id,
+                    lead_id=granted_lead.id, assessment_id=granted_assessment.id,
+                    research_record_id=granted_research.id, position=0,
+                ),
+                LeadQualificationEvidence(
+                    org_id=org.id, workspace_id=hidden_workspace.id,
+                    lead_id=hidden_lead.id, assessment_id=hidden_assessment.id,
+                    research_record_id=hidden_research.id, position=0,
+                ),
+            ])
             db.commit()
 
             granted_assessment_id = granted_assessment.id
@@ -133,6 +147,9 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
             assert db.query(LeadQualificationAssessment).filter_by(
                 id=hidden_assessment_id
             ).first() is None
+            visible_evidence = db.query(LeadQualificationEvidence).all()
+            assert len(visible_evidence) == 1
+            assert visible_evidence[0].assessment_id == granted_assessment_id
 
             # A valid lead in another workspace must still fail the RLS WITH CHECK.
             db.add(LeadQualificationAssessment(
@@ -140,7 +157,7 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 lead_id=hidden_lead_id, score=60, confidence_score=60,
                 recommendation="review_required",
                 score_components={"fit": 60, "confidence": 60},
-                research_record_ids=[], created_by=founder.id,
+                created_by=founder.id,
             ))
             with pytest.raises(DBAPIError):
                 db.flush()
@@ -203,6 +220,24 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 id=granted_assessment_id
             ).one()
             row.score = 99
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        with Admin() as db:
+            research = db.query(LeadResearchRecord).filter_by(
+                id=granted_research_id
+            ).one()
+            research.summary = "Attempt to rewrite immutable research evidence"
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        with Admin() as db:
+            research = db.query(LeadResearchRecord).filter_by(
+                id=granted_research_id
+            ).one()
+            db.delete(research)
             with pytest.raises(DBAPIError):
                 db.flush()
             db.rollback()

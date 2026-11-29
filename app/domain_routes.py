@@ -12,7 +12,7 @@ from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import Role, EvaluationRun, Workspace
 from app.audit import record_event
 from app.telephony.models import OutboxEvent
-from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, LeadQualificationAssessment, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
+from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, LeadQualificationAssessment, LeadQualificationEvidence, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
 from app.domain_schemas import (
     ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, LeadQualificationAssessmentCreate, LeadQualificationDecision, LeadQualificationAssessmentOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
     LeadStageUpdate, OpportunityCreate, OpportunityOut, OpportunityStageUpdate,
@@ -44,6 +44,26 @@ def _write_access(org_id: str, p: Principal, db: Session, workspace_id: str) -> 
     if role not in WRITERS and not has_founder_authority(db, org_id, p.user.id):
         require_role(role, WRITERS)
     _workspace(db, org_id, workspace_id)
+
+
+def _qualification_assessment_payload(db: Session, item: LeadQualificationAssessment) -> dict:
+    """Serialize assessment fields with ordered, relationally stored evidence IDs."""
+    payload = {
+        column.name: getattr(item, column.name)
+        for column in item.__table__.columns
+    }
+    payload["research_record_ids"] = [
+        row[0] for row in (
+            db.query(LeadQualificationEvidence.research_record_id)
+            .filter_by(
+                org_id=item.org_id, workspace_id=item.workspace_id,
+                assessment_id=item.id,
+            )
+            .order_by(LeadQualificationEvidence.position.asc())
+            .all()
+        )
+    ]
+    return payload
 
 
 def _event(db, org_id, actor_id, event_type, resource_type, resource_id, workspace_id, payload=None):
@@ -501,10 +521,17 @@ def create_lead_qualification_assessment(
             "fit_score": {"value": fit_score, "weight": 70},
             "confidence_score": {"value": confidence_score, "weight": 30},
         },
-        research_record_ids=list(body.research_record_ids),
         created_by=p.user.id,
     )
     db.add(item)
+    db.flush()
+    db.add_all([
+        LeadQualificationEvidence(
+            org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+            assessment_id=item.id, research_record_id=research_id, position=position,
+        )
+        for position, research_id in enumerate(body.research_record_ids)
+    ])
     db.flush()
     _event(db, org_id, p.user.id, "lead.qualification_assessed",
            "lead_qualification_assessment", item.id, body.workspace_id,
@@ -514,7 +541,7 @@ def create_lead_qualification_assessment(
             "research_record_count": len(records)})
     db.commit()
     db.refresh(item)
-    return item
+    return _qualification_assessment_payload(db, item)
 
 
 @router.get(
@@ -528,13 +555,14 @@ def list_lead_qualification_assessments(
     require_membership(org_id, p, db)
     _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
                    workspace_id=workspace_id, label="Lead")
-    return (
+    items = (
         db.query(LeadQualificationAssessment)
         .filter_by(org_id=org_id, workspace_id=workspace_id, lead_id=lead_id)
         .order_by(LeadQualificationAssessment.created_at.asc(),
                   LeadQualificationAssessment.id.asc())
         .all()
     )
+    return [_qualification_assessment_payload(db, item) for item in items]
 
 
 @router.post(
@@ -573,7 +601,7 @@ def decide_lead_qualification_assessment(
            {"decision": body.decision, "redaction_counts": redaction_counts})
     db.commit()
     db.refresh(item)
-    return item
+    return _qualification_assessment_payload(db, item)
 
 
 @router.get("/outreach-drafts", response_model=list[OutreachDraftOut])
