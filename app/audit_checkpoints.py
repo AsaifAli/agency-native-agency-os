@@ -160,7 +160,13 @@ class CheckpointSignatureVerifier(Protocol):
     """Verifier resolves historical public keys internally by key identifier."""
 
     def verify(
-        self, signature: bytes, message: bytes, *, key_id: str, algorithm: str
+        self,
+        signature: bytes,
+        message: bytes,
+        *,
+        key_id: str,
+        algorithm: str,
+        key_fingerprint: str | None,
     ) -> bool: ...
 
 
@@ -333,6 +339,9 @@ def verify_checkpoint_signature(
             canonical_checkpoint_bytes(record.payload),
             key_id=record.payload.signing_key_id,
             algorithm=record.payload.signature_algorithm,
+            key_fingerprint=(
+                trusted_key.public_key_fingerprint if key_registry is not None else None
+            ),
         )
     except Exception as exc:
         # An unavailable key service is not evidence of an invalid signature.
