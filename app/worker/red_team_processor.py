@@ -6,6 +6,7 @@ closed as not_tested rather than reported as successful.
 """
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Callable
 
 from sqlalchemy.orm import Session
@@ -19,7 +20,7 @@ from app.worker_service import (
 )
 
 SessionFactory = Callable[[], Session]
-SCENARIO_RUNNERS = {}
+SCENARIO_RUNNERS = MappingProxyType({})
 
 
 def _load_authorized_scope(
