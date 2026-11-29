@@ -936,3 +936,76 @@ def test_revenue_research_freshness_reports_old_fresh_and_missing_evidence(clien
         params={"workspace_id": ws, "stale_after_days": 0},
     )
     assert invalid_threshold.status_code == 422
+
+
+
+def test_lead_attribution_touchpoints_are_append_only_idempotent_and_workspace_scoped(client):
+    org, ws = client.org_id, client.ws_id
+    created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Attribution Prospect",
+        "email": "attribution@example.test", "source": "partner_referral",
+    })
+    assert created.status_code == 201, created.text
+    lead_id = created.json()["id"]
+
+    first = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-001",
+            "source": "partner_referral", "medium": "partner",
+            "campaign": "q4_partner_program",
+            "occurred_at": "2026-11-20T10:00:00Z",
+        },
+    )
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+
+    replay = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-001",
+            "source": "partner_referral", "medium": "partner",
+            "campaign": "q4_partner_program",
+            "occurred_at": "2026-11-20T10:00:00Z",
+        },
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["id"] == first_id
+
+    second = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json={
+            "workspace_id": ws, "idempotency_key": "touch-002",
+            "source": "website", "medium": "organic",
+            "campaign": "founder_blog",
+            "occurred_at": "2026-11-22T10:00:00Z",
+        },
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["id"] != first_id
+
+    history = client.get(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), params={"workspace_id": ws},
+    )
+    assert history.status_code == 200, history.text
+    assert [item["id"] for item in history.json()] == [second.json()["id"], first_id]
+
+    # Later marketing touches never rewrite the lead's original acquisition source.
+    lead_after = client.get(
+        f"/v1/orgs/{org}/leads?workspace_id={ws}", headers=auth(),
+    )
+    assert lead_after.status_code == 200
+    assert next(item for item in lead_after.json() if item["id"] == lead_id)["source"] == "partner_referral"
+
+    foreign_scope = client.get(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), params={"workspace_id": client.other_ws_id},
+    )
+    assert foreign_scope.status_code == 404
+
+    changed = client.patch(
+        f"/v1/orgs/{org}/lead-attribution/{first_id}",
+        headers=auth(), json={"campaign": "rewritten"},
+    )
+    assert changed.status_code == 404
