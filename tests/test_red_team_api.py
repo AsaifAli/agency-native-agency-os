@@ -256,7 +256,9 @@ def test_red_team_assessment_read_api_rejects_workspace_without_grant(red_team_c
         params={"workspace_id": "red-team-other-workspace"},
         headers=_headers(),
     )
-    assert response.status_code == 403, response.text
+    # The auth boundary deliberately returns a uniform 404 for a missing
+    # workspace grant to prevent workspace enumeration.
+    assert response.status_code == 404, response.text
 
 
 def test_red_team_assessment_detail_returns_only_its_persisted_attempts_and_findings(red_team_client):
