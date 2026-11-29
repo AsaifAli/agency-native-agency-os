@@ -13,6 +13,7 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     assert "POSTGRES_CHECKPOINT_PASSWORD" in bootstrap
     assert "agency_os_checkpoint_worker" in bootstrap
     assert "NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS" in bootstrap
+    assert "REVOKE USAGE ON SCHEMA public FROM PUBLIC" in bootstrap
     assert "REVOKE ALL ON SCHEMA public FROM agency_os_checkpoint_worker" in bootstrap
     assert "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agency_os_checkpoint_worker" in bootstrap
     assert "GRANT CONNECT ON DATABASE agency_os TO agency_os_checkpoint_worker" in bootstrap
