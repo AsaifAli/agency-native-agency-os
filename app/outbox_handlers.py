@@ -1,13 +1,56 @@
 """Explicit outbox handler registry.
 
-No external side-effect handlers are enabled by default. The n8n adapter is
-registered only when explicitly enabled and remains limited to one minimized
-website-lead event. n8n receives no direct database or OS mutation authority.
+External side-effect handlers remain disabled by default. The internal alert
+lifecycle sink only validates events whose alert and audit records were already
+committed in the OS transaction; it does not send notifications.
 """
 from app.config import settings
-from app.outbox_service import OutboxHandler
+from app.outbox_service import OutboxHandler, OutboxMessage
 
-OUTBOX_HANDLERS: dict[str, OutboxHandler] = {}
+
+_ALERT_KEYS = {
+    "pending_age_exceeded",
+    "expired_leases_detected",
+    "dead_letter_threshold_exceeded",
+    "exhausted_pending_detected",
+}
+
+
+def consume_internal_operational_alert_event(message: OutboxMessage) -> None:
+    """Acknowledge an already-persisted internal alert lifecycle event.
+
+    The alert row and tamper-evident audit event are committed before the
+    outbox event is enqueued. This handler has no external side effect, so
+    duplicate delivery is safe and does not create another notification.
+    """
+    payload = message.payload
+    if (
+        message.event_type != "operations.alert.lifecycle"
+        or message.schema_version != 1
+        or message.aggregate_type != "operational_alert"
+        or not message.org_id
+        or not message.workspace_id
+        or not isinstance(payload, dict)
+        or payload.get("alert_id") != message.aggregate_id
+        or payload.get("source") != "outbox"
+        or payload.get("alert_key") not in _ALERT_KEYS
+        or payload.get("transition") not in {"created", "reopened", "resolved"}
+        or payload.get("status") not in {"active", "resolved"}
+        or (
+            payload.get("transition") in {"created", "reopened"}
+            and payload.get("status") != "active"
+        )
+        or (
+            payload.get("transition") == "resolved"
+            and payload.get("status") != "resolved"
+        )
+    ):
+        raise ValueError("Invalid internal operational alert lifecycle event")
+
+
+OUTBOX_HANDLERS: dict[str, OutboxHandler] = {
+    "operations.alert.lifecycle": consume_internal_operational_alert_event,
+}
 
 if settings.n8n_webhook_enabled:
     from app.integrations.n8n_webhook import create_n8n_webhook_handler
