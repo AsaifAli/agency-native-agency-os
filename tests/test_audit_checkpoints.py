@@ -446,3 +446,22 @@ def test_store_rejects_new_checkpoint_below_latest_org_sequence():
         persist_checkpoint_idempotently(
             store, stale, FakeVerifier(b"unit-test-only-secret")
         )
+
+
+def test_monotonic_checkpoint_store_allows_sequence_gaps():
+    from app.audit_checkpoints import sign_checkpoint
+
+    store = MemoryCheckpointStore()
+    for sequence in (10, 25):
+        checkpoint_payload = payload(chain_sequence=sequence)
+        signature = sign_checkpoint(
+            checkpoint_payload, FakeSigner(b"unit-test-only-secret")
+        )
+        record = SignedAuditCheckpoint(
+            payload=checkpoint_payload,
+            signature=base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
+        )
+        assert persist_checkpoint_idempotently(
+            store, record, FakeVerifier(b"unit-test-only-secret")
+        ) == "created"
+    assert sorted(item.payload.chain_sequence for item in store.records.values()) == [10, 25]
