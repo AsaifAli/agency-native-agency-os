@@ -1009,3 +1009,56 @@ def test_lead_attribution_touchpoints_are_append_only_idempotent_and_workspace_s
         headers=auth(), json={"campaign": "rewritten"},
     )
     assert changed.status_code == 404
+
+
+
+def test_lead_attribution_conflicting_replay_is_rejected_and_urls_are_minimized(client):
+    org, ws = client.org_id, client.ws_id
+    created = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+        "workspace_id": ws, "company_name": "Attribution Replay Prospect",
+        "email": "replay@example.test", "source": "website",
+    })
+    assert created.status_code == 201, created.text
+    lead_id = created.json()["id"]
+
+    payload = {
+        "workspace_id": ws,
+        "idempotency_key": "touch-conflict-001",
+        "source": "website",
+        "medium": "organic",
+        "campaign": "launch",
+        "referrer_url": "https://example.test/ref?email=person@example.test&token=secret#private",
+        "landing_page_url": "https://example.test/pricing?utm_source=private#section",
+        "occurred_at": "2026-11-20T10:00:00Z",
+    }
+    first = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=payload,
+    )
+    assert first.status_code == 201, first.text
+    assert first.json()["referrer_url"] == "https://example.test/ref"
+    assert first.json()["landing_page_url"] == "https://example.test/pricing"
+
+    conflicting = {**payload, "campaign": "different-campaign"}
+    replay = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=conflicting,
+    )
+    assert replay.status_code == 409, replay.text
+
+    unsafe = {**payload, "idempotency_key": "touch-unsafe-001", "referrer_url": "http://example.test/ref"}
+    rejected = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=unsafe,
+    )
+    assert rejected.status_code == 422, rejected.text
+
+    credentialed = {
+        **payload, "idempotency_key": "touch-credentialed-001",
+        "referrer_url": "https://user:password@example.test/ref",
+    }
+    rejected_credentials = client.post(
+        f"/v1/orgs/{org}/leads/{lead_id}/attribution",
+        headers=auth(), json=credentialed,
+    )
+    assert rejected_credentials.status_code == 422, rejected_credentials.text
