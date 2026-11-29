@@ -15,7 +15,7 @@ def test_qualification_trigger_uses_scoped_founder_predicate_without_table_read(
     normalized = re.sub(r"\\s+", " ", source)
     assert "agency_os_private.user_has_founder_authority(NEW.org_id, actor_id) IS NOT TRUE" in normalized
     assert "SELECT 1 FROM public.founder_authorities" not in source
-    assert "ALTER FUNCTION agency_os_private.enforce_lead_qualification_decision() OWNER TO agency_os_migrator" in source
+    assert "ALTER FUNCTION agency_os_private.enforce_lead_qualification_decision() OWNER TO agency_os_migrator" in normalized
 
 
 def test_qualification_founder_predicate_migration_follows_current_schema_head():
