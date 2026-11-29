@@ -1612,7 +1612,7 @@ def test_retainer_period_usage_rollover_and_closed_period_guard(client):
 def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(client):
     org, ws = client.org_id, client.ws_id
     contract_id = _create_executed_contract(
-        client, "AG-2026-SUPPORT-SLA", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 8, "auto_renew": false},
+        client, "AG-2026-SUPPORT-SLA", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 8, "auto_renew": False},
     )
     created = client.post(
         f"/v1/orgs/{org}/operations/support-cases",
