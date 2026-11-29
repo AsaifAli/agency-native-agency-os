@@ -214,3 +214,26 @@ def test_artifact_cannot_be_available_when_scanner_evidence_is_null():
     finally:
         db.close()
         engine.dispose()
+
+
+
+def test_artifact_evidence_migration_rejects_null_scanner_evidence():
+    """The deployed PostgreSQL constraint must match the ORM's fail-closed rule."""
+    from pathlib import import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "ac3e7d9c1f52_artifact_scan_evidence.py"
+    ).read_text(encoding="utf-8")
+
+    constraint_start = migration.index(
+        '"ck_artifacts_available_requires_exact_scan_evidence"'
+    )
+    constraint = migration[constraint_start:]
+
+    assert "scanner_sha256 IS NOT NULL" in constraint
+    assert "scanner_byte_size IS NOT NULL" in constraint
+    assert "scanner_sha256 = sha256" in constraint
+    assert "scanner_byte_size = byte_size" in constraint
