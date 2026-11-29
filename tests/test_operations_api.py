@@ -2319,3 +2319,36 @@ def test_resolved_operational_alert_cannot_be_acknowledged(client):
         headers=headers(),
     )
     assert response.status_code == 409
+
+
+
+def test_organization_owner_without_founder_authority_cannot_read_operational_alerts(client):
+    db = client.session_factory()
+    try:
+        org_owner = User(
+            email="org-owner-without-founder@example.test",
+            display_name="Organization Owner",
+        )
+        db.add(org_owner)
+        db.flush()
+        db.add(Membership(
+            org_id=client.org_id,
+            user_id=org_owner.id,
+            role=Role.owner,
+        ))
+        db.add(WorkspaceGrant(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            user_id=org_owner.id,
+            granted_by=client.user_id,
+        ))
+        db.commit()
+        client.set_principal(org_owner)
+
+        response = client.get(
+            f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/operational-alerts",
+            headers=headers(),
+        )
+        assert response.status_code == 403
+    finally:
+        db.close()
