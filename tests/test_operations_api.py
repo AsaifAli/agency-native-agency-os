@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -784,6 +785,13 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     try:
         first_approval = db.query(Approval).filter_by(id=first_approval_id).one()
         assert first_approval.status == ApprovalStatus.rejected
+        rejection_event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="delivery.onboarding_activation_rejected",
+            aggregate_type="client_onboarding", aggregate_id=onboarding_id,
+        ).one()
+        assert rejection_event.status == "pending"
+        assert rejection_event.payload["approval_id"] == first_approval_id
     finally:
         db.close()
     second = client.post(
@@ -1989,3 +1997,53 @@ def test_support_mutations_persist_outbox_events_with_business_changes(client):
         assert all(event.idempotency_key for event in events)
     finally:
         db.close()
+
+def test_onboarding_checklist_evidence_is_sanitized_and_emits_outbox_event(client):
+    contract_id = _create_executed_contract(client, "AG-2026-ONBOARDING-PRIVACY")
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/operations/onboardings",
+        headers=headers(), json={"workspace_id": client.ws_id, "contract_id": contract_id},
+    )
+    assert created.status_code == 201, created.text
+    onboarding_id = created.json()["id"]
+    checklist = client.get(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist",
+        headers=headers(),
+    )
+    assert checklist.status_code == 200
+    item = checklist.json()[0]
+
+    secret = "sk-ant-api-1234567890abcdefghijkl"
+    blocked = client.patch(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist/{item['id']}",
+        headers=headers(),
+        json={"status": "completed", "note": f"Credentials supplied: {secret}"},
+    )
+    assert blocked.status_code == 422
+    assert secret not in blocked.text
+
+    updated = client.patch(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist/{item['id']}",
+        headers=headers(),
+        json={"status": "completed", "note": "Confirmed with client contact jane.doe@example.com."},
+    )
+    assert updated.status_code == 200, updated.text
+    assert "jane.doe@example.com" not in updated.json()["completion_note"]
+
+    db = client.session_factory()
+    try:
+        event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="delivery.onboarding_checklist_updated",
+            aggregate_type="onboarding_checklist_item", aggregate_id=item["id"],
+        ).one()
+        assert event.status == "pending"
+        assert "jane.doe@example.com" not in str(event.payload)
+    finally:
+        db.close()
+
+
+def test_onboarding_rejection_frontend_sends_workspace_scope():
+    source = (Path(__file__).parents[1] / "frontend/app/onboardings/page.tsx").read_text()
+    assert "reject-activation?workspace_id=${encodeURIComponent(workspace)}" in source
+
