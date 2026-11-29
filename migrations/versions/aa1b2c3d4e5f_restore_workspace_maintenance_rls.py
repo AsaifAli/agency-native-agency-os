@@ -145,6 +145,34 @@ def upgrade() -> None:
         f"FOR SELECT USING ({workspace_select_predicate()})"
     )
 
+    # Organization metadata is visible to maintenance only when its exact
+    # workspace capability resolves at least one workspace in that org.
+    op.execute("DROP POLICY IF EXISTS tenant_isolation ON public.organizations")
+    org_predicate = """(
+        agency_os_private.user_has_org_access(
+            id, nullif(current_setting('agency_os.user_id', true), '')
+        )
+        OR (
+            session_user <> 'agency_os_worker'
+            AND id = nullif(current_setting('agency_os.machine_org_id', true), '')
+        )
+        OR (
+            session_user = 'agency_os_worker'
+            AND EXISTS (
+                SELECT 1 FROM public.workspaces AS w
+                WHERE w.org_id = organizations.id
+                  AND (
+                    agency_os_private.worker_has_execution_context(w.org_id, w.id, NULL)
+                    OR agency_os_private.worker_has_workspace_context(w.org_id, w.id)
+                  )
+            )
+        )
+    )"""
+    op.execute(
+        "CREATE POLICY tenant_isolation ON public.organizations "
+        f"USING ({org_predicate}) WITH CHECK ({org_predicate})"
+    )
+
 
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
