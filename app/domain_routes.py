@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import Numeric, cast, func, select
 from sqlalchemy.orm import Session
 
@@ -12,9 +12,9 @@ from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import Role, EvaluationRun, Workspace
 from app.audit import record_event
 from app.telephony.models import OutboxEvent
-from app.domain_models import Client, Contact, ContactActivity, Lead, LeadResearchRecord, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
+from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
 from app.domain_schemas import (
-    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadResearchCreate, LeadResearchOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
+    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
     LeadStageUpdate, OpportunityCreate, OpportunityOut, OpportunityStageUpdate,
     ProjectCreate, ProjectOut, ProjectStatusUpdate, MilestoneCreate,
     MilestoneOut, MilestoneStatusUpdate, ProjectOutcomeCreate, ProjectOutcomeOut,
@@ -259,6 +259,104 @@ def create_lead(
     db.flush()
     _event(db, org_id, p.user.id, "lead.created", "lead", item.id,
            body.workspace_id, {"source": item.source, "stage": item.stage})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+def _safe_attribution_url(value: str) -> str:
+    if not value.strip():
+        return ""
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("unsafe URL")
+        # Query strings and fragments can contain personal data or tracking tokens.
+        normalized = f"https://{parsed.netloc}{parsed.path or '/'}"
+        if len(normalized) > 500:
+            raise ValueError("URL too long after normalization")
+        return normalized
+    except ValueError as exc:
+        raise HTTPException(422, "Attribution URLs must be valid HTTPS URLs without credentials") from exc
+
+
+@router.get("/leads/{lead_id}/attribution", response_model=list[LeadAttributionOut])
+def list_lead_attribution(
+    org_id: str, lead_id: str,
+    workspace_id: str = Query(min_length=1),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _workspace(db, org_id, workspace_id)
+    _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
+                   workspace_id=workspace_id, label="Lead")
+    return (db.query(LeadAttributionTouchpoint).filter_by(
+        org_id=org_id, workspace_id=workspace_id, lead_id=lead_id,
+    ).order_by(
+        LeadAttributionTouchpoint.occurred_at.desc(),
+        LeadAttributionTouchpoint.created_at.desc(),
+    ).limit(limit).all())
+
+
+@router.post(
+    "/leads/{lead_id}/attribution",
+    response_model=LeadAttributionOut,
+    status_code=201,
+)
+def create_lead_attribution(
+    org_id: str, lead_id: str, body: LeadAttributionCreate,
+    response: Response,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write_access(org_id, p, db, body.workspace_id)
+    lead = _scoped_parent(
+        db, Lead, object_id=lead_id, org_id=org_id,
+        workspace_id=body.workspace_id, label="Lead",
+    )
+    # Lock the parent so concurrent submissions for this lead serialize before
+    # checking the idempotency key and inserting the immutable touchpoint.
+    lead = db.query(Lead).filter_by(
+        id=lead_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().one()
+    existing = db.query(LeadAttributionTouchpoint).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead_id,
+        idempotency_key=body.idempotency_key,
+    ).first()
+    occurred_at = body.occurred_at or datetime.now(timezone.utc)
+    if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+        raise HTTPException(422, "Attribution timestamps must include a timezone")
+    if occurred_at > datetime.now(timezone.utc):
+        raise HTTPException(422, "Attribution timestamps cannot be future-dated")
+    source = body.source.strip()
+    medium = body.medium.strip()
+    campaign = body.campaign.strip()
+    campaign_id = body.campaign_id.strip()
+    referrer_url = _safe_attribution_url(body.referrer_url)
+    landing_page_url = _safe_attribution_url(body.landing_page_url)
+    values = {
+        "source": source, "medium": medium, "campaign": campaign,
+        "campaign_id": campaign_id, "referrer_url": referrer_url,
+        "landing_page_url": landing_page_url, "occurred_at": occurred_at,
+    }
+    if existing is not None:
+        if any(getattr(existing, key) != value for key, value in values.items()):
+            raise HTTPException(409, "Idempotency key was already used for a different attribution touchpoint")
+        response.status_code = 200
+        return existing
+
+    item = LeadAttributionTouchpoint(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+        idempotency_key=body.idempotency_key, created_by=p.user.id, **values,
+    )
+    db.add(item)
+    db.flush()
+    _event(
+        db, org_id, p.user.id, "lead.attribution_recorded",
+        "lead_attribution_touchpoint", item.id, body.workspace_id,
+        {"lead_id": lead.id, "source": source, "medium": medium,
+         "campaign": campaign, "campaign_id": campaign_id},
+    )
     db.commit()
     db.refresh(item)
     return item
