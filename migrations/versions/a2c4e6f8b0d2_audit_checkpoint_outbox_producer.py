@@ -40,7 +40,7 @@ def upgrade() -> None:
             'audit_chain',
             head.org_id,
             'audit-checkpoint:v1:' || head.org_id || ':' ||
-                head.last_sequence::text || ':1',
+                head.last_sequence::text || chr(58) || '1',
             pg_catalog.jsonb_build_object(
                 'organization_id', head.org_id,
                 'chain_sequence', head.last_sequence
@@ -80,7 +80,7 @@ def upgrade() -> None:
                 'audit_chain',
                 NEW.org_id,
                 'audit-checkpoint:v1:' || NEW.org_id || ':' ||
-                    NEW.chain_sequence::text || ':1',
+                    NEW.chain_sequence::text || chr(58) || '1',
                 pg_catalog.jsonb_build_object(
                     'organization_id', NEW.org_id,
                     'chain_sequence', NEW.chain_sequence
