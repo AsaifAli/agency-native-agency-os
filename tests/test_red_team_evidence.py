@@ -276,3 +276,33 @@ def test_evidence_writer_deletes_exact_object_when_readback_verification_fails()
 
     assert len(storage.deleted_versions) == 1
     assert storage._objects == {}
+
+
+def test_evidence_writer_deletes_exact_object_when_readback_bytes_mismatch():
+    class MismatchedReadbackStorage(InMemoryPrivateObjectStorage):
+        def __init__(self):
+            super().__init__()
+            self.deleted_versions = []
+
+        def read_private(self, **kwargs):
+            super().read_private(**kwargs)
+            return b"tampered-readback"
+
+        def delete_private(self, **kwargs):
+            self.deleted_versions.append(kwargs["object_version"])
+            return super().delete_private(**kwargs)
+
+    storage = MismatchedReadbackStorage()
+    with pytest.raises(RedTeamEvidenceError, match="integrity verification"):
+        write_red_team_evidence(
+            storage,
+            org_id="org-1", workspace_id="workspace-1",
+            assessment_id="00000000-0000-4000-8000-000000000001",
+            attempt_id="00000000-0000-4000-8000-000000000002",
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            data_class="synthetic",
+            evidence={"verified": True},
+        )
+
+    assert len(storage.deleted_versions) == 1
+    assert storage._objects == {}
