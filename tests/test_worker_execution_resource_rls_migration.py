@@ -34,8 +34,7 @@ def test_execution_bound_workforce_and_delegation_rows_remain_available():
 
     delegations = migration.worker_workspace_predicate("delegations")
     assert "delegations.child_task_id" in delegations
-    assert "e.task_id IN (" in delegations
-    assert "delegations.child_task_id" in delegations
+    assert "e.task_id = delegations.child_task_id" in delegations
 
     drafts = migration.worker_workspace_predicate("orchestration_plan_drafts")
     assert "execution_id" in drafts
