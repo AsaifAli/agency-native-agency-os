@@ -39,6 +39,20 @@ def _call(db: Session, org_id: str, call_id: str):
     return item
 
 
+def _require_recording_consent(item: CallSession):
+    if (
+        item.recording_consent != "granted"
+        or not item.recording_consent_source
+        or not item.recording_consent_evidence_reference
+        or item.recording_consent_recorded_at is None
+        or item.recording_consent_recorded_by is None
+    ):
+        raise HTTPException(
+            403,
+            "Transcript access blocked: auditable recording consent is not currently granted",
+        )
+
+
 def _outbox(db, org_id, workspace_id, event_type, aggregate_id, payload, key_suffix="created"):
     db.add(OutboxEvent(
         org_id=org_id, workspace_id=workspace_id, event_type=event_type,
@@ -216,17 +230,7 @@ def add_transcript(org_id: str, call_id: str, body: TranscriptCreate,
                    db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     item = _call(db, org_id, call_id)
     _write(db, org_id, item.workspace_id, p)
-    if (
-        item.recording_consent != "granted"
-        or not item.recording_consent_source
-        or not item.recording_consent_evidence_reference
-        or item.recording_consent_recorded_at is None
-        or item.recording_consent_recorded_by is None
-    ):
-        raise HTTPException(
-            403,
-            "Transcript ingestion blocked: auditable recording consent is not currently granted",
-        )
+    _require_recording_consent(item)
     transcript = CallTranscript(
         org_id=org_id, workspace_id=item.workspace_id, call_id=item.id,
         transcript_text=body.transcript_text, language=body.language,
@@ -249,6 +253,7 @@ def list_transcripts(org_id: str, call_id: str,
     item = _call(db, org_id, call_id)
     require_membership(org_id, p, db)
     _scope(db, org_id, item.workspace_id)
+    _require_recording_consent(item)
     return db.query(CallTranscript).filter_by(
         org_id=org_id, workspace_id=item.workspace_id, call_id=item.id
     ).order_by(CallTranscript.created_at.asc()).all()
