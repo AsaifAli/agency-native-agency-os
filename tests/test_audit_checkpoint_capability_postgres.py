@@ -249,6 +249,155 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
 
 
 
+
+def test_checkpoint_completion_publishes_only_the_active_event_and_invalidates_capability():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    token = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+
+        with checkpoint.begin() as connection:
+            completed = connection.execute(text("""
+                SELECT agency_os_checkpoint.complete_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation
+                )
+            """), {
+                "event_id": event_id,
+                "token_hash": hashlib.sha256(token).digest(),
+                "worker_id": worker_id,
+                "generation": claim["lease_generation"],
+            }).scalar_one()
+        assert completed is True
+
+        with admin.connect() as connection:
+            event = connection.execute(text("""
+                SELECT status, claimed_by, lease_expires_at, published_at
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+            capability = connection.execute(text("""
+                SELECT invalidated_at, completed_at
+                  FROM agency_os_private.audit_checkpoint_capabilities
+                 WHERE event_id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+        assert event["status"] == "published"
+        assert event["claimed_by"] is None
+        assert event["lease_expires_at"] is None
+        assert event["published_at"] is not None
+        assert capability["invalidated_at"] is not None
+        assert capability["completed_at"] is not None
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+def test_checkpoint_failure_requeues_with_bounded_backoff_and_safe_error_code():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    token = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+
+        with checkpoint.begin() as connection:
+            state = connection.execute(text("""
+                SELECT agency_os_checkpoint.fail_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation,
+                    'provider_timeout', 2, 30
+                )
+            """), {
+                "event_id": event_id,
+                "token_hash": hashlib.sha256(token).digest(),
+                "worker_id": worker_id,
+                "generation": claim["lease_generation"],
+            }).scalar_one()
+        assert state == "pending"
+
+        with admin.connect() as connection:
+            event = connection.execute(text("""
+                SELECT status, attempts, claimed_by, lease_expires_at,
+                       available_at, last_error
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+            capability = connection.execute(text("""
+                SELECT invalidated_at, completed_at
+                  FROM agency_os_private.audit_checkpoint_capabilities
+                 WHERE event_id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+        assert event["status"] == "pending"
+        assert event["attempts"] == 1
+        assert event["claimed_by"] is None
+        assert event["lease_expires_at"] is None
+        assert event["available_at"] > datetime.now(timezone.utc)
+        assert event["last_error"] == "CheckpointDeliveryError: provider_timeout"
+        assert capability["invalidated_at"] is not None
+        assert capability["completed_at"] is None
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+def test_checkpoint_failure_dead_letters_after_attempt_budget_is_exhausted():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    token = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        with admin.begin() as connection:
+            connection.execute(text("""
+                UPDATE public.outbox_events
+                   SET attempts = max_attempts
+                 WHERE id = :event_id
+            """), {"event_id": event_id})
+
+        with checkpoint.begin() as connection:
+            state = connection.execute(text("""
+                SELECT agency_os_checkpoint.fail_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation,
+                    'provider_permanent_failure', 2, 30
+                )
+            """), {
+                "event_id": event_id,
+                "token_hash": hashlib.sha256(token).digest(),
+                "worker_id": worker_id,
+                "generation": claim["lease_generation"],
+            }).scalar_one()
+        assert state == "dead_letter"
+
+        with admin.connect() as connection:
+            event = connection.execute(text("""
+                SELECT status, claimed_by, lease_expires_at
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+        assert event["status"] == "dead_letter"
+        assert event["claimed_by"] is None
+        assert event["lease_expires_at"] is None
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+
 def test_concurrent_checkpoint_claims_never_issue_the_same_event_twice():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
