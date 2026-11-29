@@ -2060,9 +2060,13 @@ def test_onboarding_models_declare_composite_parent_scope_constraints():
     onboarding_constraints = {constraint.name for constraint in ClientOnboarding.__table__.constraints}
     assert "uq_client_onboardings_scope_id" in onboarding_constraints
     assert "fk_onboardings_client_scope" in onboarding_constraints
-    assert "fk_onboardings_contract_scope" in onboarding_constraints
+    assert "fk_onboardings_contract_client_scope" in onboarding_constraints
     assert "fk_onboardings_project_scope" in onboarding_constraints
     assert "fk_onboardings_approval_scope" in onboarding_constraints
+
+    contract_constraints = {constraint.name for constraint in ContractRecord.__table__.constraints}
+    assert "fk_contract_records_client_scope" in contract_constraints
+    assert "uq_contract_records_scope_client" in contract_constraints
 
     checklist_constraints = {constraint.name for constraint in OnboardingChecklistItem.__table__.constraints}
     assert "uq_onboarding_checklist_scope_id" in checklist_constraints
