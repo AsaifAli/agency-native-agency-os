@@ -520,6 +520,15 @@ class OperationalAlert(Base):
             name="ck_operational_alert_status",
         ),
         CheckConstraint(
+            "status != 'acknowledged' OR (acknowledged_by_user_id IS NOT NULL AND acknowledged_at IS NOT NULL)",
+            name="ck_operational_alert_acknowledgement_evidence",
+        ),
+        CheckConstraint(
+            "(status = 'resolved' AND resolved_at IS NOT NULL) OR "
+            "(status IN ('active','acknowledged') AND resolved_at IS NULL)",
+            name="ck_operational_alert_resolution_timestamp",
+        ),
+        CheckConstraint(
             "occurrence_count >= 1",
             name="ck_operational_alert_occurrence_count",
         ),
