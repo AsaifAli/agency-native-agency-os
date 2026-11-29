@@ -81,7 +81,7 @@ export async function api<T>(path:string, init:RequestInit={}):Promise<T>{
 }
 export type Workspace={id:string;org_id:string;name:string;created_at:string};
 export type Agent={id:string;workspace_id:string;name:string;department:string;runtime:string;data_class:string;enabled:boolean};
-export type Task={id:string;workspace_id:string;title:string;description:string;status:string;created_at:string};
+export type Task={id:string;workspace_id:string;title:string;description:string;status:string;milestone_id?:string|null;created_at:string};
 export type AuditEvent={id:string;event_type:string;resource_type:string;resource_id:string;payload:Record<string,unknown>;created_at:string};
 
 export type OutboxSummary = {

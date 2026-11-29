@@ -1249,3 +1249,7 @@ from app.revenue_research_routes import router as revenue_research_router
 from app.outbox_observability_routes import router as outbox_observability_router
 app.include_router(revenue_research_router)
 app.include_router(outbox_observability_router)
+
+# Workspace-scoped QA defect lifecycle and audit-backed retesting.
+from app.qa_routes import router as qa_router
+app.include_router(qa_router)

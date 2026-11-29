@@ -266,6 +266,12 @@ class Task(Base):
     __table_args__ = (
         Index("uq_task_scope_id", "org_id", "workspace_id", "id", unique=True),
         Index("ix_task_org_workspace_status", "org_id", "workspace_id", "status"),
+        Index("ix_task_org_workspace_milestone", "org_id", "workspace_id", "milestone_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "milestone_id"],
+            ["milestones.org_id", "milestones.workspace_id", "milestones.id"],
+            ondelete="RESTRICT", name="fk_tasks_milestone_scope",
+        ),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True, nullable=False)
@@ -273,6 +279,7 @@ class Task(Base):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(40), default="queued")
+    milestone_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
