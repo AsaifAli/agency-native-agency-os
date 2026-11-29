@@ -9,7 +9,10 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.audit import record_event
+from app.models import AuditEvent
 from app.operations_models import OperationalAlert
+from app.telephony.models import OutboxEvent
 
 
 ALERT_KEYS = frozenset({
@@ -93,11 +96,12 @@ def sync_outbox_alerts(
     )
     by_key = {row.alert_key: row for row in rows}
     result = {"created": 0, "updated": 0, "resolved": 0}
+    transitions: list[tuple[OperationalAlert, str]] = []
 
     for key in sorted(observed):
         row = by_key.get(key)
         if row is None:
-            db.add(OperationalAlert(
+            row = OperationalAlert(
                 org_id=org_id,
                 workspace_id=workspace_id,
                 source="outbox",
@@ -108,8 +112,10 @@ def sync_outbox_alerts(
                 occurrence_count=1,
                 first_observed_at=current,
                 last_observed_at=current,
-            ))
+            )
+            db.add(row)
             result["created"] += 1
+            transitions.append((row, "created"))
             continue
 
         row.facts = dict(facts)
@@ -117,9 +123,8 @@ def sync_outbox_alerts(
         row.occurrence_count += 1
         if row.status == "resolved":
             row.status = "active"
-            row.acknowledged_by_user_id = None
-            row.acknowledged_at = None
             row.resolved_at = None
+            transitions.append((row, "reopened"))
         result["updated"] += 1
 
     for key, row in by_key.items():
@@ -127,6 +132,40 @@ def sync_outbox_alerts(
             row.status = "resolved"
             row.resolved_at = current
             result["resolved"] += 1
+            transitions.append((row, "resolved"))
 
+    db.flush()
+    for row, transition in transitions:
+        status = row.status
+        payload = {
+            "source": "outbox",
+            "alert_key": row.alert_key,
+            "status": status,
+            "transition": transition,
+        }
+        record_event(
+            db,
+            org_id,
+            None,
+            f"operations.alert.{transition}",
+            "operational_alert",
+            row.id,
+            workspace_id=workspace_id,
+            payload=payload,
+        )
+        db.add(OutboxEvent(
+            org_id=org_id,
+            workspace_id=workspace_id,
+            event_type="operations.alert.lifecycle",
+            schema_version=1,
+            aggregate_type="operational_alert",
+            aggregate_id=row.id,
+            idempotency_key=f"operational-alert:{row.id}:{transition}:{current.isoformat()}",
+            payload={"alert_id": row.id, **payload},
+            status="pending",
+            attempts=0,
+            max_attempts=8,
+            available_at=current,
+        ))
     db.flush()
     return result
