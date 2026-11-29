@@ -224,7 +224,7 @@ def test_checkpoint_chain_verification_rejects_wrong_organization():
         organization_id="org-synthetic-999",
         database_head_sequence=42,
         database_hash_at_checkpoint="a" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "organization_mismatch"
     assert result.checkpoint_matches is False
@@ -238,7 +238,7 @@ def test_checkpoint_chain_verification_detects_database_rollback():
         organization_id="org-synthetic-001",
         database_head_sequence=41,
         database_hash_at_checkpoint="a" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "database_rollback"
     assert result.checkpoint_matches is False
@@ -252,7 +252,7 @@ def test_checkpoint_chain_verification_detects_exact_sequence_hash_mismatch():
         organization_id="org-synthetic-001",
         database_head_sequence=42,
         database_hash_at_checkpoint="b" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "chain_hash_mismatch"
     assert result.checkpoint_matches is False
@@ -266,7 +266,7 @@ def test_checkpoint_chain_verification_marks_newer_database_head_as_historical()
         organization_id="org-synthetic-001",
         database_head_sequence=57,
         database_hash_at_checkpoint="a" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "verified_historical"
     assert result.checkpoint_matches is True
@@ -282,7 +282,7 @@ def test_checkpoint_chain_verification_requires_signature_before_chain_match():
         organization_id="org-synthetic-001",
         database_head_sequence=42,
         database_hash_at_checkpoint="a" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "invalid_signature"
     assert result.checkpoint_matches is False
@@ -296,7 +296,7 @@ def test_checkpoint_chain_verification_reports_current_head_only_when_exactly_an
         organization_id="org-synthetic-001",
         database_head_sequence=42,
         database_hash_at_checkpoint="a" * 64,
-        chain_serialization_version=1,
+        database_serialization_version=1,
     )
     assert result.status == "verified_current"
     assert result.latest_head_checkpointed is True
