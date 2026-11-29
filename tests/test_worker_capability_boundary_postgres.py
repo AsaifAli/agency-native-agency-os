@@ -666,6 +666,8 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             # The worker may create a session only for the active execution's
             # agent identity; a different same-workspace session stays hidden.
             execution_row = db.query(Execution).filter_by(id=execution_id).one()
+            execution_row.status = ExecutionStatus.RUNNING
+            db.flush()
             current_session = AgentSession(
                 org_id=capability.org_id, workspace_id=capability.workspace_id,
                 machine_identity_id=identity_a_id,
@@ -677,6 +679,65 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             db.flush()
             execution_row.machine_session_id = current_session.id
             db.flush()
+
+            # Credential hashes are insert-only for the worker. The definer
+            # helper may verify the exact credential/session/execution link
+            # without granting the worker SELECT access to credential rows.
+            credential_id = str(uuid.uuid4())
+            token_hash = hashlib.sha256(
+                f"worker-boundary:{suffix}:{credential_id}".encode()
+            ).hexdigest()
+            db.execute(text("""
+                INSERT INTO public.machine_session_credentials
+                    (id, org_id, workspace_id, machine_identity_id, session_id,
+                     token_hash, token_prefix, credential_version, expires_at, created_at)
+                VALUES
+                    (:id, :org_id, :workspace_id, :identity_id, :session_id,
+                     :token_hash, :token_prefix, 1, now() + interval '10 minutes', now())
+            """), {
+                "id": credential_id, "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id, "identity_id": identity_a_id,
+                "session_id": current_session.id, "token_hash": token_hash,
+                "token_prefix": f"mcp-{suffix[:8]}",
+            })
+            credential_context = db.execute(text("""
+                SELECT agency_os_private.worker_has_mcp_credential_context(
+                    :org_id, :workspace_id, :credential_id
+                )
+            """), {
+                "org_id": capability.org_id, "workspace_id": capability.workspace_id,
+                "credential_id": credential_id,
+            }).scalar_one()
+            assert credential_context is True
+            db.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, :workspace_id, NULL, 'test.worker.credential_audit',
+                     'machine_session_credential', :resource_id,
+                     CAST(:payload AS json), now())
+            """), {
+                "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id, "resource_id": credential_id,
+                "payload": '{"synthetic": true}',
+            })
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.audit_events
+                            (id, org_id, workspace_id, actor_user_id, event_type,
+                             resource_type, resource_id, payload, created_at)
+                        VALUES
+                            (:id, :org_id, :workspace_id, NULL, 'test.worker.fake_credential_audit',
+                             'machine_session_credential', :resource_id,
+                             CAST(:payload AS json), now())
+                    """), {
+                        "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                        "workspace_id": capability.workspace_id,
+                        "resource_id": str(uuid.uuid4()),
+                        "payload": '{"synthetic": true}',
+                    })
 
             # A second active session cannot be inserted for the same execution.
             with pytest.raises(DBAPIError):
