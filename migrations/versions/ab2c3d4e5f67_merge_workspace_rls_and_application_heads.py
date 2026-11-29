@@ -1,16 +1,13 @@
-"""Merge the workspace-maintenance RLS restoration with the application head.
+"""Finalize the workspace-maintenance RLS restoration migration chain.
 
-The restoration is intentionally a forward-only migration on the existing
-worker-capability ancestry. This no-op merge preserves the existing main
-application head while ensuring fresh installs and upgrades have one target.
+The restoration now descends from the complete application schema head, so all
+tables referenced by its policies exist before it runs. This no-op successor
+keeps the restoration release boundary explicit without creating another head.
 """
 from typing import Sequence, Union
 
 revision: str = "ab2c3d4e5f67"
-down_revision: Union[str, Sequence[str], None] = (
-    "ab1c2d3e4f56",
-    "c1d2e3f4a5b6",
-)
+down_revision: Union[str, Sequence[str], None] = "ab1c2d3e4f56"
 branch_labels = None
 depends_on = None
 
@@ -21,7 +18,6 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     raise RuntimeError(
-        "Unsafe downgrade refused: splitting the workspace-maintenance RLS "
-        "restoration from the application migration history would restore "
-        "multiple Alembic heads."
+        "Unsafe downgrade refused: removing the workspace-maintenance RLS "
+        "release boundary would reintroduce the execution/maintenance policy gap."
     )
