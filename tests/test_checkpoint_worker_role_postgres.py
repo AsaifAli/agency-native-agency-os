@@ -7,6 +7,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
+from app.audit_checkpoint_database import verify_checkpoint_worker_database_role
+
 
 CHECKPOINT_URL = os.getenv("AGENCY_OS_TEST_CHECKPOINT_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
@@ -85,6 +87,7 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                  WHERE schema.nspname = 'agency_os_checkpoint'
             """)).mappings().all()
             assert len(function_security) == 7
+            verify_checkpoint_worker_database_role(engine)
             assert all(row["prosecdef"] for row in function_security)
             assert all(row["owner"] == "agency_os_migrator" for row in function_security)
             assert all(
