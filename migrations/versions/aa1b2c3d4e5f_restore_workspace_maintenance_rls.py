@@ -482,7 +482,7 @@ def upgrade() -> None:
                 "AND machine_identity_id = nullif(current_setting('agency_os.machine_identity_lookup_id', true), '') "
                 "AND status = 'pending_review' AND promoted_lead_id IS NULL "
                 "AND EXISTS (SELECT 1 FROM public.machine_identities AS mi "
-                "WHERE mi.id = machine_identity_id "
+                "WHERE mi.id = lead_research_drafts.machine_identity_id "
                 "AND mi.revoked_at IS NULL AND mi.expires_at > clock_timestamp() "
                 "AND mi.scopes::jsonb @> '[\"tools:invoke\", \"tool:revenue.lead.research.capture\"]'::jsonb "
                 "AND mi.allowed_data_classes::jsonb @> '[\"public\"]'::jsonb))",
