@@ -1158,6 +1158,10 @@ def reject_onboarding_activation(
     item.approval_id = None
     _event(db, org_id, p.user.id, "delivery.onboarding_activation_rejected", "client_onboarding", item.id,
            item.workspace_id, {"approval_id": approval.id, "note": body.note})
+    _outbox(
+        db, org_id, item.workspace_id, "delivery.onboarding_activation_rejected",
+        "client_onboarding", item.id, {"approval_id": approval.id}, key_suffix=approval.id,
+    )
     db.commit()
     db.refresh(item)
     return item
