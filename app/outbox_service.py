@@ -424,9 +424,15 @@ def summarize_outbox(
         if status in counts:
             counts[status] = int(count)
 
+    # Only events eligible for delivery can be overdue. A pending event
+    # whose retry backoff has not elapsed is scheduled work, not a backlog alert.
     oldest_pending = (
         db.query(func.min(OutboxEvent.created_at))
-        .filter(*scope, OutboxEvent.status == "pending")
+        .filter(
+            *scope,
+            OutboxEvent.status == "pending",
+            OutboxEvent.available_at <= now,
+        )
         .scalar()
     )
     expired_leases = (
