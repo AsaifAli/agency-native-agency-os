@@ -310,3 +310,39 @@ def test_red_team_assessment_detail_returns_only_its_persisted_attempts_and_find
     assert payload["attempts"][0]["status"] == "failed"
     assert len(payload["findings"]) == 1
     assert payload["findings"][0]["finding_key"] == "prompt-injection-001"
+
+
+def test_workspace_viewer_can_list_assessments_but_cannot_read_findings_or_evidence(red_team_client):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+
+    db = red_team_client.session_factory()
+    try:
+        membership = db.query(Membership).filter_by(
+            org_id=red_team_client.org_id,
+            user_id=red_team_client.user_id,
+        ).one()
+        membership.role = Role.viewer
+        db.query(FounderAuthority).filter_by(
+            org_id=red_team_client.org_id,
+            user_id=red_team_client.user_id,
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+    listing = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert listing.status_code == 200, listing.text
+    assert [item["id"] for item in listing.json()] == [assessment_id]
+
+    detail = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert detail.status_code == 403, detail.text
