@@ -84,6 +84,7 @@ def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
     assert red_team_processor.process_one_red_team_attempt(
         session_factory=lambda: FakeSession(_assessment()),
         worker_id="worker-1", lease_seconds=120,
+        evidence_storage=InMemoryPrivateObjectStorage(),
     ) is False
     complete.assert_not_called()
 
@@ -109,6 +110,7 @@ def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
     with pytest.raises(RuntimeError, match="scope does not match"):
         red_team_processor.process_one_red_team_attempt(
             session_factory=factory, worker_id="worker-1", lease_seconds=120,
+            evidence_storage=InMemoryPrivateObjectStorage(),
         )
     complete.assert_not_called()
 
