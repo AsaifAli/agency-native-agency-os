@@ -329,7 +329,18 @@ def worker_agent_session_check_predicate() -> str:
                   AND mi.subject_id = e.agent_id
                   AND mi.revoked_at IS NULL
                   AND mi.expires_at > clock_timestamp()
-                  AND (e.machine_session_id IS NULL OR e.machine_session_id = agent_sessions.id)
+                  AND (
+                      e.machine_session_id IS NULL
+                      OR e.machine_session_id = agent_sessions.id
+                      OR EXISTS (
+                          SELECT 1 FROM public.agent_sessions AS previous
+                          WHERE previous.id = e.machine_session_id
+                            AND previous.org_id = e.org_id
+                            AND previous.workspace_id = e.workspace_id
+                            AND previous.machine_identity_id = mi.id
+                            AND previous.status IN ('expired', 'cancelled', 'closed')
+                      )
+                  )
                   AND agency_os_private.worker_has_execution_context(
                       e.org_id, e.workspace_id, e.id
                   )
@@ -354,6 +365,17 @@ def worker_agent_session_insert_predicate() -> str:
               AND mi.subject_id = e.agent_id
               AND mi.revoked_at IS NULL
               AND mi.expires_at > clock_timestamp()
+              AND (
+                  e.machine_session_id IS NULL
+                  OR EXISTS (
+                      SELECT 1 FROM public.agent_sessions AS previous
+                      WHERE previous.id = e.machine_session_id
+                        AND previous.org_id = e.org_id
+                        AND previous.workspace_id = e.workspace_id
+                        AND previous.machine_identity_id = mi.id
+                        AND previous.status IN ('expired', 'cancelled', 'closed')
+                  )
+              )
               AND agency_os_private.worker_has_execution_context(
                   e.org_id, e.workspace_id, e.id
               )
