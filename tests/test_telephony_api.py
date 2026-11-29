@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -52,7 +52,7 @@ def client():
     tc = TestClient(app); tc.org_id = org.id; tc.ws_id = ws.id
     tc.lead_id = lead.id; tc.foreign_lead_id = foreign_lead.id
     tc.contact_id = contact.id; tc.unconsented_contact_id = unconsented.id
-    def approve_call(call):
+    def approve_call(call, decided_at=None):
         session = TestingSession()
         payload = {
             "call_id": call["id"],
@@ -68,6 +68,7 @@ def client():
             resource_id=call["id"], request_payload=payload,
             status=ApprovalStatus.approved,
             requested_by=user.id, decided_by=user.id,
+            decided_at=decided_at or datetime.now(timezone.utc),
         )
         session.add(approval)
         session.commit()
@@ -176,6 +177,25 @@ def test_outbound_call_requires_founder_approval_bound_to_exact_call(client):
         headers=headers(), json={"status": "queued", "approval_id": approval_id},
     )
     assert accepted.status_code == 200, accepted.text
+
+
+
+def test_outbound_call_rejects_stale_founder_approval(client):
+    response = client.post(f"/v1/orgs/{client.org_id}/telephony/calls", headers=headers(), json={
+        "workspace_id": client.ws_id, "direction": "outbound",
+        "phone_number": "+919999999999", "contact_id": client.contact_id,
+    })
+    assert response.status_code == 201, response.text
+    approval_id = client.approve_call(
+        response.json(),
+        decided_at=datetime.now(timezone.utc) - timedelta(minutes=16),
+    )
+    blocked = client.patch(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{response.json()['id']}",
+        headers=headers(), json={"status": "queued", "approval_id": approval_id},
+    )
+    assert blocked.status_code == 409
+    assert client.approval_evidence(approval_id) == (False, 0, 0)
 
 
 def test_outbound_call_destination_must_match_consented_contact(client):
