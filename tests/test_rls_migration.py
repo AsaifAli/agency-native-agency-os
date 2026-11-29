@@ -506,8 +506,9 @@ def test_lead_qualification_assessments_enforce_workspace_rls_and_founder_only_d
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "user_has_workspace_access" in source
     assert "REVOKE ALL ON TABLE public.lead_qualification_assessments" in source
-    assert "agency_os_worker" in source
+    assert "FROM PUBLIC, agency_os_app, agency_os_worker" in source
     assert "GRANT SELECT, INSERT" in source
     assert "GRANT UPDATE (decision, rationale, decided_by_user_id, decided_at)" in source
+    assert "BEFORE UPDATE OR DELETE ON public.lead_qualification_assessments" in source
     assert "founder_authorities" in source
     assert "founder decision is immutable once recorded" in source
