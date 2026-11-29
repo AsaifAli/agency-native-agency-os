@@ -79,7 +79,7 @@ def upgrade() -> None:
                     USING ERRCODE = '42501';
             END IF;
 
-            SELECT event.*
+            SELECT outbox_row.*
             INTO delivery
             FROM public.outbox_events AS outbox_row
             JOIN agency_os_private.worker_workspace_transaction_context AS ctx
@@ -92,7 +92,7 @@ def upgrade() -> None:
               AND outbox_row.claimed_by = active_worker_id
               AND outbox_row.attempts = p_attempt
               AND outbox_row.lease_expires_at IS NOT NULL
-              AND event.lease_expires_at > clock_timestamp()
+              AND outbox_row.lease_expires_at > clock_timestamp()
               AND outbox_row.aggregate_type = 'artifact'
               AND outbox_row.event_type IN (
                   'artifact.store.requested',
@@ -106,8 +106,6 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'active artifact outbox delivery lease required'
                     USING ERRCODE = '42501';
             END IF;
-
-            delivery := outbox_row;
 
             operation_name := CASE delivery.event_type
                 WHEN 'artifact.store.requested' THEN 'store'
