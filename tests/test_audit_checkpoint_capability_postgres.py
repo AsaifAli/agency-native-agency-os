@@ -46,10 +46,15 @@ def _create_checkpoint_event(admin, *, suffix: str):
                 resource_type, resource_id, payload, created_at
             ) VALUES (
                 :id, :org_id, NULL, NULL, 'test.audit_checkpoint',
-                'test', :resource_id, '{"synthetic":true}'::json,
+                'test', :resource_id, CAST(:payload AS json),
                 clock_timestamp()
             )
-        """), {"id": audit_id, "org_id": org_id, "resource_id": audit_id})
+        """), {
+            "id": audit_id,
+            "org_id": org_id,
+            "resource_id": audit_id,
+            "payload": '{"synthetic":true}',
+        })
         chain = connection.execute(text("""
             SELECT chain_sequence
               FROM agency_os_private.audit_event_chain
