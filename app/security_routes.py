@@ -1,6 +1,6 @@
 """Founder-governed machine identity and machine-session API."""
 from datetime import datetime, timedelta, timezone
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -52,7 +52,7 @@ class MachineIdentityCreate(BaseModel):
     @classmethod
     def validate_scopes(cls, values):
         import re
-        allowed = {"sessions:create", "tools:invoke"}
+        allowed = {"sessions:create", "tools:invoke", "outbox:metrics:read"}
         if any(not isinstance(v, str) or not v or len(v) > 120 for v in values):
             raise ValueError("Invalid machine identity scope")
         if len(set(values)) != len(values) or any(
@@ -68,6 +68,21 @@ class MachineIdentityCreate(BaseModel):
         if len(set(values)) != len(values) or any(v not in {"synthetic", "public"} for v in values):
             raise ValueError("Only synthetic and public data grants are currently enabled")
         return values
+
+    @model_validator(mode="after")
+    def validate_monitoring_identity(self):
+        if "outbox:metrics:read" in self.scopes:
+            if (
+                self.subject_type != "service"
+                or set(self.scopes) != {"outbox:metrics:read"}
+                or self.ttl_days > 7
+                or self.allowed_data_classes != ["synthetic"]
+            ):
+                raise ValueError(
+                    "Monitoring identities must be service-only, synthetic-only, "
+                    "have no other scopes, and expire within seven days"
+                )
+        return self
 
 
 class MachineSessionCreate(BaseModel):
