@@ -31,6 +31,125 @@ WORKSPACE_TABLES = (
 )
 
 
+def worker_audit_event_predicate() -> str:
+    return """(
+        session_user = 'agency_os_worker'
+        AND (
+            (
+                agency_os_private.worker_has_workspace_context(
+                    audit_events.org_id, audit_events.workspace_id
+                )
+                AND (
+                    (audit_events.resource_type = 'execution' AND EXISTS (
+                        SELECT 1 FROM public.executions AS e
+                        WHERE e.id = audit_events.resource_id
+                          AND e.org_id = audit_events.org_id
+                          AND e.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'execution_attempt' AND EXISTS (
+                        SELECT 1
+                        FROM public.execution_attempts AS a
+                        JOIN public.executions AS e ON e.id = a.execution_id
+                        WHERE a.id = audit_events.resource_id
+                          AND e.org_id = audit_events.org_id
+                          AND e.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'agent_session' AND EXISTS (
+                        SELECT 1 FROM public.agent_sessions AS s
+                        WHERE s.id = audit_events.resource_id
+                          AND s.org_id = audit_events.org_id
+                          AND s.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'tool_invocation' AND EXISTS (
+                        SELECT 1 FROM public.tool_invocations AS ti
+                        WHERE ti.id = audit_events.resource_id
+                          AND ti.org_id = audit_events.org_id
+                          AND ti.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'delegation' AND EXISTS (
+                        SELECT 1 FROM public.delegations AS d
+                        WHERE d.id = audit_events.resource_id
+                          AND d.org_id = audit_events.org_id
+                          AND d.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'orchestration_plan_draft' AND EXISTS (
+                        SELECT 1 FROM public.orchestration_plan_drafts AS d
+                        WHERE d.id = audit_events.resource_id
+                          AND d.org_id = audit_events.org_id
+                          AND d.workspace_id = audit_events.workspace_id
+                    ))
+                    OR (audit_events.resource_type = 'operational_alert' AND EXISTS (
+                        SELECT 1 FROM public.operational_alerts AS a
+                        WHERE a.id = audit_events.resource_id
+                          AND a.org_id = audit_events.org_id
+                          AND a.workspace_id = audit_events.workspace_id
+                    ))
+                )
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM public.executions AS e
+                WHERE e.org_id = audit_events.org_id
+                  AND e.workspace_id = audit_events.workspace_id
+                  AND agency_os_private.worker_has_execution_context(
+                      e.org_id, e.workspace_id, e.id
+                  )
+                  AND (
+                      (audit_events.resource_type = 'execution'
+                       AND audit_events.resource_id = e.id)
+                      OR (audit_events.resource_type = 'execution_attempt' AND EXISTS (
+                          SELECT 1 FROM public.execution_attempts AS a
+                          WHERE a.id = audit_events.resource_id
+                            AND a.execution_id = e.id
+                      ))
+                      OR (audit_events.resource_type = 'agent_session'
+                          AND audit_events.resource_id = e.machine_session_id)
+                      OR (audit_events.resource_type = 'tool_invocation' AND EXISTS (
+                          SELECT 1 FROM public.tool_invocations AS ti
+                          WHERE ti.id = audit_events.resource_id
+                            AND ti.session_id = e.machine_session_id
+                      ))
+                      OR (audit_events.resource_type = 'delegation' AND EXISTS (
+                          SELECT 1 FROM public.delegations AS d
+                          WHERE d.id = audit_events.resource_id
+                            AND d.org_id = e.org_id
+                            AND d.workspace_id = e.workspace_id
+                            AND d.child_task_id = e.task_id
+                      ))
+                      OR (audit_events.resource_type = 'orchestration_plan_draft' AND EXISTS (
+                          SELECT 1 FROM public.orchestration_plan_drafts AS d
+                          WHERE d.id = audit_events.resource_id
+                            AND d.org_id = e.org_id
+                            AND d.workspace_id = e.workspace_id
+                            AND d.execution_id = e.id
+                      ))
+                      OR (audit_events.resource_type = 'machine_session_credential'
+                          AND agency_os_private.worker_has_mcp_credential_context(
+                              e.org_id, e.workspace_id, audit_events.resource_id
+                          ))
+                      OR (audit_events.resource_type = 'lead_research_draft' AND EXISTS (
+                          SELECT 1
+                          FROM public.lead_research_drafts AS d
+                          JOIN public.machine_identities AS mi
+                            ON mi.id = d.machine_identity_id
+                           AND mi.org_id = d.org_id
+                           AND mi.workspace_id = d.workspace_id
+                          WHERE d.id = audit_events.resource_id
+                            AND d.org_id = e.org_id
+                            AND d.workspace_id = e.workspace_id
+                            AND d.status = 'pending_review'
+                            AND d.promoted_lead_id IS NULL
+                            AND mi.subject_type = 'agent'
+                            AND mi.subject_id = e.agent_id
+                            AND mi.revoked_at IS NULL
+                            AND mi.expires_at > clock_timestamp()
+                      ))
+                  )
+            )
+        )
+    )"""
+
+
 def worker_workspace_predicate(table: str) -> str:
     if table == "machine_identities":
         # Keep the execution-only identity path from e8a1c3d5f7b9. A maintenance
@@ -289,13 +408,9 @@ def worker_workspace_predicate(table: str) -> str:
         )
 
     if table == "audit_events":
-        # Execution lifecycle, MCP credential and tool invocation audit writes
-        # are required by the worker. The role has INSERT, not SELECT.
-        return (
-            "(session_user = 'agency_os_worker' AND ("
-            "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
-            "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
-        )
+        # Workers may append only audit events attached to an authorized
+        # execution resource or a bounded maintenance resource.
+        return worker_audit_event_predicate()
 
     if table == "outbox_events":
         # Outbox dispatch is a workspace-maintenance operation, not a side
@@ -424,6 +539,74 @@ def execution_attempt_predicate() -> str:
 def upgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
+
+    # Audit events for MCP credentials need an exact credential-to-session
+    # check. The credential table is introduced on a sibling migration branch,
+    # so defer its relation lookup until invocation while keeping the helper
+    # itself available before the audit RLS policy is created.
+    op.execute("""
+        CREATE OR REPLACE FUNCTION agency_os_private.worker_has_mcp_credential_context(
+            target_org_id text,
+            target_workspace_id text,
+            target_credential_id text
+        ) RETURNS boolean
+        LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+        SET search_path = pg_catalog, public, agency_os_private
+        AS $function$
+        DECLARE
+            allowed boolean := false;
+        BEGIN
+            IF session_user <> 'agency_os_worker'
+               OR to_regclass('public.machine_session_credentials') IS NULL THEN
+                RETURN false;
+            END IF;
+
+            EXECUTE $credential_query$
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM public.machine_session_credentials AS credential
+                    JOIN public.agent_sessions AS agent_session
+                      ON agent_session.id = credential.session_id
+                     AND agent_session.org_id = credential.org_id
+                     AND agent_session.workspace_id = credential.workspace_id
+                     AND agent_session.machine_identity_id = credential.machine_identity_id
+                    JOIN public.machine_identities AS machine_identity
+                      ON machine_identity.id = credential.machine_identity_id
+                     AND machine_identity.org_id = credential.org_id
+                     AND machine_identity.workspace_id = credential.workspace_id
+                    JOIN public.executions AS execution
+                      ON execution.org_id = credential.org_id
+                     AND execution.workspace_id = credential.workspace_id
+                     AND execution.machine_session_id = credential.session_id
+                     AND execution.agent_id = machine_identity.subject_id
+                    WHERE credential.id = $1
+                      AND credential.org_id = $2
+                      AND credential.workspace_id = $3
+                      AND machine_identity.subject_type = 'agent'
+                      AND agency_os_private.worker_has_execution_context(
+                          execution.org_id, execution.workspace_id, execution.id
+                      )
+                )
+            $credential_query$
+            INTO allowed
+            USING target_credential_id, target_org_id, target_workspace_id;
+
+            RETURN COALESCE(allowed, false);
+        END
+        $function$
+    """)
+    op.execute("""
+        ALTER FUNCTION agency_os_private.worker_has_mcp_credential_context(text, text, text)
+        OWNER TO agency_os_migrator
+    """)
+    op.execute("""
+        REVOKE ALL ON FUNCTION agency_os_private.worker_has_mcp_credential_context(text, text, text)
+        FROM PUBLIC, agency_os_app, agency_os_worker
+    """)
+    op.execute("""
+        GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_mcp_credential_context(text, text, text)
+        TO agency_os_worker
+    """)
 
     # Restore the workspace capability only alongside the existing execution
     # capability. The workspace verifier binds backend PID, transaction ID,
