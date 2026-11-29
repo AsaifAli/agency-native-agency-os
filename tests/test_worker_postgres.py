@@ -1770,3 +1770,115 @@ os._exit(74)
             finally:
                 cleanup.close()
         engine.dispose()
+
+
+def test_postgres_outbox_batch_heartbeat_renews_events_waiting_in_queue():
+    """Renew every claimed event while an earlier batch handler is still running."""
+    import threading
+    import time
+
+    database_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set AGENCY_OS_TEST_DATABASE_URL for PostgreSQL outbox batch-heartbeat test")
+
+    parsed_url = make_url(database_url)
+    assert parsed_url.get_backend_name() == "postgresql"
+    assert parsed_url.database == "agency_os_worker_test"
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    suffix = uuid.uuid4().hex[:12]
+    event_type = f"test.postgres.outbox.batch-heartbeat.{suffix}"
+    org_id = workspace_id = None
+    event_ids = []
+    first_started = threading.Event()
+    release_first = threading.Event()
+    result = []
+    errors = []
+    dispatch_thread = None
+
+    try:
+        with Session() as setup:
+            org = Organization(name=f"Outbox Batch Heartbeat {suffix}")
+            setup.add(org)
+            setup.flush()
+            workspace = Workspace(
+                id=f"outbox-batch-{suffix}",
+                org_id=org.id,
+                name="Outbox Batch Heartbeat Workspace",
+            )
+            setup.add(workspace)
+            setup.flush()
+            org_id, workspace_id = org.id, workspace.id
+            for index in range(2):
+                event = OutboxEvent(
+                    org_id=org_id,
+                    workspace_id=workspace_id,
+                    event_type=event_type,
+                    schema_version=1,
+                    aggregate_type="test",
+                    aggregate_id=f"batch-{suffix}-{index}",
+                    idempotency_key=f"outbox-batch-heartbeat-{suffix}-{index}",
+                    payload={"synthetic": True},
+                )
+                setup.add(event)
+                setup.flush()
+                event_ids.append(event.id)
+            setup.commit()
+
+        def handler(message):
+            if message.id == event_ids[0]:
+                first_started.set()
+                assert release_first.wait(timeout=10)
+
+        def dispatch():
+            try:
+                result.append(dispatch_outbox_batch(
+                    Session,
+                    worker_id=f"batch-heartbeat-{suffix}",
+                    handlers={event_type: handler},
+                    limit=2,
+                    lease_seconds=15,
+                    heartbeat_interval_seconds=1,
+                ))
+            except BaseException as exc:
+                errors.append(exc)
+
+        dispatch_thread = threading.Thread(target=dispatch, daemon=True)
+        dispatch_thread.start()
+        assert first_started.wait(timeout=10), "First event handler did not start"
+
+        with Session() as observe:
+            waiting_event = observe.query(OutboxEvent).filter_by(id=event_ids[1]).one()
+            initial_expiry = waiting_event.lease_expires_at
+        assert initial_expiry is not None
+
+        time.sleep(2.2)
+        with Session() as observe:
+            waiting_event = observe.query(OutboxEvent).filter_by(id=event_ids[1]).one()
+            renewed_expiry = waiting_event.lease_expires_at
+        assert renewed_expiry > initial_expiry
+
+    finally:
+        release_first.set()
+        if dispatch_thread is not None:
+            dispatch_thread.join(timeout=12)
+        if org_id:
+            with Session() as cleanup:
+                cleanup.query(OutboxEvent).filter(
+                    OutboxEvent.id.in_(event_ids)
+                ).delete(synchronize_session=False)
+                cleanup.query(Workspace).filter_by(id=workspace_id).delete(
+                    synchronize_session=False
+                )
+                cleanup.query(Organization).filter_by(id=org_id).delete(
+                    synchronize_session=False
+                )
+                cleanup.commit()
+        engine.dispose()
+
+    assert dispatch_thread is None or not dispatch_thread.is_alive(), (
+        "Outbox dispatch thread did not stop"
+    )
+    assert not errors, f"Outbox dispatch raised: {errors!r}"
+    assert result == [(2, 0, 0)]
