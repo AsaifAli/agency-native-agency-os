@@ -147,9 +147,7 @@ def enqueue_artifact_operation(
             raise ArtifactOperationError("artifact is protected by legal hold")
         if artifact.status not in _DELETEABLE_STATES:
             raise ArtifactOperationError("artifact is not eligible for deletion")
-        if artifact.status == "available" and (
-            not artifact.object_key or not artifact.object_version
-        ):
+        if not artifact.object_key or not artifact.object_version:
             raise ArtifactOperationError("delete requires an exact stored object version")
 
     # State transition and outbox insert share the caller's transaction. A
