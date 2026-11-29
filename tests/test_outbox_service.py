@@ -278,6 +278,31 @@ def test_outbox_summary_evaluates_configurable_warning_thresholds(outbox_context
     }
 
 
+def test_outbox_summary_does_not_warn_for_pending_retry_still_in_backoff(
+    outbox_context, monkeypatch,
+):
+    from app.config import settings
+    from app.outbox_service import summarize_outbox
+
+    ctx = outbox_context
+    now = datetime.now(timezone.utc)
+    add_event(
+        ctx,
+        created_at=now - timedelta(hours=2),
+        available_at=now + timedelta(minutes=5),
+    )
+    monkeypatch.setattr(settings, "outbox_pending_age_warning_seconds", 60)
+
+    summary = summarize_outbox(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"], now=now,
+    )
+
+    assert summary["counts"]["pending"] == 1
+    assert summary["oldest_pending_at"] is None
+    assert summary["oldest_pending_age_seconds"] is None
+    assert "pending_age_exceeded" not in summary["alerts"]
+
+
 def test_outbox_summary_warns_when_pending_events_have_exhausted_attempts(outbox_context, monkeypatch):
     from app.config import settings
     from app.outbox_service import summarize_outbox
