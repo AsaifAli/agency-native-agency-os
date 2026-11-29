@@ -208,13 +208,17 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> None:
         schemas = connection.execute(text("""
             SELECT
                 pg_catalog.has_schema_privilege(session_user, 'public', 'USAGE') AS public_usage,
+                pg_catalog.has_schema_privilege(session_user, 'public', 'CREATE') AS public_create,
                 pg_catalog.has_schema_privilege(session_user, 'agency_os_private', 'USAGE') AS private_usage,
+                pg_catalog.has_schema_privilege(session_user, 'agency_os_private', 'CREATE') AS private_create,
                 pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE') AS checkpoint_usage,
                 pg_catalog.has_schema_privilege(session_user, 'agency_os_checkpoint', 'CREATE') AS checkpoint_create
         """)).mappings().one()
         if (
             schemas["public_usage"]
+            or schemas["public_create"]
             or schemas["private_usage"]
+            or schemas["private_create"]
             or not schemas["checkpoint_usage"]
             or schemas["checkpoint_create"]
         ):
