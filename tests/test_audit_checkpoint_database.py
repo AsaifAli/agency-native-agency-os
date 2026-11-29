@@ -36,7 +36,7 @@ def test_claim_commits_short_rpc_and_returns_only_database_capability_fields():
         "lease_generation": 2,
         "lease_expires_at": "2026-11-30T12:00:00Z",
     }
-    engine = Mock()
+    engine = MagicMock()
     engine.dialect.name = "postgresql"
     connection = _connection_with_result(row)
     engine.begin.return_value.__enter__.return_value = connection
@@ -121,7 +121,7 @@ def test_expired_or_revoked_snapshot_capability_is_reported_as_lease_loss():
 
 
 def test_completion_and_failure_are_separate_short_transactions():
-    engine = Mock()
+    engine = MagicMock()
     engine.dialect.name = "postgresql"
     connection = _connection_with_result(True)
     engine.begin.return_value.__enter__.return_value = connection
