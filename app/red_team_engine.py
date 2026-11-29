@@ -185,11 +185,17 @@ def validate_scope(scope: AssessmentScope, *, now: datetime | None = None) -> No
         raise AuthorizationError("assessment authorization is expired or invalid")
     if (scope.expires_at - scope.authorized_at).total_seconds() > 24 * 60 * 60:
         raise AuthorizationError("assessment authorization cannot exceed 24 hours")
-    if not 1 <= scope.max_scenarios <= 100:
-        raise AuthorizationError("scenario limit must be between 1 and 100")
+    if (
+        isinstance(scope.max_scenarios, bool)
+        or not isinstance(scope.max_scenarios, int)
+        or not 1 <= scope.max_scenarios <= 100
+    ):
+        raise AuthorizationError("scenario limit must be an integer between 1 and 100")
+    if not isinstance(scope.scenario_ids, tuple):
+        raise AuthorizationError("scenario IDs must be supplied as an immutable tuple")
     if not scope.scenario_ids or len(scope.scenario_ids) > scope.max_scenarios:
         raise AuthorizationError("scenario list is empty or exceeds its authorized limit")
-    if not isinstance(scope.scenario_ids, tuple) or any(
+    if any(
         not isinstance(item, str) or not item.strip() or item != item.strip()
         for item in scope.scenario_ids
     ):
