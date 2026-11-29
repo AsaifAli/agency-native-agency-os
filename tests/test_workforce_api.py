@@ -1364,17 +1364,31 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
 
     db = client.factory()
     try:
-        if db.query(FounderAuthority).filter_by(
+        authority = db.query(FounderAuthority).filter_by(
             org_id=identity["org"].id,
-            user_id=identity["user"].id,
-        ).one_or_none() is None:
-            db.add(FounderAuthority(
+            user_id=identity["principal"].id,
+        ).one_or_none()
+        if authority is None:
+            authority = FounderAuthority(
                 org_id=identity["org"].id,
-                user_id=identity["user"].id,
+                user_id=identity["principal"].id,
                 active=True,
                 grant_source="test_fixture",
+            )
+            db.add(authority)
+        else:
+            authority.active = True
+        membership = db.query(Membership).filter_by(
+            org_id=identity["org"].id,
+            user_id=identity["principal"].id,
+        ).one_or_none()
+        if membership is None:
+            db.add(Membership(
+                org_id=identity["org"].id,
+                user_id=identity["principal"].id,
+                role=Role.owner,
             ))
-            db.flush()
+        db.flush()
         agent = Agent(
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,

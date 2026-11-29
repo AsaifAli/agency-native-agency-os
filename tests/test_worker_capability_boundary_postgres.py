@@ -507,7 +507,6 @@ def test_worker_processor_completes_execution_end_to_end_with_capability(monkeyp
             """), {"org": org.id})
             db.execute(text("DELETE FROM public.executions WHERE org_id = :org"), {"org": org.id})
             db.execute(text("DELETE FROM public.tasks WHERE org_id = :org"), {"org": org.id})
-            db.execute(text("DELETE FROM public.agents WHERE org_id = :org"), {"org": org.id})
             db.commit()
         worker_engine.dispose()
         admin_engine.dispose()

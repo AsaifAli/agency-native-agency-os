@@ -1064,13 +1064,10 @@ def test_processor_completes_mock_execution(worker_context):
     assert attempt.lease_expires_at is None
 
 
-def test_processor_rejects_unsupported_runtime(worker_context, monkeypatch):
+def test_processor_rejects_runtime_drift_from_pinned_version(worker_context):
     ctx = worker_context
-    agent = ctx["db"].get(Agent, ctx["agent_id"])
-    agent.runtime = "unsupported_runtime"
-    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _name: True)
-    ctx["db"].commit()
     execution = create_worker_execution(ctx)
+    execution.runtime = "unsupported_runtime"
     ctx["db"].commit()
 
     session_factory = sessionmaker(
@@ -1090,7 +1087,7 @@ def test_processor_rejects_unsupported_runtime(worker_context, monkeypatch):
     saved_execution = ctx["db"].get(Execution, execution.id)
 
     assert saved_execution.status == ExecutionStatus.failed
-    assert saved_execution.error_code == "RUNTIME_NOT_CONFIGURED"
+    assert saved_execution.error_code == "AGENT_VERSION_UNAVAILABLE"
 
     attempt = (
         ctx["db"].query(ExecutionAttempt)
