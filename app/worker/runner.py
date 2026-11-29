@@ -276,23 +276,41 @@ def run_worker(
                 )
                 lease_heartbeat.start()
                 try:
-                    promoted, recovered, queued = _run_maintenance(
-                        scoped_factory, maintenance_batch_size,
-                    )
-                    expired_sessions = _run_session_maintenance(
-                        scoped_factory, maintenance_batch_size,
-                    )
-                    retention = _run_retention_maintenance(
-                        scoped_factory, maintenance_batch_size,
-                    )
-                    published, retried, dead, requeued = _run_outbox_maintenance(
-                        scoped_factory,
-                        worker_id=worker_id,
-                        batch_size=maintenance_batch_size,
-                    )
-                    usage_reconciled = _run_provider_usage_reconciliation(
-                        scoped_factory, maintenance_batch_size,
-                    )
+                    # Each stage is bounded. A shutdown signal cannot safely
+                    # interrupt an in-flight database transaction, but it prevents
+                    # the worker from starting the next stage after that transaction
+                    # returns. The capability is still released in finally.
+                    promoted = recovered = queued = 0
+                    expired_sessions = 0
+                    retention = {
+                        "agent_sessions_scrubbed": 0,
+                        "tool_payloads_purged": 0,
+                    }
+                    published = retried = dead = requeued = 0
+                    usage_reconciled = 0
+
+                    if not stop_event.is_set():
+                        promoted, recovered, queued = _run_maintenance(
+                            scoped_factory, maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        expired_sessions = _run_session_maintenance(
+                            scoped_factory, maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        retention = _run_retention_maintenance(
+                            scoped_factory, maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        published, retried, dead, requeued = _run_outbox_maintenance(
+                            scoped_factory,
+                            worker_id=worker_id,
+                            batch_size=maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        usage_reconciled = _run_provider_usage_reconciliation(
+                            scoped_factory, maintenance_batch_size,
+                        )
                     lease_heartbeat.assert_healthy()
                 finally:
                     try:
