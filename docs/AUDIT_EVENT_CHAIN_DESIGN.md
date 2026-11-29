@@ -11,13 +11,13 @@
 
 The chain must detect accidental or privileged modification of retained audit history when a trusted checkpoint created before the modification is available outside the database.
 
-The database is not its own trust anchor. A database superuser or the trusted migration/table-owner role may rewrite private chain metadata, triggers, and local verifier output. The migration role is also database/schema owner in the current bootstrap configuration. The append-only event trigger blocks its direct UPDATE/DELETE of `audit_events`, but the local chain still requires an independently retained signed checkpoint to detect privileged ledger rewrites. Consequently, a hash chain or a chain-head row stored only in the same database is insufficient evidence against a database-superuser attacker.
+The database is not its own trust anchor. A database superuser or the trusted migration/table-owner role may rewrite private chain metadata, triggers, and local verifier output. The migration role is also database/schema owner in the current bootstrap configuration. The append-only event trigger rejects direct UPDATE/DELETE while enabled, but `agency_os_migrator` owns the database objects and can disable that trigger before rewriting `audit_events`. The migrator can also rewrite the private ledger. The local verifier detects an event rewrite when the corresponding chain hash is left unchanged; only an independently retained signed checkpoint can reliably detect coordinated privileged rewrites. Consequently, a hash chain or a chain-head row stored only in the same database is insufficient evidence against a database-superuser attacker.
 
 The design does not claim to prevent a superuser from changing the live database. It aims to make such rewriting detectable against independently retained checkpoints.
 
 ## Proposed event-chain format
 
-Maintain one independent monotonically increasing sequence per organization in a companion ledger under `agency_os_private`, keyed to the immutable `audit_events.id`. Do **not** add or backfill hash columns on `audit_events`: its existing append-only trigger intentionally rejects UPDATE even from the non-superuser table owner, so rewriting historical audit rows would weaken an established invariant. The private chain-entry row stores:
+Maintain one independent monotonically increasing sequence per organization in a companion ledger under `agency_os_private`, keyed to the immutable `audit_events.id`. Do **not** add or backfill hash columns on `audit_events`: its append-only trigger rejects UPDATE while enabled, including direct DML by the non-superuser table owner. Because that owner can disable the trigger, this is a guardrail against ordinary DML—not a security boundary against a compromised migration role. The private chain-entry row stores:
 
 - `event_id` (unique event identifier; deliberately no foreign key to `public.audit_events`, so a privileged deletion leaves an orphaned chain entry that the verifier can report)
 - `org_id`
@@ -26,7 +26,7 @@ Maintain one independent monotonically increasing sequence per organization in a
 - `event_hash BYTEA NOT NULL` (32 bytes)
 - `serialization_version SMALLINT NOT NULL`
 
-A separate private per-organization head table stores the latest sequence and hash. Both tables are inaccessible to app/worker roles; a database trigger owns append and head advancement. The current migration role (`agency_os_migrator`) owns the private chain tables and the SECURITY DEFINER trigger function, so it is a trusted privileged principal that can directly rewrite the local ledger. The append-only audit-event trigger prevents that role from updating or deleting `audit_events`, but it does not make the local chain independently tamper-proof against a malicious or compromised migrator. Restrict migration credentials to controlled maintenance, keep them out of runtime services, and treat the migration role and database superusers as inside the privileged-database threat boundary.
+A separate private per-organization head table stores the latest sequence and hash. Both tables are inaccessible to app/worker roles; a database trigger owns append and head advancement. The current migration role (`agency_os_migrator`) owns the private chain tables and the SECURITY DEFINER trigger function, so it is a trusted privileged principal that can directly rewrite the local ledger. The append-only audit-event trigger rejects direct UPDATE/DELETE while enabled, but the owning migration role can disable it and then rewrite `audit_events`. The migrator can also rewrite the private ledger, so the local chain is not independently tamper-proof against a malicious or compromised migrator. Restrict migration credentials to controlled maintenance, keep them out of runtime services, and treat the migration role and database superusers as inside the privileged-database threat boundary.
 
 The hash input is a versioned canonical serialization of the immutable event fields, sequence, and previous hash:
 
@@ -86,7 +86,7 @@ No cloud storage provider, KMS, key, or immutable-retention capability is assume
 1. Concurrent inserts into one organization produce a contiguous sequence and a valid chain.
 2. Concurrent inserts into different organizations do not serialize unnecessarily or cross-contaminate chains.
 3. A caller cannot choose sequence, previous hash, or event hash.
-4. Application and worker direct SELECT/INSERT/UPDATE/DELETE attempts against the private ledger remain denied. The migration role is the trusted owner and can mutate its local ledger; its inability to rewrite/delete `audit_events` is separately tested, and external signed checkpoints must detect ledger tampering by that privileged role.
+4. Application and worker direct SELECT/INSERT/UPDATE/DELETE attempts against the private ledger remain denied. The migration role is a trusted owner and can mutate its local ledger or disable the append-only trigger to rewrite `audit_events`. Tests verify ordinary direct DML is blocked while the trigger is enabled and that the local verifier detects an event rewrite when the chain is not recomputed; external signed checkpoints are required to detect coordinated privileged rewrites.
 5. Payload, immutable-column, hash, previous-hash, sequence, deletion, and reorder tampering are detected by the verifier.
 6. A database-superuser rewrite that recomputes the local chain is still detected against a retained external checkpoint.
 7. Checkpoint rollback, replacement, wrong organization, wrong sequence, wrong serialization version, and invalid signature are rejected.
