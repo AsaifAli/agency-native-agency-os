@@ -14,6 +14,7 @@ class CallCreate(BaseModel):
 
 class CallStatusUpdate(BaseModel):
     status: str = Field(pattern="^(queued|ringing|in_progress|completed|failed|cancelled)$")
+    approval_id: str | None = Field(default=None, min_length=1, max_length=36)
     outcome: str = Field(default="", max_length=80)
     summary: str = Field(default="", max_length=12000)
     duration_seconds: int | None = Field(default=None, ge=0, le=86400)
