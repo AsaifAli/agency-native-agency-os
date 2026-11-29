@@ -49,10 +49,14 @@ class FakeVerifier:
     def __init__(self, secret: bytes):
         self.secret = secret
 
-    def verify(self, signature: bytes, message: bytes, *, key_id: str, algorithm: str) -> bool:
+    def verify(
+        self, signature: bytes, message: bytes, *, key_id: str,
+        algorithm: str, key_fingerprint: str | None = None,
+    ) -> bool:
         return (
             key_id == "test-key-v1"
             and algorithm == "test-hmac-sha256"
+            and key_fingerprint in (None, "b" * 64)
             and hmac.compare_digest(
                 signature, hmac.new(self.secret, message, hashlib.sha256).digest()
             )
@@ -233,7 +237,7 @@ def test_signature_verification_distinguishes_provider_unavailability_from_bad_s
     from app.audit_checkpoints import CheckpointVerificationUnavailable
 
     class UnavailableVerifier:
-        def verify(self, signature, message, *, key_id, algorithm):
+        def verify(self, signature, message, *, key_id, algorithm, key_fingerprint=None):
             raise TimeoutError("synthetic key service timeout")
 
     with pytest.raises(CheckpointVerificationUnavailable):
