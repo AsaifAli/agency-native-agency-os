@@ -51,6 +51,11 @@ class PostgresCheckpointDatabase:
         except Exception:
             engine.dispose()
             raise
+        try:
+            verify_checkpoint_worker_database_role(engine)
+        except Exception:
+            engine.dispose()
+            raise
         return cls(engine)
 
     def close(self) -> None:
@@ -235,3 +240,24 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> None:
         }
         if functions != expected:
             raise RuntimeError("checkpoint worker RPC grants differ from the reviewed allowlist")
+
+        function_security = connection.execute(text("""
+            SELECT procedure.proname, procedure.prosecdef,
+                   pg_catalog.pg_get_userbyid(procedure.proowner) AS owner,
+                   procedure.proconfig
+              FROM pg_catalog.pg_proc AS procedure
+              JOIN pg_catalog.pg_namespace AS namespace
+                ON namespace.oid = procedure.pronamespace
+             WHERE namespace.nspname = 'agency_os_checkpoint'
+        """)).mappings().all()
+        if (
+            len(function_security) != len(expected)
+            or any(row["prosecdef"] is not True for row in function_security)
+            or any(row["owner"] != "agency_os_migrator" for row in function_security)
+            or any(
+                "search_path=pg_catalog, public, agency_os_private"
+                not in (row["proconfig"] or [])
+                for row in function_security
+            )
+        ):
+            raise RuntimeError("checkpoint worker RPC security properties differ from policy")
