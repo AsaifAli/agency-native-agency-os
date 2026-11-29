@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -154,6 +155,7 @@ def write_red_team_evidence(
     expected_key = build_object_key(
         org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
     )
+    provider_receipt = None
     try:
         provider_receipt = storage.put_private(
             org_id=org_id,
@@ -186,6 +188,24 @@ def write_red_team_evidence(
             object_version=provider_receipt.object_version,
         )
     except Exception as exc:
+        object_version = getattr(provider_receipt, "object_version", None)
+        if isinstance(object_version, str) and object_version:
+            try:
+                deleted = storage.delete_private(
+                    org_id=org_id,
+                    workspace_id=workspace_id,
+                    artifact_id=artifact_id,
+                    object_version=object_version,
+                )
+                if deleted is not True:
+                    raise RuntimeError("provider did not confirm exact-version deletion")
+            except Exception:
+                # Never log provider response bodies or credentials. Durable
+                # orphan reconciliation is still required for failed cleanup.
+                logging.getLogger(__name__).warning(
+                    "Uncommitted Red Team evidence requires orphan reconciliation: artifact_id=%s",
+                    artifact_id,
+                )
         raise RedTeamEvidenceError("private evidence storage failed integrity verification") from exc
 
     if (
