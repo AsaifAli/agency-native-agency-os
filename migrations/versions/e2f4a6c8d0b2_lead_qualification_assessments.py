@@ -170,7 +170,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if op.get_bind().dialect.name == "postgresql":
+    bind = op.get_bind()
+    has_records = bind.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM lead_qualification_assessments)")
+    ).scalar_one()
+    if has_records:
+        raise RuntimeError(
+            "Unsafe downgrade refused: qualification records exist; preserve and "
+            "export them through an approved retention workflow before rollback."
+        )
+    if bind.dialect.name == "postgresql":
         op.execute(
             "DROP TRIGGER IF EXISTS lead_qualification_decision_guard "
             "ON public.lead_qualification_assessments"
