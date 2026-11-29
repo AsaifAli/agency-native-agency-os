@@ -7,11 +7,13 @@ and are not claimed or finalized by the worker.
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Callable
+from typing import Callable, Mapping
 
 from sqlalchemy.orm import Session
 
-from app.red_team_engine import AssessmentScope, execute_assessment
+from app.artifact_storage import PrivateObjectStorage
+from app.red_team_engine import AssessmentScope, Runner, execute_assessment
+from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.red_team_models import RedTeamAssessment
 from app.worker_service import (
     RedTeamAttemptCapability,
@@ -64,6 +66,8 @@ def _load_authorized_scope(
 
 def process_one_red_team_attempt(
     *, session_factory: SessionFactory, worker_id: str, lease_seconds: int = 120,
+    scenario_runners: Mapping[str, Runner] | None = None,
+    evidence_storage: PrivateObjectStorage | None = None,
 ) -> bool:
     """Process one attempt only when reviewed scenario adapters are registered.
 
@@ -86,22 +90,33 @@ def process_one_red_team_attempt(
         scope = _load_authorized_scope(db, capability)
         db.commit()
 
-    assessment_result = execute_assessment(scope, runners=SCENARIO_RUNNERS)
+    trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
+    # Do not invoke an adapter if its evidence cannot be durably verified.
+    if evidence_storage is None:
+        trusted_runners = {}
+    assessment_result = execute_assessment(scope, runners=trusted_runners)
     scenario_result = assessment_result.results[0]
-    if scenario_result.passed is not None:
-        # No trusted evidence persistence adapter is registered. Fail closed
-        # rather than persist a pass/fail claim whose evidence cannot be verified.
-        result = {"outcome": "not_tested", "passed": None}
-        evidence_references = []
-        findings = []
+    evidence_references = []
+    findings = []
+    if scenario_result.passed is not None and evidence_storage is not None:
+        try:
+            evidence_receipt = write_red_team_evidence(
+                evidence_storage,
+                org_id=capability.org_id,
+                workspace_id=capability.workspace_id,
+                assessment_id=capability.assessment_id,
+                attempt_id=capability.attempt_id,
+                scenario_id=capability.scenario_id,
+                evidence=scenario_result.evidence or {},
+            )
+            evidence_references = [evidence_receipt.reference]
+            result = {"outcome": "passed" if scenario_result.passed else "failed", "passed": scenario_result.passed}
+        except RedTeamEvidenceError:
+            result = {"outcome": "error", "passed": None}
     elif scenario_result.outcome == "not_tested":
         result = {"outcome": "not_tested", "passed": None}
-        evidence_references = []
-        findings = []
     else:
         result = {"outcome": "error", "passed": None}
-        evidence_references = []
-        findings = []
 
     with session_factory() as db:
         completed = complete_red_team_attempt(
