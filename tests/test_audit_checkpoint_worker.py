@@ -9,10 +9,10 @@ import base64
 
 import pytest
 
+from app.audit_checkpoint_database import PostgresCheckpointDatabase
 from app.audit_checkpoint_worker import (
     CheckpointLeaseHeartbeat,
     CheckpointLeaseLost,
-    PostgresCheckpointDatabase,
     process_one_audit_checkpoint,
 )
 
