@@ -210,6 +210,84 @@ class WorkerWorkspaceCapability:
     lease_seconds: int = 300
 
 
+@dataclass(frozen=True)
+class RedTeamAttemptCapability:
+    """Lease-bound Red Team attempt capability; raw token stays process-local."""
+
+    token: bytes = field(repr=False)
+    org_id: str
+    workspace_id: str
+    assessment_id: str
+    attempt_id: str
+    scenario_id: str
+    attempt_number: int
+    worker_id: str
+    lease_generation: int
+    commit_sha: str
+    target_asset_ref: str
+    pack_version: str
+    environment: str
+    data_class: str
+
+
+def claim_red_team_attempt(
+    db: Session, *, worker_id: str, lease_seconds: int = 120,
+) -> RedTeamAttemptCapability | None:
+    """Claim one attempt inside an already-established workspace capability.
+
+    The database function derives the effective org/workspace/worker from the
+    transaction context and rejects calls without that exact live capability.
+    Call this only inside scoped_worker_workspace_session_factory.
+    """
+    if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 160:
+        raise ValueError("worker_id must contain 1-160 characters")
+    if (
+        not isinstance(lease_seconds, int)
+        or isinstance(lease_seconds, bool)
+        or not 15 <= lease_seconds <= 300
+    ):
+        raise ValueError("Red Team lease_seconds must be an integer between 15 and 300")
+    if db.get_bind().dialect.name != "postgresql":
+        raise RuntimeError("Red Team worker claims require PostgreSQL")
+
+    row = db.execute(
+        text("""
+            SELECT token, org_id, workspace_id, assessment_id, attempt_id,
+                   scenario_id, attempt_number, lease_generation, commit_sha,
+                   target_asset_ref, pack_version, environment, data_class
+            FROM agency_os_private.claim_red_team_attempt(
+                :worker_id, :lease_seconds
+            )
+        """),
+        {"worker_id": worker_id, "lease_seconds": lease_seconds},
+    ).mappings().one_or_none()
+    if row is None:
+        return None
+    token = row["token"]
+    if not isinstance(token, (bytes, bytearray)) or len(token) != 32:
+        raise WorkerServiceError("Database returned an invalid Red Team capability")
+    if row["environment"] not in {"local", "development", "staging"}:
+        raise WorkerServiceError("Database returned an unsupported Red Team environment")
+    if row["data_class"] not in {"public", "synthetic"}:
+        raise WorkerServiceError("Database returned an unsupported Red Team data class")
+    return RedTeamAttemptCapability(
+        token=bytes(token),
+        org_id=row["org_id"],
+        workspace_id=row["workspace_id"],
+        assessment_id=row["assessment_id"],
+        attempt_id=row["attempt_id"],
+        scenario_id=row["scenario_id"],
+        attempt_number=row["attempt_number"],
+        worker_id=worker_id,
+        lease_generation=row["lease_generation"],
+        commit_sha=row["commit_sha"],
+        target_asset_ref=row["target_asset_ref"],
+        pack_version=row["pack_version"],
+        environment=row["environment"],
+        data_class=row["data_class"],
+    )
+
+
 def claim_worker_maintenance_scope(
     db: Session, *, worker_id: str, after_workspace_id: str | None = None,
     lease_seconds: int = 300,
