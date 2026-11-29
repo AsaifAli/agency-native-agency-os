@@ -16,7 +16,7 @@ from app.models import (
     Role,
     FounderAuthority,
 )
-from app.action_policy import require_approved_action
+from app.action_policy import require_approved_action, red_team_assessment_resource_id
 
 
 @pytest.fixture
@@ -218,3 +218,31 @@ def test_approval_from_revoked_founder_is_not_consumable(db):
         consume(session, approval, org, workspace, actor)
 
     assert exc.value.status_code == 403
+
+
+def _red_team_resource(scenario_ids):
+    return red_team_assessment_resource_id(
+        "workspace-1", "project-1", "asset-1", "a" * 40, "pack-v1",
+        scenario_ids,
+    )
+
+
+@pytest.mark.parametrize("scenario_ids", [[], [""], ["   "], [None], [1], [["nested"]]])
+def test_red_team_resource_rejects_invalid_scenario_manifests(scenario_ids):
+    with pytest.raises(ValueError):
+        _red_team_resource(scenario_ids)
+
+
+def test_red_team_resource_rejects_duplicate_scenario_ids():
+    with pytest.raises(ValueError, match="unique"):
+        _red_team_resource(["scenario-a", "scenario-a"])
+
+
+def test_red_team_resource_is_order_independent_for_valid_scenario_ids():
+    assert _red_team_resource(["scenario-a", "scenario-b"]) == _red_team_resource(
+        ["scenario-b", "scenario-a"]
+    )
+
+
+def test_red_team_resource_does_not_collide_on_delimiter_containing_ids():
+    assert _red_team_resource(["a,b", "c"]) != _red_team_resource(["a", "b,c"])
