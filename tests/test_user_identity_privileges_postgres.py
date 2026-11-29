@@ -30,7 +30,7 @@ def test_api_cannot_select_users_directly_but_can_execute_narrow_lookup_function
                 SELECT
                     has_table_privilege(current_user, 'public.users', 'SELECT'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_email(text)', 'EXECUTE'),
-                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_id(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_active_user_by_id(text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE'),
                     has_table_privilege(current_user, 'public.users', 'INSERT'),
@@ -64,7 +64,7 @@ def test_worker_cannot_read_or_mutate_the_shared_user_directory_or_execute_ident
                     has_table_privilege(current_user, 'public.users', 'UPDATE'),
                     has_table_privilege(current_user, 'public.users', 'DELETE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_email(text)', 'EXECUTE'),
-                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_id(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_active_user_by_id(text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
                     has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE')
             """)).one()
@@ -113,7 +113,7 @@ def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
         with app_engine.connect() as connection:
             identity = connection.execute(text("""
                 SELECT email, oidc_issuer, oidc_subject
-                  FROM agency_os_private.lookup_user_by_id(:id)
+                  FROM agency_os_private.lookup_active_user_by_id(:id)
             """), {"id": user_id}).one()
             assert identity == (original_email, "https://auth.example.test", "synthetic-subject")
             assert connection.execute(text("""
