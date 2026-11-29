@@ -349,3 +349,43 @@ def test_red_team_completion_blocks_secret_material_in_finding_text():
         _validate_red_team_completion(
             {"outcome": "failed", "passed": False}, evidence, [finding],
         )
+
+
+@pytest.mark.parametrize("reference", [
+    "https://attacker.example/evidence",
+    "file:///etc/passwd",
+    "evidence://run/../secret",
+    "evidence://run\\n/secret",
+])
+def test_red_team_completion_rejects_non_opaque_or_traversal_evidence_references(reference):
+    from app.worker_service import _validate_red_team_completion
+
+    with pytest.raises(WorkerServiceError, match="opaque evidence"):
+        _validate_red_team_completion(
+            {"outcome": "passed", "passed": True}, [reference], [],
+        )
+
+
+@pytest.mark.parametrize("finding_key", [
+    "Contact person@example.com",
+    "../private-record",
+    "UPPERCASE KEY",
+    "key\\nwith-control",
+])
+def test_red_team_completion_rejects_noncanonical_finding_keys(finding_key):
+    from app.worker_service import _validate_red_team_completion
+
+    finding = {
+        "finding_key": finding_key,
+        "title": "Synthetic issue",
+        "description": "Synthetic evidence-backed issue description.",
+        "severity": "high",
+        "confidence": "high",
+        "evidence_references": ["evidence://run/1"],
+        "remediation_guidance": "Apply the relevant control.",
+    }
+    with pytest.raises(WorkerServiceError, match="finding key"):
+        _validate_red_team_completion(
+            {"outcome": "failed", "passed": False},
+            ["evidence://run/1"], [finding],
+        )
