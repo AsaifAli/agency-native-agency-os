@@ -124,7 +124,7 @@ def upgrade() -> None:
             op.execute(f"REVOKE ALL ON TABLE public.{table} FROM agency_os_worker")
             op.execute(f"GRANT SELECT, INSERT ON TABLE public.{table} TO agency_os_app")
         op.execute("GRANT UPDATE (status, started_at, finished_at) ON public.red_team_assessments TO agency_os_app")
-        op.execute("GRANT UPDATE (status, result, evidence_references, error_code, started_at, finished_at) ON public.red_team_scenario_attempts TO agency_os_app")
+        op.execute("GRANT UPDATE (status, started_at, finished_at) ON public.red_team_scenario_attempts TO agency_os_app")
         op.execute("GRANT UPDATE (status, qa_issue_id) ON public.red_team_findings TO agency_os_app")
 
 
