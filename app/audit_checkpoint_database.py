@@ -23,6 +23,7 @@ class PostgresCheckpointDatabase:
             raise ValueError("a dedicated checkpoint-worker Engine is required")
         if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
             raise RuntimeError("audit checkpoint worker requires PostgreSQL")
+        verify_checkpoint_worker_database_role(engine)
         self._engine = engine
 
     @classmethod
@@ -47,11 +48,10 @@ class PostgresCheckpointDatabase:
             echo=False,
         )
         try:
-            verify_checkpoint_worker_database_role(engine)
+            return cls(engine)
         except Exception:
             engine.dispose()
             raise
-        return cls(engine)
 
     def close(self) -> None:
         """Dispose the small dedicated connection pool during worker shutdown."""
