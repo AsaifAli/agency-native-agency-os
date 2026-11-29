@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import case, func, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
@@ -678,6 +679,36 @@ def _record_provider_usage_observation(
     else:
         # Keep lightweight SQLite unit-test support; production uses PostgreSQL's
         # atomic conflict handling above.
+        observation_values = {
+        "org_id": execution.org_id,
+        "workspace_id": execution.workspace_id,
+        "execution_id": execution.id,
+        "attempt_id": attempt.id,
+        "provider": attempt.runtime,
+        "provider_session_id": attempt.external_run_id,
+        "source": source,
+        "snapshot_sha256": snapshot_hash,
+        "usage": normalized,
+        "observed_at": observed_at,
+    }
+    if db.get_bind().dialect.name == "postgresql":
+        # The unique constraint is the concurrency boundary. A read-then-insert
+        # check is racy: two workers can both observe no row and one then fails
+        # with UniqueViolation. ON CONFLICT makes the ledger append idempotent.
+        inserted_id = db.execute(
+            pg_insert(ProviderUsageObservation)
+            .values(**observation_values)
+            .on_conflict_do_nothing(
+                constraint="uq_provider_usage_observation_snapshot"
+            )
+            .returning(ProviderUsageObservation.id)
+        ).scalar_one_or_none()
+        if inserted_id is None:
+            # Ledger row and its audit event are committed in the same
+            # transaction, so a conflicting committed row already has its
+            # corresponding audit event.
+            return snapshot_hash
+    else:
         ledger_entry = db.query(ProviderUsageObservation).filter_by(
             org_id=execution.org_id,
             workspace_id=execution.workspace_id,
@@ -686,18 +717,7 @@ def _record_provider_usage_observation(
             snapshot_sha256=snapshot_hash,
         ).one_or_none()
         if ledger_entry is None:
-            db.add(ProviderUsageObservation(
-                org_id=execution.org_id,
-                workspace_id=execution.workspace_id,
-                execution_id=execution.id,
-                attempt_id=attempt.id,
-                provider=attempt.runtime,
-                provider_session_id=attempt.external_run_id,
-                source=source,
-                snapshot_sha256=snapshot_hash,
-                usage=normalized,
-                observed_at=observed_at,
-            ))
+            db.add(ProviderUsageObservation(**observation_values))
     existing_payloads = (
         db.query(AuditEvent.payload)
         .filter(
