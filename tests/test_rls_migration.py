@@ -40,6 +40,9 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("business_drafts", None)
     expected.pop("learning_candidates", None)
     # Provider usage observations use a dedicated additive RLS migration.
+    expected.pop("red_team_assessments", None)
+    expected.pop("red_team_scenario_attempts", None)
+    expected.pop("red_team_findings", None)
     expected.pop("provider_usage_observations", None)
     # Operational alerts use their own additive workspace RLS migration.
     expected.pop("operational_alerts", None)
