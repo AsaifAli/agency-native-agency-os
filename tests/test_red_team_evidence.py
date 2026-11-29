@@ -1,6 +1,6 @@
 import pytest
 
-from app.artifact_storage import InMemoryPrivateObjectStorage
+from app.artifact_storage import InMemoryPrivateObjectStorage, PrivateObjectReceipt
 from app.red_team_evidence import (
     RedTeamEvidenceError,
     verify_red_team_evidence,
@@ -208,3 +208,42 @@ def test_red_team_evidence_rejects_non_mapping_payload_before_data_protection():
             evidence=None,
         )
     assert storage._objects == {}
+
+
+def test_evidence_reference_encodes_opaque_provider_versions_safely():
+    class OpaqueVersionStorage(InMemoryPrivateObjectStorage):
+        def put_private(self, **kwargs):
+            receipt = super().put_private(**kwargs)
+            versions = self._objects[receipt.object_key]
+            content, _ = versions.pop(receipt.object_version)
+            opaque_version = "provider/version+with=characters"
+            replacement = PrivateObjectReceipt(
+                object_key=receipt.object_key,
+                object_version=opaque_version,
+                sha256=receipt.sha256,
+                byte_size=receipt.byte_size,
+            )
+            versions[opaque_version] = (content, replacement)
+            return replacement
+
+    storage = OpaqueVersionStorage()
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
+        evidence={"blocked": True},
+    )
+
+    assert len(receipt.reference.split("/")) == 6
+    assert verify_red_team_evidence_reference(
+        storage,
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="synthetic",
+        reference=receipt.reference,
+    ) == {"blocked": True}
