@@ -92,9 +92,10 @@ def test_audit_events_are_append_only_for_application_and_worker_roles():
                 text("DELETE FROM public.audit_events WHERE id = :id"),
                 {"id": event_id},
             )
-            # Keep the synthetic organization/workspace principals: append-only
-            # audit events and workspace foreign keys may still reference them.
-            # This database is disposable CI state and fixture IDs are unique.
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :id"),
+                {"id": org_id},
+            )
         for engine in (admin_engine, migrator_engine, app_engine, worker_engine):
             engine.dispose()
 
@@ -200,9 +201,8 @@ def test_provider_usage_ledger_rejects_mutation_by_table_owner():
                 text("DELETE FROM public.provider_usage_observations WHERE id = :id"),
                 {"id": observation_id},
             )
-            connection.execute(
-                text("DELETE FROM public.organizations WHERE id = :id"),
-                {"id": org_id},
-            )
+            # Keep the synthetic organization/workspace principals: append-only
+            # audit events and workspace foreign keys may still reference them.
+            # This database is disposable CI state and fixture IDs are unique.
         admin_engine.dispose()
         migrator_engine.dispose()
