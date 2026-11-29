@@ -267,3 +267,76 @@ def test_outbound_queue_locks_consent_and_suppression_records(client, monkeypatc
     assert queued.status_code == 200, queued.text
     assert Contact in locked_models
     assert Lead in locked_models
+
+
+
+def test_call_creation_cannot_self_assert_recording_consent(client):
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls",
+        headers=headers(),
+        json={
+            "workspace_id": client.ws_id,
+            "direction": "inbound",
+            "phone_number": "+919999999999",
+            "recording_consent": "granted",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_transcript_requires_auditable_recording_consent_and_honors_withdrawal(client):
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls",
+        headers=headers(),
+        json={
+            "workspace_id": client.ws_id,
+            "direction": "inbound",
+            "phone_number": "+919999999999",
+        },
+    )
+    assert created.status_code == 201, created.text
+    call_id = created.json()["id"]
+    transcript_body = {"transcript_text": "Client requested an automation consultation."}
+
+    blocked = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/transcripts",
+        headers=headers(),
+        json=transcript_body,
+    )
+    assert blocked.status_code == 403
+
+    consented = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/recording-consent",
+        headers=headers(),
+        json={
+            "status": "granted",
+            "source": "verbal",
+            "evidence_reference": "consent-evidence:call-001",
+        },
+    )
+    assert consented.status_code == 200, consented.text
+
+    accepted = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/transcripts",
+        headers=headers(),
+        json=transcript_body,
+    )
+    assert accepted.status_code == 201, accepted.text
+
+    withdrawn = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/recording-consent",
+        headers=headers(),
+        json={
+            "status": "withdrawn",
+            "source": "verbal",
+            "evidence_reference": "consent-evidence:call-002",
+        },
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+
+    rejected_after_withdrawal = client.post(
+        f"/v1/orgs/{client.org_id}/telephony/calls/{call_id}/transcripts",
+        headers=headers(),
+        json=transcript_body,
+    )
+    assert rejected_after_withdrawal.status_code == 403
