@@ -77,9 +77,12 @@ the exact organization/workspace/artifact tuple. Thread-scoped artifacts remain
 disabled pending canonical thread ownership. It validates the lifecycle state
 and exact object evidence. A scan request transitions `quarantined` to
 `scanning`; a deletion request transitions an eligible artifact to `deleting`
-after checking legal hold. Those state changes and the outbox insert are flushed
-in the caller's single transaction. The caller must commit once or roll back
-both. Artifact row locking serializes concurrent lifecycle requests; retries
+after checking legal hold, requiring an active owner/admin/operator with an
+exact non-revoked workspace grant, and consuming a founder-approved
+`resource.delete` action bound to the artifact ID, metadata version, exact
+object version and SHA-256. Approval consumption, artifact unavailability,
+audit event and outbox insert share the same caller transaction. The caller
+must commit once or roll back both. Artifact row locking serializes concurrent lifecycle requests; retries
 with the original idempotency key return the original event. A second store
 request with a different key is rejected.
 
