@@ -1447,3 +1447,52 @@ def test_worker_runtime_role_cannot_create_objects_in_public_schema():
         assert can_use is True
     finally:
         engine.dispose()
+
+
+
+def test_red_team_claim_rpc_is_worker_only_and_requires_live_workspace_scope():
+    """Exercise the real PostgreSQL claim RPC without granting a tenant scope."""
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
+    app_engine = create_engine(os.getenv("AGENCY_OS_TEST_RLS_DATABASE_URL"), pool_pre_ping=True)
+    try:
+        with admin_engine.connect() as connection:
+            function = connection.execute(text("""
+                SELECT
+                    p.oid::regprocedure::text AS signature,
+                    pg_get_userbyid(p.proowner) AS owner
+                FROM pg_proc AS p
+                JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                WHERE n.nspname = 'agency_os_private'
+                  AND p.proname = 'claim_red_team_attempt'
+            """)).mappings().one_or_none()
+            assert function is not None, "Red Team claim RPC must be installed"
+            assert function["owner"] == "agency_os_migrator"
+            signature = function["signature"]
+
+        with worker_engine.connect() as connection:
+            assert connection.execute(text(
+                "SELECT has_function_privilege(current_user, :signature, 'EXECUTE')"
+            ), {"signature": signature}).scalar_one() is True
+            assert connection.execute(text(
+                "SELECT has_table_privilege(current_user, "
+                "'agency_os_private.red_team_worker_capabilities', 'SELECT')"
+            )).scalar_one() is False
+            with pytest.raises(DBAPIError):
+                connection.execute(text(
+                    "SELECT * FROM agency_os_private.claim_red_team_attempt(:worker_id, 60)"
+                ), {"worker_id": "worker-without-scope"}).all()
+            connection.rollback()
+
+        with app_engine.connect() as connection:
+            assert connection.execute(text(
+                "SELECT has_function_privilege(current_user, :signature, 'EXECUTE')"
+            ), {"signature": signature}).scalar_one() is False
+        with admin_engine.connect() as connection:
+            assert connection.execute(text(
+                "SELECT has_function_privilege('agency_os_app', :signature, 'EXECUTE')"
+            ), {"signature": signature}).scalar_one() is False
+    finally:
+        app_engine.dispose()
+        worker_engine.dispose()
+        admin_engine.dispose()
