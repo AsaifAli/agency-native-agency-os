@@ -111,6 +111,25 @@ def signed_record(secret=b"unit-test-only-secret"):
     encoded = base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
     return SignedAuditCheckpoint(payload=checkpoint_payload, signature=encoded)
 
+class TestKeyRegistry:
+    def resolve(self, key_id):
+        from app.audit_checkpoints import TrustedCheckpointKey
+
+        return TrustedCheckpointKey(
+            key_id=key_id,
+            signature_algorithm="test-hmac-sha256",
+            public_key_fingerprint="b" * 64,
+            status="active",
+            valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        )
+
+
+def persist_for_test(store, record, verifier):
+    return persist_checkpoint_idempotently(
+        store, record, verifier, key_registry=TestKeyRegistry()
+    )
+
+
 
 def test_checkpoint_canonical_bytes_are_stable_and_domain_separated():
     first = payload()
@@ -171,8 +190,8 @@ def test_store_retry_accepts_identical_existing_record_without_replacement():
 
     store = MemoryCheckpointStore()
     record = signed_record()
-    first = persist_checkpoint_idempotently(store, record, FakeVerifier(b"unit-test-only-secret"))
-    retry = persist_checkpoint_idempotently(store, record, FakeVerifier(b"unit-test-only-secret"))
+    first = persist_for_test(store, record, FakeVerifier(b"unit-test-only-secret"))
+    retry = persist_for_test(store, record, FakeVerifier(b"unit-test-only-secret"))
     assert first == "created"
     assert retry == "already_present"
     assert len(store.records) == 1
@@ -193,7 +212,7 @@ def test_store_rejects_conflicting_payload_at_same_deterministic_identity():
         signature=base64.urlsafe_b64encode(conflicting_signature).rstrip(b"=").decode("ascii"),
     )
     with pytest.raises(CheckpointConflictError):
-        persist_checkpoint_idempotently(store, conflicting_record, FakeVerifier(b"unit-test-only-secret"))
+        persist_for_test(store, conflicting_record, FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_store_detects_put_if_absent_without_read_after_write_record():
@@ -202,7 +221,7 @@ def test_store_detects_put_if_absent_without_read_after_write_record():
             return False
 
     with pytest.raises(RuntimeError, match="not readable"):
-        persist_checkpoint_idempotently(BrokenStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
+        persist_for_test(BrokenStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_store_created_record_requires_successful_read_after_write():
@@ -213,7 +232,7 @@ def test_store_created_record_requires_successful_read_after_write():
             return True
 
     with pytest.raises(RuntimeError, match="not readable"):
-        persist_checkpoint_idempotently(
+        persist_for_test(
             WriteWithoutVisibilityStore(), signed_record(), FakeVerifier(b"unit-test-only-secret")
         )
 
@@ -230,7 +249,7 @@ def test_store_created_record_rejects_mismatched_read_after_write():
             return True
 
     with pytest.raises(CheckpointConflictError):
-        persist_checkpoint_idempotently(CorruptingStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
+        persist_for_test(CorruptingStore(), signed_record(), FakeVerifier(b"unit-test-only-secret"))
 
 
 def test_signature_verification_distinguishes_provider_unavailability_from_bad_signature():
@@ -353,7 +372,7 @@ def test_store_rejects_invalid_signature_before_writing():
 
     store = MemoryCheckpointStore()
     with pytest.raises(CheckpointSignatureInvalidError):
-        persist_checkpoint_idempotently(
+        persist_for_test(
             store,
             signed_record(secret=b"untrusted-signing-secret"),
             FakeVerifier(b"unit-test-only-secret"),
@@ -379,7 +398,8 @@ def test_database_checkpoint_verification_uses_snapshot_reader_and_verified_sign
         },
     )
     result = verify_checkpoint_against_database(
-        object(), signed_record(), FakeVerifier(b"unit-test-only-secret")
+        object(), signed_record(), FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
     )
     assert result.status == "verified_historical"
     assert result.checkpoint_matches is True
@@ -420,7 +440,8 @@ def test_database_checkpoint_verification_rejects_bad_signature_before_database_
 
     monkeypatch.setattr(audit_chain, "read_audit_chain_checkpoint_snapshot", unexpected_read)
     result = verify_checkpoint_against_database(
-        object(), signed_record(), FakeVerifier(b"wrong-secret")
+        object(), signed_record(), FakeVerifier(b"wrong-secret"),
+        key_registry=TestKeyRegistry(),
     )
     assert result.status == "invalid_signature"
     assert result.checkpoint_matches is False
@@ -436,7 +457,7 @@ def test_store_rejects_new_checkpoint_below_latest_org_sequence():
         payload=latest_payload,
         signature=base64.urlsafe_b64encode(latest_signature).rstrip(b"=").decode("ascii"),
     )
-    persist_checkpoint_idempotently(
+    persist_for_test(
         store, latest, FakeVerifier(b"unit-test-only-secret")
     )
 
@@ -447,7 +468,7 @@ def test_store_rejects_new_checkpoint_below_latest_org_sequence():
         signature=base64.urlsafe_b64encode(stale_signature).rstrip(b"=").decode("ascii"),
     )
     with pytest.raises(CheckpointMonotonicityError):
-        persist_checkpoint_idempotently(
+        persist_for_test(
             store, stale, FakeVerifier(b"unit-test-only-secret")
         )
 
@@ -465,7 +486,7 @@ def test_monotonic_checkpoint_store_allows_sequence_gaps():
             payload=checkpoint_payload,
             signature=base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii"),
         )
-        assert persist_checkpoint_idempotently(
+        assert persist_for_test(
             store, record, FakeVerifier(b"unit-test-only-secret")
         ) == "created"
     assert sorted(item.payload.chain_sequence for item in store.records.values()) == [10, 25]
