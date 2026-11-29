@@ -38,6 +38,51 @@ class PrivateObjectReceipt:
     byte_size: int
 
 
+def validate_private_object_receipt(
+    receipt: PrivateObjectReceipt,
+    *,
+    expected_object_key: str,
+    expected_sha256: str,
+    expected_byte_size: int,
+) -> PrivateObjectReceipt:
+    """Fail closed unless provider evidence matches the exact expected object bytes."""
+    if (
+        not isinstance(expected_object_key, str)
+        or not expected_object_key
+        or len(expected_object_key) > 512
+    ):
+        raise ValueError("expected_object_key must contain 1-512 characters")
+    if (
+        not isinstance(expected_sha256, str)
+        or not _SHA256.fullmatch(expected_sha256)
+    ):
+        raise ValueError("expected_sha256 must be a lowercase SHA-256 digest")
+    if (
+        isinstance(expected_byte_size, bool)
+        or not isinstance(expected_byte_size, int)
+        or expected_byte_size <= 0
+    ):
+        raise ValueError("expected_byte_size must be a positive integer")
+
+    if not isinstance(receipt, PrivateObjectReceipt):
+        raise StorageIntegrityError("provider returned an invalid object receipt")
+    if (
+        receipt.object_key != expected_object_key
+        or not isinstance(receipt.object_version, str)
+        or not receipt.object_version.strip()
+        or len(receipt.object_version) > 256
+        or any(ord(char) < 32 or ord(char) == 127 for char in receipt.object_version)
+        or receipt.sha256 != expected_sha256
+        or isinstance(receipt.byte_size, bool)
+        or not isinstance(receipt.byte_size, int)
+        or receipt.byte_size != expected_byte_size
+    ):
+        raise StorageIntegrityError(
+            "provider receipt does not match the exact object key, version, digest, and size"
+        )
+    return receipt
+
+
 class PrivateObjectStorage(Protocol):
     """Minimum exact-version contract required from a private storage provider."""
 
