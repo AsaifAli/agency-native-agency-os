@@ -201,6 +201,66 @@ def test_agent_machine_identity_and_session_require_live_agent_member_state(
         db.close()
 
 
+
+def test_initial_machine_authentication_does_not_lock_agent_before_identity(
+    security_client, monkeypatch,
+):
+    """Authentication must not take Agent before the authoritative identity lock."""
+    from sqlalchemy.orm import Query
+    from app.machine_identity import issue_machine_credential
+    from app.models import Agent, DataClass
+    from app.workforce_models import WorkforceMember
+
+    secret, digest, prefix = issue_machine_credential()
+    agent_id = f"lock-order-agent-{uuid.uuid4().hex}"
+    db = security_client.factory()
+    agent_lock_attempts = []
+    original = Query.with_for_update
+
+    def observe_lock(query, *args, **kwargs):
+        entity = query.column_descriptions[0].get("entity")
+        if entity is Agent:
+            agent_lock_attempts.append(True)
+        return original(query, *args, **kwargs)
+
+    monkeypatch.setattr(Query, "with_for_update", observe_lock)
+    try:
+        agent = Agent(
+            id=agent_id, org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            name="Lock Order Agent", department="Engineering",
+            instructions="Synthetic lock-order test", runtime="mock",
+            data_class=DataClass.synthetic, enabled=True,
+        )
+        member = WorkforceMember(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            agent_id=agent_id, member_type="agent", name="Lock Order Agent",
+            title="Test Agent", department_key="engineering",
+            responsibilities=["Synthetic lock-order test"], autonomy_level=1,
+            status="active", is_founder_reserved=False,
+        )
+        identity = MachineIdentity(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Lock Order Credential", subject_type="agent", subject_id=agent_id,
+            token_hash=digest, token_prefix=prefix,
+            scopes=["sessions:create"], allowed_data_classes=["synthetic"],
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            created_by_user_id=security_client.founder.id,
+        )
+        db.add_all([agent, member, identity])
+        db.commit()
+
+        principal = authenticate_machine_token(
+            f"Bearer aos_mi_{identity.id}.{secret}", db
+        )
+        assert principal.identity.id == identity.id
+        assert agent_lock_attempts == [], (
+            "Initial bearer authentication must not lock Agent before "
+            "the identity-first authoritative lifecycle transaction"
+        )
+    finally:
+        db.close()
+
 def test_machine_identity_approval_is_bound_to_exact_scopes_and_data_classes(security_client):
     payload = {
         "workspace_id": security_client.workspace_id,
