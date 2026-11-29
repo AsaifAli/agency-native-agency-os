@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
@@ -334,7 +335,11 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
                 id=f"mcp-service-ws-{suffix}", org_id=org.id,
                 name="MCP service workspace",
             )
-            db.add(workspace)
+            other_workspace = Workspace(
+                id=f"mcp-service-other-ws-{suffix}", org_id=org.id,
+                name="Separate MCP workspace",
+            )
+            db.add_all([workspace, other_workspace])
             db.flush()
             identity = MachineIdentity(
                 id=identity_id, org_id=org.id, workspace_id=workspace.id,
@@ -347,9 +352,9 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
             )
             other_identity_id = str(uuid.uuid4())
             other_identity = MachineIdentity(
-                id=other_identity_id, org_id=org.id, workspace_id=workspace.id,
-                name="Separate Cowork integration", subject_type="service",
-                subject_id="cowork", token_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
+                id=other_identity_id, org_id=org.id, workspace_id=other_workspace.id,
+                name="Separate workspace integration", subject_type="service",
+                subject_id="separate-workspace", token_hash=hashlib.sha256(uuid.uuid4().bytes).hexdigest(),
                 token_prefix=f"aos_mi_{other_identity_id}.",
                 scopes=["sessions:create", "tools:invoke"],
                 allowed_data_classes=["public"],
@@ -357,8 +362,8 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
             )
             other_session_id = str(uuid.uuid4())
             other_session = AgentSession(
-                id=other_session_id, org_id=org.id, workspace_id=workspace.id,
-                machine_identity_id=other_identity_id, purpose="Separate client session",
+                id=other_session_id, org_id=org.id, workspace_id=other_workspace.id,
+                machine_identity_id=other_identity_id, purpose="Separate workspace session",
                 data_class="public", status="active", created_at=now, last_seen_at=now,
                 expires_at=now + timedelta(minutes=30),
             )
@@ -408,6 +413,15 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
                 f"Bearer aos_mi_{identity_id}.{raw_secret}", db
             )
             assert db.info["agency_os_rls_context"]["machine_identity_lookup_id"] == identity_id
+            with pytest.raises(HTTPException):
+                authenticate_machine_session(
+                    db, f"Bearer aos_mi_{identity_id}.{raw_secret}", other_session_id
+                )
+            db.rollback()
+
+            principal = authenticate_machine_token(
+                f"Bearer aos_mi_{identity_id}.{raw_secret}", db
+            )
             session = create_agent_session(
                 db, principal, purpose="Claude Code integration session",
                 data_class="public", ttl_seconds=1800,
@@ -428,6 +442,8 @@ def test_service_identity_mcp_credential_uses_narrow_database_capabilities():
             visible_session_ids = {row[0] for row in db.query(AgentSession.id).all()}
             assert visible_identity_ids == {identity_id}
             assert visible_session_ids == {session_id}
+            assert other_identity_id not in visible_identity_ids
+            assert other_session_id not in visible_session_ids
 
             issued = issue_session_credential(
                 db, principal, session_id=session_id, ttl_seconds=600
