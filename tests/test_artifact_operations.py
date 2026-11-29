@@ -374,3 +374,27 @@ def test_delete_rejects_noncanonical_object_key_without_mutation(artifact_contex
     assert artifact.status == "available"
     assert artifact.version == 1
     assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_delete_rejects_stored_artifact_without_object_version(artifact_context):
+    from app.artifact_operations import ArtifactOperationError, enqueue_artifact_operation
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "quarantined"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = None
+    artifact.sha256 = "2" * 64
+    artifact.byte_size = 10
+    ctx["db"].commit()
+
+    with pytest.raises(ArtifactOperationError, match="exact stored object version"):
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-no-version",
+        )
+
+    ctx["db"].refresh(artifact)
+    assert artifact.status == "quarantined"
+    assert artifact.version == 1
+    assert ctx["db"].query(OutboxEvent).count() == 0
