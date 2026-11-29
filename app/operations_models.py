@@ -130,6 +130,12 @@ class ContractRecord(Base):
         Index("ix_contract_records_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('draft','pending_approval','executed','rejected','terminated')", name="ck_contract_record_status"),
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_contract_records_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "id", "client_id", name="uq_contract_records_scope_client"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_contract_records_client_scope",
+        ),
         CheckConstraint("amount_minor >= 0", name="ck_contract_record_amount_nonnegative"),
     )
 
@@ -166,9 +172,9 @@ class ClientOnboarding(Base):
             ondelete="RESTRICT", name="fk_onboardings_client_scope",
         ),
         ForeignKeyConstraint(
-            ["org_id", "workspace_id", "contract_id"],
-            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id"],
-            ondelete="RESTRICT", name="fk_onboardings_contract_scope",
+            ["org_id", "workspace_id", "contract_id", "client_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"],
+            ondelete="RESTRICT", name="fk_onboardings_contract_client_scope",
         ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id", "project_id"],
