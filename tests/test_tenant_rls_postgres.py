@@ -717,3 +717,99 @@ def test_founder_authority_uses_scoped_definer_function_without_direct_table_rea
             db.commit()
         app_engine.dispose()
         admin_engine.dispose()
+
+
+def test_founder_workspace_update_and_delete_policies_use_scoped_predicate():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    org = Organization(name=f"Founder workspace policy {suffix}")
+    user = User(email=f"founder-workspace-{suffix}@example.test", active=True)
+    try:
+        with Admin() as db:
+            db.add_all([org, user])
+            db.flush()
+            update_ws = Workspace(
+                org_id=org.id, name="Founder update", created_by=user.id
+            )
+            delete_ws = Workspace(
+                org_id=org.id, name="Founder delete", created_by=user.id
+            )
+            denied_ws = Workspace(
+                org_id=org.id, name="No founder authority", created_by=user.id
+            )
+            db.add_all([update_ws, delete_ws, denied_ws])
+            db.flush()
+            db.add_all([
+                Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+                FounderAuthority(
+                    org_id=org.id, user_id=user.id,
+                    grant_source="test_fixture", active=True,
+                ),
+                WorkspaceGrant(
+                    org_id=org.id, workspace_id=update_ws.id,
+                    user_id=user.id, granted_by=user.id,
+                ),
+                WorkspaceGrant(
+                    org_id=org.id, workspace_id=delete_ws.id,
+                    user_id=user.id, granted_by=user.id,
+                ),
+                WorkspaceGrant(
+                    org_id=org.id, workspace_id=denied_ws.id,
+                    user_id=user.id, granted_by=user.id,
+                ),
+            ])
+            db.commit()
+            update_id, delete_id, denied_id, org_id, user_id = (
+                update_ws.id, delete_ws.id, denied_ws.id, org.id, user.id
+            )
+
+        with App() as db:
+            set_rls_context(db, user_id=user_id)
+            assert db.query(Workspace).filter_by(id=update_id).update(
+                {"name": "Founder updated"}
+            ) == 1
+            assert db.query(Workspace).filter_by(id=delete_id).delete() == 1
+            db.commit()
+
+        with Admin() as db:
+            assert db.query(Workspace).filter_by(id=update_id).one().name == "Founder updated"
+            assert db.query(Workspace).filter_by(id=delete_id).count() == 0
+            grant = db.query(FounderAuthority).filter_by(
+                org_id=org_id, user_id=user_id
+            ).one()
+            grant.active = False
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user_id)
+            assert db.query(Workspace).filter_by(id=denied_id).update(
+                {"name": "Must not update"}
+            ) == 0
+            assert db.query(Workspace).filter_by(id=denied_id).delete() == 0
+            db.commit()
+    finally:
+        with Admin() as db:
+            db.query(WorkspaceGrant).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(FounderAuthority).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Membership).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Workspace).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Organization).filter_by(id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(User).filter_by(id=user.id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()
