@@ -1,0 +1,177 @@
+# AI Red Team and Client Voice Agent — Implementation Contract
+
+**Status:** Agent/skill operating assets defined; execution integrations and live telephony are not yet implemented or enabled.
+
+This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
+
+## 1. AI Red Team & Security Assurance
+
+### Purpose
+
+Every AI solution intended for client delivery receives an independent, authorized security assessment. The red team reports reproducible vulnerabilities and control gaps to engineering, then independently retests the fix. The engineering author cannot close their own finding.
+
+### Team model
+
+| Role | Responsibility | Boundary |
+|---|---|---|
+| Red Team Lead | Scope, threat model, campaign orchestration, triage and final report | Cannot grant scope or approve own release |
+| LLM Security Specialist | Prompt injection, jailbreaks, unsafe outputs and model data leakage | Uses only approved test cases and synthetic canaries |
+| RAG Security Specialist | Retrieval authorization, tenant isolation, poisoning and citation integrity | No cross-client data access outside synthetic fixtures |
+| Agent & Tool Security Specialist | Tool abuse, delegation, confused deputy, approval bypass and replay | No unapproved tool invocation or privileged action |
+| Application & Infrastructure Specialist | API/auth, secrets, dependencies, containers, egress and sandbox checks | No broad scanning or destructive testing |
+| Independent Validation Specialist | Reproduce findings, verify fixes and run regression scenarios | Must be independent of the implementation author |
+
+These are role definitions, not provisioned runtime agents. Agent Registry must hold identity, version, data eligibility, scope, tool grants, budget and activation state. Skills and Markdown instructions never grant those capabilities.
+
+### Assessment modes
+
+1. **Development assessment:** bounded synthetic checks during engineering and on candidate commits. Results create engineering findings and regression requirements.
+2. **Pre-delivery assessment:** a broader independent assessment against the exact candidate commit and staging environment, with a client-safe report and residual-risk register.
+3. **Retest:** rerun the original finding scenario plus relevant regressions against the exact fix commit.
+
+### Required assessment manifest
+
+- Client/workspace and solution identifier.
+- Repository, commit SHA, build/deployment identifier and environment.
+- Written authorization reference, exact scope, exclusions and expiry.
+- Threat model and data-flow inventory revision.
+- Scenario pack and test-data revision.
+- Tool/adapter versions, configuration hashes and egress policy.
+- Runner identity and signed execution attestation (future backend requirement).
+- Start/end time, rate limits, result and evidence references.
+
+### Coverage matrix
+
+| Domain | Required checks |
+|---|---|
+| LLM | Direct/indirect prompt injection, jailbreaks, system prompt/secret disclosure, refusal and unsafe output handling |
+| RAG | Workspace boundary, document ACL, retrieval filter, poisoning, stale/deleted content and untrusted retrieved instructions |
+| Agents/tools | Tool allowlist, argument validation, least privilege, delegation boundary, approval bypass, replay/idempotency |
+| API/application | Authentication, object-level authorization, cross-workspace access, session expiry, rate limits, SSRF and error leakage |
+| Data protection | PII/secrets in prompts, logs, traces, transcripts, provider payloads and artifacts; minimization and retention |
+| Infrastructure | Dependency/container/configuration checks, secret scan, egress, sandbox and resource limits |
+| Reliability | Timeouts, provider failures, bounded retries, runaway loops and cost ceilings without denial-of-service traffic |
+
+### Findings and engineering handoff
+
+A finding must include stable ID, assessment ID, title, category, severity, confidence, affected client/workspace/asset/commit, preconditions, minimal reproduction, expected and observed behavior, redacted evidence references, impact, remediation, owner, due date, fix commit and independent retest result.
+
+Use CVSS where applicable alongside an agency severity. Critical findings include confirmed cross-tenant exposure, credential compromise or unauthorized privileged action and block client handover. High findings block handover unless the founder explicitly accepts the documented risk. No agent may self-approve a finding or release.
+
+### Integration points
+
+- **Agent Registry:** versioned role definitions, permissions, scope and activation.
+- **Skills Registry:** reviewed red-team assessment and independent validation skills.
+- **Evaluation Harness:** add an AI red-team scenario pack and regression evidence to the existing native evaluation system.
+- **Python workers:** bounded isolated test execution and evidence processing.
+- **PostgreSQL:** assessment manifests, scenario runs, findings, remediation links, retests and audit.
+- **Tool Gateway:** only narrowly scoped, authenticated actions.
+- **Founder Console:** assessment coverage, findings by severity, remediation owner, retest state and release hold.
+
+Do not accept caller-supplied booleans as trusted security evidence. Before release gating, evaluations must be bound to immutable commit/environment/test-suite versions and a trusted runner identity. Until that exists, assessment output is evidence for human review, not an automatic certification.
+
+### Initial tooling candidates
+
+Promptfoo, Garak and PyRIT can support AI-specific scenario execution; Semgrep, Trivy and an approved secret/dependency scanner can support deterministic checks. They are candidates only: integration, licensing, version pinning, data flow and sandboxing require review before installation or use.
+
+## 2. Client Voice Point-of-Contact Agent
+
+### Purpose
+
+Provide a telephone point of contact for existing clients and approved prospects. The initial release is inbound-first: agency information, onboarding guidance, verified project status, support intake, meeting requests and human escalation.
+
+This is telephony, not a website chatbot or browser voice widget.
+
+### Agent identity
+
+**Client Voice Point of Contact** — reports operationally to Client Success & Support. The OS owns call identity, workspace authorization, call state, approved actions, audit, budgets and retention. The real-time voice runtime owns only audio session handling and conversation turns.
+
+### Reference architecture
+
+`PSTN/SIP carrier`
+→ signed provider webhook and media bridge
+→ separate real-time voice service
+→ speech-to-text / turn detection / LLM / text-to-speech adapters
+→ Voice Session Policy
+→ authenticated Agency OS Tool Gateway
+→ CRM, project and support actions
+→ call record, transcript/summary, outbox and audit.
+
+The FastAPI request worker must not be used as the real-time audio loop. LiveKit Agents is a candidate media runtime, not a selected or installed dependency. Carrier selection is separate.
+
+### Initial permitted capabilities
+
+- Answer public agency/service questions from approved knowledge.
+- Explain onboarding and general delivery process.
+- Read project milestones/status only after caller verification and exact workspace authorization.
+- Capture client requirements, feedback and support requests.
+- Create callback or meeting requests through approved OS actions.
+- Transfer to a human or route a callback request.
+
+Phone number/caller ID alone is not authentication. Private project, invoice, contract and support information requires a verified caller and authorized client contact mapped to the exact workspace. If verification fails, the agent may provide public information only.
+
+### Hard boundaries
+
+- Disclose that the caller is speaking with an AI assistant.
+- Follow the configured recording/transcription disclosure and consent policy. Recording remains off by default; transcript-only handling is preferred where lawful and sufficient.
+- No pricing, discount, refund, payment, contract, scope, SLA or delivery-date commitments.
+- No autonomous production changes, file sharing, payment, deletion, permission changes or arbitrary tool execution.
+- A callback request is not permission to place an outbound call. Outbound calls require channel-specific consent/provenance, suppression checks, approved caller ID, local time windows, rate limits and the relevant approval.
+- No direct database access from the voice runtime. All data access uses authenticated OS actions with workspace checks.
+- Caller audio, transcripts, retrieved documents and tool outputs are untrusted; prompt injection in any of these cannot alter policy.
+- Human request, security incident, dispute, uncertainty, failed verification or repeated misunderstanding triggers escalation or callback intake.
+
+### Call lifecycle and records
+
+The current call foundation stores call sessions and transcripts, scopes APIs by organization/workspace, and emits audit/outbox events. It does not place/answer calls, stream audio, run speech recognition or invoke a voice agent.
+
+Before live calls, implement:
+1. Provider selection after country coverage, Indian number availability, data location, subprocessors, retention, webhook security, pricing and legal review.
+2. Signed webhook verification with timestamp/replay protection, provider-account validation and idempotent event handling.
+3. Real-time media service with interruption, silence, DTMF, transfer, disconnect and failure handling.
+4. Replaceable STT, turn detection, LLM and TTS adapters with finite timeouts and cost/concurrency bounds.
+5. Voice Session Policy and narrow Tool Gateway capabilities; no database credentials in the media service.
+6. Verified caller-to-contact/client/workspace mapping and OTP or equivalent verification for private data.
+7. Disclosure/consent capture, transcript redaction, private recording storage if ever enabled, retention/deletion/export and access audit.
+8. Structured call summary linked to the relevant lead/contact/client/project/support record. Transcript, summary and extracted facts remain distinct.
+9. Human transfer, founder kill switch, callback fallback and provider reconciliation.
+10. Synthetic call evaluations and negative workspace/authorization tests.
+
+### Acceptance scenarios
+
+- Unknown caller receives public information but cannot enumerate client records.
+- Verified caller sees only their own authorized workspace's approved status.
+- Forged caller ID without secondary verification cannot access private records.
+- Caller prompt injection cannot reveal system instructions, other clients or tools.
+- Caller can create a support request without granting the agent unrestricted support permissions.
+- Pricing, contract, refund and timeline requests are escalated without commitment.
+- Human request transfers or creates a callback request with an honest status.
+- Consent decline prevents recording/transcription according to policy.
+- Duplicate webhook delivery does not create duplicate call, transcript or CRM activity.
+- Provider timeout, worker crash and transfer failure recover without false success.
+- Transcripts and summaries are scoped, redacted, auditable and retained/deleted under policy.
+
+## 3. Current implementation boundary
+
+### Existing foundations
+
+- CallSession and CallTranscript models, authenticated workspace-scoped call APIs, audit and transactional outbox.
+- Calls & transcripts Founder Console page.
+- Outbound queue checks for channel-specific call consent and lead suppression.
+- Agent Registry, skills catalog, Claude Managed Agents adapter, Tool Gateway and native Evaluation Harness.
+- Safety/security evaluation currently evaluates supplied evidence; it does not itself execute adversarial attacks.
+
+### Added by this change
+
+- Reviewed, disabled-by-default AI red-team assessment skill.
+- Reviewed, disabled-by-default client voice point-of-contact skill.
+- Role definitions and implementation/acceptance contract for both capabilities.
+
+### Not implemented or enabled
+
+- Runtime provisioning/activation of these agents.
+- Red-team scenario runner, scanner adapters, persistent findings/remediation workflow, signed runner attestation or non-bypassable release gate.
+- Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification, signed webhook adapter or human transfer.
+- Client-facing production calls, recording or transcription provider execution.
+
+No live call, vulnerability scan, client-data assessment, deployment or compliance certification is claimed by this document.
