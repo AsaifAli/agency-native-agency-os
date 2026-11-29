@@ -97,3 +97,70 @@ No cloud storage provider, KMS, key, or immutable-retention capability is assume
 ## Release gate
 
 The database-enforced local chain and verifier are implemented and exercised by PostgreSQL integration tests. Until an independent signed checkpoint adapter, adversarial concurrency/tampering tests, restore tests, and operational checkpoint verification are implemented and verified, describe audit logging as append-only with database-local tamper detection—not cryptographically tamper-evident against a privileged database attacker. Production readiness remains NO-GO for this control.
+
+## Checkpoint adapter contract and execution model
+
+The first implementation must remain provider-neutral. Do not select a cloud KMS, object store, or retention product until the founder approves the provider, region, account boundary, cost, and operational ownership. Keep the signing and storage implementations behind separate adapters so either can be replaced without changing audit-event persistence or verification semantics.
+
+### Signed record
+
+The signed checkpoint payload is a versioned canonical document containing:
+
+- checkpoint_format_version
+- organization_id
+- chain_sequence
+- chain_head_hash (lowercase hex SHA-256)
+- chain_serialization_version
+- checkpoint_created_at (UTC, fixed precision)
+- signing_key_id
+- signature_algorithm
+
+The signature is computed over a domain-separated canonical byte representation, not over a database-generated JSON string whose key ordering or number formatting may vary. The domain separator must identify this application and checkpoint format, for example: agency-os.audit-checkpoint.v1 followed by a newline. The detached signature is stored alongside the exact signed payload. Verification must reject unknown format versions, algorithms, key IDs, malformed hashes, invalid timestamps, and non-canonical encodings. Do not hard-code an algorithm until the selected KMS/HSM and offline verification libraries are confirmed to support the same profile.
+
+### Adapter boundaries
+
+Keep three responsibilities separate:
+
+1. Checkpoint builder: reads a consistent committed chain head and constructs the canonical payload. It has read-only database access and no signing or external-storage credentials.
+2. Signing adapter: signs only the approved checkpoint payload using a key held outside PostgreSQL and outside application/worker database credentials. Prefer a managed KMS/HSM or isolated signing service; private key material must never be returned to the application.
+3. Checkpoint store: conditionally creates and retrieves exact checkpoint objects in an independently administered destination with immutable/retention-locked storage. It must support read-after-write verification and must not permit silent replacement or deletion during the retention period.
+
+The public interfaces should expose typed operations such as sign(payload, key_id), put_if_absent(checkpoint_id, record), get(checkpoint_id), and list_for_org(organization_id). These are interface requirements, not implemented methods or a claim that a provider is configured.
+
+### Identity, ordering, and retries
+
+Use a deterministic checkpoint identity derived from organization ID, chain sequence, and checkpoint format version. A retry for the same identity must be idempotent: an identical existing record is success after signature and payload verification; a different payload at the same identity is a hard conflict and security alert. Never overwrite a conflicting record.
+
+Checkpoints must be monotonic per organization. A lower sequence must not replace a higher trusted checkpoint. If a sequence is skipped, the verifier must retain the gap as explicit status and must not describe the skipped interval as externally checkpointed. A checkpoint at sequence N attests to the chain head at N; it does not attest to later events.
+
+The checkpoint workflow runs asynchronously after the event transaction commits, using a versioned outbox event and a persisted execution record. External signing/storage calls occur outside database transactions. Use bounded retries, backoff, idempotency, dead-letter handling, and reconciliation that compares database heads with independently stored checkpoints. Never assume exactly-once delivery. A timeout after a successful external write must be recoverable by reading the deterministic checkpoint identity before retrying.
+
+### Verification and failure behavior
+
+Verification must:
+- validate the record format and canonical bytes;
+- resolve the historical public key by key ID and verify the detached signature;
+- enforce organization identity and monotonic sequence rules;
+- recompute the database chain through the exact checkpoint sequence;
+- compare the recomputed sequence and head hash with the signed payload;
+- report separately whether the local chain is internally valid, the signature is valid, the checkpoint matches, and the latest committed head is checkpointed.
+
+A valid signature alone does not prove that the current database matches the checkpoint. A valid local chain alone does not prove that a trusted checkpoint exists. A newer database head than the latest checkpoint is pending checkpoint, not verified. Missing storage, unavailable signing, key-resolution failure, conflicting records, or reconciliation lag must be visible and alertable; none may silently downgrade to local-only success.
+
+Checkpoint creation failure must not roll back an already committed audit event. It must leave a durable pending execution/outbox record and raise operational status until reconciliation succeeds. Founder dashboard status should show latest committed sequence, latest independently checkpointed sequence, checkpoint age, pending count, failures, key ID, and last successful verification. Do not expose signing material or sensitive audit payloads in metrics or logs.
+
+### Key lifecycle and recovery
+
+Maintain public verification keys and key metadata independently of the database being verified. Key rotation must preserve old public keys for the full checkpoint-retention and audit-retention periods. Rotation records must be signed or anchored by an already trusted key and must define activation, overlap, retirement, revocation, and emergency-compromise procedures. Backup and restore must include key metadata and public verification material; private key recovery remains within the KMS/HSM provider's tested recovery process.
+
+### Acceptance gates before enabling
+
+- Founder approves a concrete signing and immutable-storage provider and its account/region boundary.
+- Threat model documents who can invoke signing, who can administer retention, and how compromise of each principal is detected.
+- Conditional create, retention lock, read-after-write, historical key lookup, and restore behavior are proven against the real provider.
+- Integration tests cover duplicate delivery, timeout-after-write, conflicting same-sequence records, rollback attempts, gaps, wrong organization, invalid signatures, key rotation, revocation, and database rewrite after a retained checkpoint.
+- Synthetic end-to-end tests prove event commit → outbox → checkpoint sign/store → read-back → independent verification → audit/metrics.
+- Alerts and reconciliation detect a stalled checkpoint pipeline and prevent the dashboard from reporting uncheckpointed events as tamper-evident.
+- Founder reviews operational runbooks, retention/deletion obligations, costs, RPO/RTO, and recovery evidence.
+
+Until these gates pass, keep the checkpoint adapters unconfigured and the release status NO-GO for privileged-database tamper evidence.
