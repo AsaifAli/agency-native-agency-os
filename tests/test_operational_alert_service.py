@@ -160,3 +160,39 @@ def test_outbox_alert_lifecycle_audit_and_outbox_roll_back_atomically():
         assert db.query(OutboxEvent).count() == 0
     finally:
         _cleanup(engine, db)
+
+
+def test_alert_recurrence_preserves_prior_acknowledgement_evidence():
+    engine, db, org_id, workspace_id = _session()
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    try:
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary("expired_leases_detected"), now=now,
+        )
+        db.commit()
+        row = db.query(OperationalAlert).one()
+        row.status = "acknowledged"
+        row.acknowledged_by_user_id = "u1"
+        row.acknowledged_at = now
+        db.commit()
+
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary(), now=now.replace(minute=1),
+        )
+        db.commit()
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary("expired_leases_detected"), now=now.replace(minute=2),
+        )
+        db.commit()
+
+        row = db.query(OperationalAlert).one()
+        assert row.status == "active"
+        assert row.occurrence_count == 2
+        assert row.acknowledged_by_user_id == "u1"
+        assert row.acknowledged_at.replace(tzinfo=timezone.utc) == now
+        assert row.resolved_at is None
+    finally:
+        _cleanup(engine, db)
