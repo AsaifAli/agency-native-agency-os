@@ -12,9 +12,9 @@ from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.models import Role, EvaluationRun, Workspace
 from app.audit import record_event
 from app.telephony.models import OutboxEvent
-from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
+from app.domain_models import Client, Contact, ContactActivity, Lead, LeadAttributionTouchpoint, LeadResearchRecord, LeadQualificationAssessment, OutreachDraft, Opportunity, Project, Milestone, ProjectOutcome, OutcomeMeasurement
 from app.domain_schemas import (
-    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
+    ClientCreate, ClientOut, ContactCreate, ContactOut, ContactActivityCreate, ContactActivityOut, LeadCreate, LeadOut, LeadAttributionCreate, LeadAttributionOut, LeadResearchCreate, LeadResearchOut, LeadQualificationAssessmentCreate, LeadQualificationDecision, LeadQualificationAssessmentOut, OutreachDraftCreate, OutreachDraftReview, OutreachDraftOut,
     LeadStageUpdate, OpportunityCreate, OpportunityOut, OpportunityStageUpdate,
     ProjectCreate, ProjectOut, ProjectStatusUpdate, MilestoneCreate,
     MilestoneOut, MilestoneStatusUpdate, ProjectOutcomeCreate, ProjectOutcomeOut,
@@ -450,6 +450,127 @@ def create_lead_research(
         idempotency_key="lead-research-recorded:" + item.id,
         payload={"lead_id": lead.id, "fit_score": item.fit_score},
     ))
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.post(
+    "/leads/{lead_id}/qualification-assessments",
+    response_model=LeadQualificationAssessmentOut,
+    status_code=201,
+)
+def create_lead_qualification_assessment(
+    org_id: str, lead_id: str, body: LeadQualificationAssessmentCreate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    _write_access(org_id, p, db, body.workspace_id)
+    lead = _scoped_parent(
+        db, Lead, object_id=lead_id, org_id=org_id,
+        workspace_id=body.workspace_id, label="Lead",
+    )
+    if lead.stage == "suppressed":
+        raise HTTPException(409, "Suppressed leads cannot be qualified")
+    if len(set(body.research_record_ids)) != len(body.research_record_ids):
+        raise HTTPException(422, "Research record IDs must be unique")
+    records = (
+        db.query(LeadResearchRecord)
+        .filter(
+            LeadResearchRecord.org_id == org_id,
+            LeadResearchRecord.workspace_id == body.workspace_id,
+            LeadResearchRecord.lead_id == lead.id,
+            LeadResearchRecord.id.in_(body.research_record_ids),
+        )
+        .all()
+    )
+    if len(records) != len(body.research_record_ids):
+        raise HTTPException(404, "One or more research records were not found for this lead and workspace")
+    fit_score = round(sum(row.fit_score for row in records) / len(records))
+    confidence_score = round(sum(row.confidence_score for row in records) / len(records))
+    score = round((fit_score * 70 + confidence_score * 30) / 100)
+    recommendation = (
+        "qualified" if score >= 70 and confidence_score >= 70
+        else "not_qualified" if score < 40
+        else "review_required"
+    )
+    item = LeadQualificationAssessment(
+        org_id=org_id, workspace_id=body.workspace_id, lead_id=lead.id,
+        score=score, confidence_score=confidence_score,
+        recommendation=recommendation,
+        score_components={
+            "fit_score": {"value": fit_score, "weight": 70},
+            "confidence_score": {"value": confidence_score, "weight": 30},
+        },
+        research_record_ids=list(body.research_record_ids),
+        created_by=p.user.id,
+    )
+    db.add(item)
+    db.flush()
+    _event(db, org_id, p.user.id, "lead.qualification_assessed",
+           "lead_qualification_assessment", item.id, body.workspace_id,
+           {"lead_id": lead.id, "score": score,
+            "confidence_score": confidence_score,
+            "recommendation": recommendation,
+            "research_record_count": len(records)})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.get(
+    "/leads/{lead_id}/qualification-assessments",
+    response_model=list[LeadQualificationAssessmentOut],
+)
+def list_lead_qualification_assessments(
+    org_id: str, lead_id: str, workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_membership(org_id, p, db)
+    _scoped_parent(db, Lead, object_id=lead_id, org_id=org_id,
+                   workspace_id=workspace_id, label="Lead")
+    return (
+        db.query(LeadQualificationAssessment)
+        .filter_by(org_id=org_id, workspace_id=workspace_id, lead_id=lead_id)
+        .order_by(LeadQualificationAssessment.created_at.asc(),
+                  LeadQualificationAssessment.id.asc())
+        .all()
+    )
+
+
+@router.post(
+    "/qualification-assessments/{assessment_id}/decision",
+    response_model=LeadQualificationAssessmentOut,
+    status_code=201,
+)
+def decide_lead_qualification_assessment(
+    org_id: str, assessment_id: str, body: LeadQualificationDecision,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    require_founder_authority(db, org_id, p.user.id)
+    _workspace(db, org_id, body.workspace_id)
+    item = (
+        db.query(LeadQualificationAssessment)
+        .filter_by(id=assessment_id, org_id=org_id, workspace_id=body.workspace_id)
+        .with_for_update()
+        .first()
+    )
+    if item is None:
+        raise HTTPException(404, "Qualification assessment not found")
+    if item.decision is not None:
+        raise HTTPException(409, "Qualification assessment already has a founder decision")
+    try:
+        rationale, redaction_counts = sanitize_text(body.rationale.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Decision rationale blocked by data-protection policy") from exc
+    if not rationale:
+        raise HTTPException(422, "Decision rationale is required")
+    item.decision = body.decision
+    item.rationale = rationale
+    item.decided_by_user_id = p.user.id
+    item.decided_at = datetime.now(timezone.utc)
+    _event(db, org_id, p.user.id, "lead.qualification_decided",
+           "lead_qualification_assessment", item.id, body.workspace_id,
+           {"decision": body.decision, "redaction_counts": redaction_counts})
     db.commit()
     db.refresh(item)
     return item
