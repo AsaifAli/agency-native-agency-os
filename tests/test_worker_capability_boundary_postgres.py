@@ -520,7 +520,7 @@ def test_worker_public_table_grants_are_least_privilege():
         "executions", "lead_research_drafts", "machine_identities",
         "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
-        "workspaces",
+        "workspaces", "provider_usage_observations",
     }
     expected_insert = {
         "audit_events", "executions", "provider_usage_observations",
