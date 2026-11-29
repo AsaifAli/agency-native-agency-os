@@ -175,3 +175,31 @@ def test_store_detects_put_if_absent_without_read_after_write_record():
 
     with pytest.raises(RuntimeError, match="not readable"):
         persist_checkpoint_idempotently(BrokenStore(), signed_record())
+
+
+def test_store_created_record_requires_successful_read_after_write():
+    class WriteWithoutVisibilityStore(MemoryCheckpointStore):
+        def put_if_absent(self, checkpoint_id, record):
+            # Simulates an adapter claiming success without making the object
+            # readable (or a write whose visibility outcome is unknown).
+            return True
+
+    with pytest.raises(RuntimeError, match="not readable"):
+        persist_checkpoint_idempotently(
+            WriteWithoutVisibilityStore(), signed_record()
+        )
+
+
+def test_store_created_record_rejects_mismatched_read_after_write():
+    class CorruptingStore(MemoryCheckpointStore):
+        def put_if_absent(self, checkpoint_id, record):
+            self.records[checkpoint_id] = record
+            # Simulate a faulty/misconfigured adapter returning different
+            # bytes from the object that was just conditionally created.
+            self.records[checkpoint_id] = signed_record(
+                secret=b"different-unit-test-secret"
+            )
+            return True
+
+    with pytest.raises(CheckpointConflictError):
+        persist_checkpoint_idempotently(CorruptingStore(), signed_record())
