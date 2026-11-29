@@ -347,9 +347,15 @@ def persist_checkpoint_idempotently(
     store: ImmutableCheckpointStore,
     record: SignedAuditCheckpoint,
     verifier: CheckpointSignatureVerifier,
+    *,
+    key_registry: CheckpointKeyRegistry | None = None,
 ) -> str:
-    """Conditionally create and read back a record with trusted signature checks."""
-    if not verify_checkpoint_signature(record, verifier):
+    """Conditionally create and read back a record with trusted signature checks.
+
+    Production callers must pass the independent key registry unless their
+    verifier adapter itself enforces the identical lifecycle policy.
+    """
+    if not verify_checkpoint_signature(record, verifier, key_registry=key_registry):
         raise CheckpointSignatureInvalidError(
             "checkpoint signature failed verification before persistence"
         )
@@ -370,7 +376,7 @@ def persist_checkpoint_idempotently(
         raise CheckpointConflictError(
             "different checkpoint content exists for deterministic identity"
         )
-    if not verify_checkpoint_signature(existing, verifier):
+    if not verify_checkpoint_signature(existing, verifier, key_registry=key_registry):
         raise CheckpointSignatureInvalidError(
             "stored checkpoint signature failed read-after-write verification"
         )
@@ -444,9 +450,10 @@ def verify_checkpoint_against_chain(
     database_head_sequence: int,
     database_hash_at_checkpoint: str | None,
     database_serialization_version: int,
+    key_registry: CheckpointKeyRegistry | None = None,
 ) -> CheckpointChainVerification:
     """Verify signature, then compare the DB's exact checkpoint prefix."""
-    if not verify_checkpoint_signature(record, verifier):
+    if not verify_checkpoint_signature(record, verifier, key_registry=key_registry):
         return CheckpointChainVerification(
             status="invalid_signature",
             signature_valid=False,
@@ -472,6 +479,8 @@ def verify_checkpoint_against_database(
     connection: object,
     record: SignedAuditCheckpoint,
     verifier: CheckpointSignatureVerifier,
+    *,
+    key_registry: CheckpointKeyRegistry | None = None,
 ) -> CheckpointChainVerification:
     """Verify a signed checkpoint against a trusted stable PostgreSQL snapshot.
 
@@ -480,7 +489,7 @@ def verify_checkpoint_against_database(
     recomputes the local chain and reads the exact checkpoint prefix in that
     same transaction. Signature verification occurs before any DB read.
     """
-    if not verify_checkpoint_signature(record, verifier):
+    if not verify_checkpoint_signature(record, verifier, key_registry=key_registry):
         return CheckpointChainVerification(
             status="invalid_signature",
             signature_valid=False,
