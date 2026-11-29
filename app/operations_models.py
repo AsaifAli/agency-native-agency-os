@@ -483,3 +483,65 @@ class SupportCaseMessage(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+class OperationalAlert(Base):
+    """Durable, deduplicated operational condition; not a client support case."""
+    __tablename__ = "operational_alerts"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "source", "alert_key",
+            name="uq_operational_alert_workspace_identity",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_operational_alert_scope_id",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"],
+            ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE",
+            name="fk_operational_alert_workspace_scope",
+        ),
+        CheckConstraint(
+            "source IN ('outbox')",
+            name="ck_operational_alert_source",
+        ),
+        CheckConstraint(
+            "alert_key IN ('pending_age_exceeded','expired_leases_detected',"
+            "'dead_letter_threshold_exceeded','exhausted_pending_detected')",
+            name="ck_operational_alert_key",
+        ),
+        CheckConstraint(
+            "severity IN ('warning','critical')",
+            name="ck_operational_alert_severity",
+        ),
+        CheckConstraint(
+            "status IN ('active','acknowledged','resolved')",
+            name="ck_operational_alert_status",
+        ),
+        CheckConstraint(
+            "occurrence_count >= 1",
+            name="ck_operational_alert_occurrence_count",
+        ),
+        Index(
+            "ix_operational_alerts_scope_status_last_seen",
+            "org_id", "workspace_id", "status", "last_observed_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    alert_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), default="warning", server_default="warning", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="active", server_default="active", nullable=False)
+    facts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    first_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    acknowledged_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
