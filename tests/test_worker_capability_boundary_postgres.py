@@ -554,6 +554,30 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             )
             duplicate_claim_db.commit()
 
+        # A distinct worker identity can still claim a different workspace.
+        with Worker() as independent_claim_db:
+            independent_capability = claim_worker_maintenance_scope(
+                independent_claim_db,
+                worker_id=f"{worker_id}-independent",
+                after_workspace_id=workspace_a_id,
+                lease_seconds=120,
+            )
+            assert independent_capability is not None
+            assert independent_capability.workspace_id == workspace_b_id
+            independent_claim_db.commit()
+
+        independent_factory = scoped_worker_workspace_session_factory(
+            independent_capability, Worker,
+        )
+        with independent_factory() as db:
+            assert db.execute(
+                text("SELECT id FROM public.workspaces")
+            ).scalars().all() == [workspace_b_id]
+            assert db.execute(
+                text("SELECT agency_os_private.release_worker_maintenance_scope()")
+            ).scalar_one() is True
+            db.commit()
+
         workspace_factory = scoped_worker_workspace_session_factory(
             workspace_capability, Worker,
         )
