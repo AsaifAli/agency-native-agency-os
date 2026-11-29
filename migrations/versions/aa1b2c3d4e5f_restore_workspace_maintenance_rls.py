@@ -114,6 +114,13 @@ def worker_audit_event_predicate() -> str:
                             AND mi.revoked_at IS NULL
                             AND mi.expires_at > clock_timestamp()
                       ))
+                      OR (audit_events.resource_type = 'machine_identity' AND EXISTS (
+                          SELECT 1 FROM public.agent_sessions AS s
+                          WHERE s.id = e.machine_session_id
+                            AND s.org_id = e.org_id
+                            AND s.workspace_id = e.workspace_id
+                            AND s.machine_identity_id = audit_events.resource_id
+                      ))
                       OR (audit_events.resource_type = 'tool_invocation' AND EXISTS (
                           SELECT 1 FROM public.tool_invocations AS ti
                           WHERE ti.id = audit_events.resource_id
