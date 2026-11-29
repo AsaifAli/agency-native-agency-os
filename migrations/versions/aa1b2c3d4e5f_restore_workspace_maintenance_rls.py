@@ -162,6 +162,85 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
+    if table == "delegations":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = delegations.org_id
+                      AND e.workspace_id = delegations.workspace_id
+                      AND e.task_id IN (
+                          delegations.parent_task_id,
+                          delegations.child_task_id,
+                          delegations.dependency_task_id
+                      )
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    delegations.org_id, delegations.workspace_id
+                )
+            )
+        )"""
+
+    if table == "orchestration_plan_drafts":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = orchestration_plan_drafts.org_id
+                      AND e.workspace_id = orchestration_plan_drafts.workspace_id
+                      AND e.id = orchestration_plan_drafts.execution_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    orchestration_plan_drafts.org_id,
+                    orchestration_plan_drafts.workspace_id
+                )
+            )
+        )"""
+
+    if table == "lead_research_drafts":
+        # The revenue tool may only create/read its own pending founder-review
+        # draft, tied to the exact active execution's agent identity.
+        return """(
+            session_user = 'agency_os_worker'
+            AND status = 'pending_review'
+            AND promoted_lead_id IS NULL
+            AND EXISTS (
+                SELECT 1
+                FROM public.executions AS e
+                JOIN public.machine_identities AS mi
+                  ON mi.org_id = e.org_id
+                 AND mi.workspace_id = e.workspace_id
+                 AND mi.subject_type = 'agent'
+                 AND mi.subject_id = e.agent_id
+                WHERE e.org_id = lead_research_drafts.org_id
+                  AND e.workspace_id = lead_research_drafts.workspace_id
+                  AND mi.id = lead_research_drafts.machine_identity_id
+                  AND mi.revoked_at IS NULL
+                  AND mi.expires_at > clock_timestamp()
+                  AND agency_os_private.worker_has_execution_context(
+                      e.org_id, e.workspace_id, e.id
+                  )
+                  AND (
+                      e.machine_session_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM public.agent_sessions AS s
+                          WHERE s.id = e.machine_session_id
+                            AND s.org_id = e.org_id
+                            AND s.workspace_id = e.workspace_id
+                            AND s.machine_identity_id = mi.id
+                      )
+                  )
+            )
+        )"""
+
     if table == "tool_invocations":
         return """(
             session_user = 'agency_os_worker'
@@ -295,6 +374,59 @@ def upgrade() -> None:
             f'CREATE POLICY tenant_isolation ON public."{table}" '
             f'USING ({predicate}) WITH CHECK ({predicate})'
         )
+
+    # The registered workspace.knowledge.search adapter is read-only and
+    # returns only approved, public, non-client knowledge. Enforce that
+    # classification boundary in PostgreSQL, not only in tool code.
+    op.execute("DROP POLICY IF EXISTS tenant_isolation ON public.knowledge_items")
+    knowledge_policy = """(
+        (
+            session_user <> 'agency_os_worker'
+            AND (
+                agency_os_private.user_has_workspace_access(
+                    org_id, workspace_id,
+                    nullif(current_setting('agency_os.user_id', true), '')
+                )
+                OR (
+                    org_id = nullif(current_setting('agency_os.machine_org_id', true), '')
+                    AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), '')
+                )
+            )
+        )
+        OR (
+            session_user = 'agency_os_worker'
+            AND classification = 'public'
+            AND status = 'approved'
+            AND client_id IS NULL
+            AND (
+                agency_os_private.worker_has_execution_context(
+                    org_id, workspace_id, NULL
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    org_id, workspace_id
+                )
+            )
+        )
+    )"""
+    op.execute(
+        "CREATE POLICY tenant_isolation ON public.knowledge_items "
+        f"USING ({knowledge_policy}) WITH CHECK ({knowledge_policy})"
+    )
+    op.execute("GRANT SELECT ON public.knowledge_items TO agency_os_worker")
+    op.execute(
+        "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.knowledge_items "
+        "FROM agency_os_worker"
+    )
+
+    # Worker-authored lead research is an append-only founder-review draft.
+    # The worker may not promote, approve, edit or delete it.
+    op.execute(
+        "REVOKE UPDATE, DELETE, TRUNCATE ON public.lead_research_drafts "
+        "FROM agency_os_worker"
+    )
+    op.execute(
+        "GRANT SELECT, INSERT ON public.lead_research_drafts TO agency_os_worker"
+    )
 
     op.execute("DROP POLICY IF EXISTS execution_attempt_tenant_isolation ON public.execution_attempts")
     attempts = execution_attempt_predicate()
