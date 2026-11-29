@@ -125,6 +125,28 @@ def test_application_and_worker_cannot_read_or_mutate_private_audit_chain():
                         'UPDATE'
                     )
                 """)).scalar_one()
+                assert not connection.execute(text("""
+                    SELECT has_table_privilege(
+                        current_user,
+                        'agency_os_private.audit_event_chain',
+                        'INSERT'
+                    )
+                """)).scalar_one()
+            with pytest.raises(DBAPIError):
+                with engines[role].begin() as connection:
+                    connection.execute(text("""
+                        INSERT INTO agency_os_private.audit_event_chain
+                            (event_id, org_id, chain_sequence, previous_hash,
+                             event_hash, serialization_version)
+                        VALUES
+                            (:event_id, :org_id, 1, :previous_hash,
+                             :event_hash, 1)
+                    """), {
+                        "event_id": str(uuid.uuid4()),
+                        "org_id": str(uuid.uuid4()),
+                        "previous_hash": bytes(32),
+                        "event_hash": bytes(32),
+                    })
             with pytest.raises(DBAPIError):
                 with engines[role].begin() as connection:
                     connection.execute(text(
@@ -377,6 +399,78 @@ def test_migration_role_cannot_mutate_chain_entries_or_heads_directly():
                     DELETE FROM agency_os_private.audit_event_chain_heads
                      WHERE org_id = :org_id
                 """), {"org_id": org_id})
+    finally:
+        with engines["admin"].begin() as connection:
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(
+                text("DELETE FROM public.audit_events WHERE org_id = :org_id"),
+                {"org_id": org_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :org_id"),
+                {"org_id": org_id},
+            )
+        for engine in engines.values():
+            engine.dispose()
+
+
+def test_concurrent_audit_inserts_for_one_org_produce_contiguous_valid_chain():
+    from concurrent.futures import ThreadPoolExecutor
+
+    engines = _test_engines()
+    org_id = str(uuid.uuid4())
+    event_ids = [str(uuid.uuid4()) for _ in range(16)]
+    try:
+        with engines["admin"].begin() as connection:
+            connection.execute(
+                text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
+                {"id": org_id, "name": "Concurrent audit chain synthetic test"},
+            )
+
+        def insert_event(index: int) -> None:
+            with engines["admin"].begin() as connection:
+                connection.execute(text("""
+                    INSERT INTO public.audit_events
+                        (id, org_id, workspace_id, actor_user_id, event_type,
+                         resource_type, resource_id, payload, created_at)
+                    VALUES
+                        (:id, :org_id, NULL, NULL, 'test.audit_chain.concurrent',
+                         'test', :resource_id, CAST(:payload AS json), now())
+                """), {
+                    "id": event_ids[index],
+                    "org_id": org_id,
+                    "resource_id": event_ids[index],
+                    "payload": '{"synthetic": true, "ordinal": %d}' % index,
+                })
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(insert_event, range(len(event_ids))))
+
+        with engines["migrator"].connect() as connection:
+            rows = connection.execute(text("""
+                SELECT event_id, chain_sequence, previous_hash, event_hash
+                  FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+                 ORDER BY chain_sequence
+            """), {"org_id": org_id}).mappings().all()
+            result = verify_audit_chain(connection, org_id)
+
+        assert len(rows) == len(event_ids)
+        assert [row["chain_sequence"] for row in rows] == list(range(1, len(event_ids) + 1))
+        assert len({row["event_id"] for row in rows}) == len(event_ids)
+        assert all(
+            bytes(rows[index]["previous_hash"]) == bytes(rows[index - 1]["event_hash"])
+            for index in range(1, len(rows))
+        )
+        assert result["valid"] is True
+        assert result["checked_events"] == len(event_ids)
     finally:
         with engines["admin"].begin() as connection:
             connection.execute(text("""
