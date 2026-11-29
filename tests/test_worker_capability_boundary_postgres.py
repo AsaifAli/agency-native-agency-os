@@ -17,6 +17,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
+from app.domain_models import Client
 from app.config import settings
 from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
@@ -264,7 +265,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 org_id=org.id, workspace_id=workspace_b.id,
                 title="Must remain hidden", description="Synthetic", created_by=user.id,
             )
-            db.add_all([agent, agent_b, agent_a_other, task_a, task_a_other, task_b])
+            client_a = Client(
+                org_id=org.id, workspace_id=workspace_a.id,
+                name=f"Private CRM record {suffix}", created_by=user.id,
+            )
+            db.add_all([agent, agent_b, agent_a_other, task_a, task_a_other, task_b, client_a])
             db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
@@ -371,6 +376,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ))
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
             task_a_other_id, agent_a_other_id = task_a_other.id, agent_a_other.id
+            client_a_id = client_a.id
             execution_a_other_id = execution_a_other.id
             execution_b_id = execution_b.id
             attempt_a_history_id = attempt_a_history.id
@@ -427,6 +433,18 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ).scalars().all()
             assert visible_task_a_other == []
             assert visible_agent_a_other == []
+
+            # CRM records are workspace-scoped business data, not execution
+            # resources. If the worker has table SELECT privilege, RLS must
+            # still hide same-workspace client records from an execution lease.
+            if db.execute(text(
+                "SELECT has_table_privilege(current_user, 'public.clients', 'SELECT')"
+            )).scalar_one():
+                visible_client_ids = db.execute(
+                    text("SELECT id FROM public.clients WHERE id = :id"),
+                    {"id": client_a_id},
+                ).scalars().all()
+                assert visible_client_ids == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
 
