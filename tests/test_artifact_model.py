@@ -108,3 +108,16 @@ def test_base_metadata_registers_task_milestone_target_when_models_are_imported(
         constraint.name
         for constraint in Base.metadata.tables["tasks"].foreign_key_constraints
     }
+
+
+def test_artifact_records_exact_scan_evidence_and_deletion_controls():
+    """Availability and deletion must be bound to immutable evidence and holds."""
+    from app.models import Artifact
+
+    columns = Artifact.__table__.columns
+    assert "object_version" in columns
+    assert "scanner_sha256" in columns
+    assert "scanner_byte_size" in columns
+    assert "version" in columns
+    assert "legal_hold" in columns
+    assert columns["legal_hold"].nullable is False
