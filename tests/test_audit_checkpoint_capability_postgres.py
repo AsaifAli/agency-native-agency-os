@@ -640,3 +640,69 @@ def test_checkpoint_failure_retry_is_idempotent_after_lost_ack_response():
         _cleanup(admin, org_id, audit_id, event_id)
         checkpoint.dispose()
         admin.dispose()
+
+
+def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payloads():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, chain_sequence = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        args = {
+            "event_id": event_id,
+            "token_hash": hashlib.sha256(token).digest(),
+            "worker_id": worker_id,
+            "generation": claim["lease_generation"],
+        }
+
+        with checkpoint.connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as connection:
+            with connection.begin():
+                snapshot = connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_checkpoint.verify_audit_checkpoint_snapshot(
+                          :event_id, :token_hash, :worker_id, :generation
+                      )
+                """), args).mappings().one()
+        assert snapshot["org_id"] == org_id
+        assert snapshot["checkpoint_sequence"] == chain_sequence
+        assert snapshot["head_sequence"] == chain_sequence
+        assert snapshot["chain_valid"] is True
+        assert len(bytes(snapshot["checkpoint_hash"])) == 32
+        assert len(bytes(snapshot["head_hash"])) == 32
+        assert "payload" not in snapshot.keys()
+        assert "event_type" not in snapshot.keys()
+
+        # Altering the source audit event without updating its immutable chain
+        # entry must make the verification RPC fail closed.
+        with admin.begin() as connection:
+            connection.execute(text("""
+                UPDATE public.audit_events
+                   SET payload = CAST(:payload AS json)
+                 WHERE id = :audit_id
+            """), {
+                "payload": '{"synthetic":false}',
+                "audit_id": audit_id,
+            })
+
+        with checkpoint.connect().execution_options(
+            isolation_level="REPEATABLE READ"
+        ) as connection:
+            with connection.begin():
+                tampered = connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_checkpoint.verify_audit_checkpoint_snapshot(
+                          :event_id, :token_hash, :worker_id, :generation
+                      )
+                """), args).mappings().one()
+        assert tampered["chain_valid"] is False
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
