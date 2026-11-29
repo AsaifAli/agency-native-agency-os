@@ -1518,6 +1518,7 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
     attempt_ids = []
     project_ids = []
     approval_ids = []
+    checkpoint_event_id = str(uuid.uuid4())
 
     try:
         with Admin() as db:
@@ -1531,6 +1532,25 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
             )
             db.add_all([workspace_a, workspace_b])
             db.flush()
+            # Organization-level checkpoint events deliberately have no
+            # workspace_id and must remain invisible even inside a valid
+            # workspace maintenance capability.
+            db.execute(text("""
+                INSERT INTO public.outbox_events (
+                    id, org_id, workspace_id, event_type, schema_version,
+                    aggregate_type, aggregate_id, idempotency_key, payload,
+                    status, attempts, max_attempts, available_at, created_at
+                ) VALUES (
+                    :id, :org_id, NULL, 'security.audit_checkpoint.requested', 1,
+                    'audit_chain', :org_id, :idempotency_key, CAST(:payload AS json),
+                    'pending', 0, 8, now(), now()
+                )
+            """), {
+                "id": checkpoint_event_id,
+                "org_id": org.id,
+                "idempotency_key": f"audit-checkpoint:v1:{org.id}:1:1",
+                "payload": f'{{"organization_id":"{org.id}","chain_sequence":1}}',
+            })
 
             for workspace in (workspace_a, workspace_b):
                 project = Project(
@@ -1623,6 +1643,11 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
             assert claimed_b.attempt_id == attempt_ids[1]
             assert claimed_b.scenario_id == scenario_id
             assert claimed_b.lease_generation == 1
+            visible_checkpoint_events = db.execute(text("""
+                SELECT count(*) FROM public.outbox_events
+                WHERE id = :event_id
+            """), {"event_id": checkpoint_event_id}).scalar_one()
+            assert visible_checkpoint_events == 0
             db.commit()
 
         # The claim must be durable before a separate administrative connection
@@ -1702,6 +1727,10 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         # audit evidence and principals remain, matching the neighboring
         # PostgreSQL capability tests' append-only audit retention convention.
         with Admin() as db:
+            db.execute(
+                text("DELETE FROM public.outbox_events WHERE id = :id"),
+                {"id": checkpoint_event_id},
+            )
             for row_id in attempt_ids:
                 db.execute(text("DELETE FROM public.red_team_scenario_attempts WHERE id = :id"), {"id": row_id})
             for row_id in assessment_ids:
