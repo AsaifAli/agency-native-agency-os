@@ -203,7 +203,7 @@ def test_provider_usage_ledger_rejects_mutation_by_table_owner():
             )
             connection.execute(
                 text("DELETE FROM public.organizations WHERE id = :id"),
-                {"id": org.id},
+                {"id": org_id},
             )
         admin_engine.dispose()
         migrator_engine.dispose()

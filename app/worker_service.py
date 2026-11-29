@@ -6,7 +6,7 @@ import secrets
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import text
+from sqlalchemy import case, func, text
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
@@ -328,11 +328,21 @@ def claim_next_execution(
 
     now = datetime.now(timezone.utc)
 
+    max_attempt_number = (
+        db.query(func.coalesce(func.max(ExecutionAttempt.attempt_number), 0))
+        .filter(ExecutionAttempt.execution_id == Execution.id)
+        .correlate(Execution)
+        .scalar_subquery()
+    )
+    effective_attempt_count = case(
+        (Execution.attempt_count >= max_attempt_number, Execution.attempt_count),
+        else_=max_attempt_number,
+    )
     execution = (
         db.query(Execution)
         .filter(
             Execution.status == ExecutionStatus.queued,
-            Execution.attempt_count < Execution.max_attempts,
+            effective_attempt_count < Execution.max_attempts,
         )
         .order_by(
             Execution.queued_at.asc(),
@@ -346,7 +356,14 @@ def claim_next_execution(
     if execution is None:
         return None
 
-    next_attempt_number = execution.attempt_count + 1
+    persisted_attempt_count = (
+        db.query(func.coalesce(func.max(ExecutionAttempt.attempt_number), 0))
+        .filter(ExecutionAttempt.execution_id == execution.id)
+        .scalar()
+    )
+    next_attempt_number = max(
+        execution.attempt_count, int(persisted_attempt_count or 0)
+    ) + 1
 
     execution.status = ExecutionStatus.claimed
     execution.attempt_count = next_attempt_number

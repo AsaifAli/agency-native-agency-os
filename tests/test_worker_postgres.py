@@ -19,6 +19,7 @@ from app.models import (
     DataClass,
     Execution,
     ExecutionAttempt,
+    ExecutionAttemptStatus,
     Organization,
     Task,
     User,
@@ -139,6 +140,18 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
                 requested_by=user_id,
                 idempotency_key=f"pg-worker-{suffix}-2",
             )
+            # Keep this fixture ahead of unrelated queued rows in the shared
+            # disposable database. The first row simulates a stale denormalized
+            # counter: persisted attempt history is ahead of attempt_count.
+            first.queued_at = datetime(1900, 1, 1, tzinfo=timezone.utc)
+            second.queued_at = datetime(1900, 1, 2, tzinfo=timezone.utc)
+            setup.add(ExecutionAttempt(
+                execution_id=first.id,
+                attempt_number=1,
+                runtime="mock",
+                status=ExecutionAttemptStatus.abandoned,
+                finished_at=datetime(1900, 1, 1, tzinfo=timezone.utc),
+            ))
             execution_ids = [first.id, second.id]
             setup.commit()
         finally:
@@ -174,7 +187,7 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
             assert {execution_a.id, execution_b.id} == set(execution_ids)
             assert attempt_a.execution_id == execution_a.id
             assert attempt_b.execution_id == execution_b.id
-            assert attempt_a.attempt_number == 1
+            assert attempt_a.attempt_number == 2
             assert attempt_b.attempt_number == 1
             assert attempt_a.worker_id != attempt_b.worker_id
 
@@ -193,8 +206,15 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
                 .filter(ExecutionAttempt.execution_id.in_(execution_ids))
                 .all()
             )
-            assert len(attempts) == 2
-            assert {attempt.execution_id for attempt in attempts} == set(execution_ids)
+            assert len(attempts) == 3
+            assert {
+                (attempt.execution_id, attempt.attempt_number)
+                for attempt in attempts
+            } == {
+                (execution_ids[0], 1),
+                (execution_ids[0], 2),
+                (execution_ids[1], 1),
+            }
 
             events = (
                 verification.query(AuditEvent)
@@ -215,7 +235,10 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
         try:
             crashed_attempt = (
                 recovery.query(ExecutionAttempt)
-                .filter(ExecutionAttempt.execution_id == execution_ids[0])
+                .filter(
+                    ExecutionAttempt.execution_id == execution_ids[0],
+                    ExecutionAttempt.attempt_number == 2,
+                )
                 .one()
             )
             crashed_attempt.lease_expires_at = (
