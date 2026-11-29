@@ -1,7 +1,8 @@
 """Founder-approved, workspace-scoped Red Team assessment authorization API.
 
 This API persists an exact, time-bounded campaign manifest. It does not enqueue
-or execute scenarios; execution is delegated to the durable worker subsystem.
+or execute scenarios. Worker execution remains disabled until a dedicated,
+tenant-scoped, recoverable assessment worker is implemented and verified.
 """
 from datetime import datetime, timedelta, timezone
 from typing import Literal
