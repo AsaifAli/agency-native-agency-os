@@ -775,9 +775,16 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     )
     assert first.status_code == 200, first.text
     first_approval_id = first.json()["approval_id"]
+    blocked_rejection = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation?workspace_id=" + client.ws_id,
+        headers=headers(),
+        json={"approval_id": first_approval_id, "note": "Credential: sk-ant-api-1234567890abcdefghijkl"},
+    )
+    assert blocked_rejection.status_code == 422
+
     rejected = client.post(
         "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation?workspace_id=" + client.ws_id,
-        headers=headers(), json={"approval_id": first_approval_id, "note": "Revise the delivery budget"},
+        headers=headers(), json={"approval_id": first_approval_id, "note": "Revise the delivery budget; contact jane.doe@example.com"},
     )
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["status"] == "preparing"
@@ -785,6 +792,7 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     try:
         first_approval = db.query(Approval).filter_by(id=first_approval_id).one()
         assert first_approval.status == ApprovalStatus.rejected
+        assert "jane.doe@example.com" not in first_approval.decision_note
         rejection_event = db.query(OutboxEvent).filter_by(
             org_id=client.org_id, workspace_id=client.ws_id,
             event_type="delivery.onboarding_activation_rejected",
