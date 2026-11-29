@@ -1997,3 +1997,174 @@ def test_postgres_outbox_batch_heartbeat_renews_events_waiting_in_queue():
     )
     assert not errors, f"Outbox dispatch raised: {errors!r}"
     assert result == [(2, 0, 0)]
+
+
+def test_postgres_outbox_process_killed_after_side_effect_retries_idempotently():
+    """A killed dispatcher redelivers after recovery; consumer idempotency prevents duplicate effects."""
+    database_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set AGENCY_OS_TEST_DATABASE_URL for PostgreSQL outbox process-crash recovery")
+
+    parsed_url = make_url(database_url)
+    assert parsed_url.get_backend_name() == "postgresql"
+    assert parsed_url.database == "agency_os_worker_test", (
+        "Safety check: this test may only use agency_os_worker_test"
+    )
+
+    from app.outbox_service import dispatch_outbox_batch
+
+    engine = create_engine(database_url, pool_pre_ping=True)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    suffix = uuid.uuid4().hex[:12]
+    event_type = f"test.postgres.process_crash.{suffix}"
+    effect_table = f"outbox_effects_{suffix}"
+    first_worker_id = f"outbox-crash-worker-{suffix}"
+    org_id = workspace_id = event_id = None
+    process = None
+
+    try:
+        with engine.begin() as connection:
+            assert connection.execute(text("SELECT current_database()")).scalar_one() == "agency_os_worker_test"
+            connection.execute(text(
+                f'CREATE TABLE "{effect_table}" (idempotency_key text PRIMARY KEY)'
+            ))
+
+        with Session() as setup:
+            org = Organization(name=f"Outbox Process Crash {suffix}")
+            setup.add(org)
+            setup.flush()
+            workspace = Workspace(
+                id=f"outbox-crash-{suffix}", org_id=org.id,
+                name="Outbox Process Crash Workspace",
+            )
+            setup.add(workspace)
+            setup.flush()
+            event = OutboxEvent(
+                org_id=org.id, workspace_id=workspace.id,
+                event_type=event_type, schema_version=1,
+                aggregate_type="test", aggregate_id=f"aggregate-{suffix}",
+                idempotency_key=f"outbox-process-crash-{suffix}",
+                payload={"synthetic": True},
+            )
+            setup.add(event)
+            setup.commit()
+            org_id, workspace_id, event_id = org.id, workspace.id, event.id
+
+        child_code = r"""
+import json
+import os
+import time
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+import app.models  # noqa: F401 — register workspace FK metadata in this child process
+from app.outbox_service import dispatch_outbox_batch
+
+engine = create_engine(os.environ["AGENCY_OS_TEST_DATABASE_URL"], pool_pre_ping=True)
+Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+event_type = os.environ["OUTBOX_TEST_EVENT_TYPE"]
+effect_table = os.environ["OUTBOX_TEST_EFFECT_TABLE"]
+
+def handler(message):
+    with engine.begin() as connection:
+        connection.execute(
+            text(f'INSERT INTO "{effect_table}" (idempotency_key) VALUES (:key) ON CONFLICT DO NOTHING'),
+            {"key": message.idempotency_key},
+        )
+    print(json.dumps({"stage": "side_effect_committed"}), flush=True)
+    time.sleep(300)
+
+dispatch_outbox_batch(
+    Session,
+    worker_id=os.environ["OUTBOX_TEST_WORKER_ID"],
+    handlers={event_type: handler},
+    limit=1,
+    lease_seconds=15,
+    heartbeat_interval_seconds=2,
+)
+engine.dispose()
+"""
+        child_env = os.environ.copy()
+        child_env["OUTBOX_TEST_EVENT_TYPE"] = event_type
+        child_env["OUTBOX_TEST_EFFECT_TABLE"] = effect_table
+        child_env["OUTBOX_TEST_WORKER_ID"] = first_worker_id
+        process = subprocess.Popen(
+            [sys.executable, "-c", child_code], cwd=os.getcwd(), env=child_env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+        )
+
+        ready, _, _ = select.select([process.stdout], [], [], 20)
+        if not ready:
+            process.kill()
+            stdout, stderr = process.communicate(timeout=10)
+            pytest.fail(
+                "Outbox child did not commit its handler side effect before timeout. "
+                f"stdout={stdout!r}; stderr={stderr!r}"
+            )
+        marker = process.stdout.readline()
+        if not marker or json.loads(marker) != {"stage": "side_effect_committed"}:
+            stdout, stderr = process.communicate(timeout=10)
+            pytest.fail(
+                "Outbox child did not confirm the committed side effect. "
+                f"marker={marker!r}; stdout={stdout!r}; stderr={stderr!r}"
+            )
+
+        # Simulate a hard process loss after the side effect commits but before
+        # the handler returns and the outbox acknowledgement can commit.
+        process.kill()
+        process.wait(timeout=10)
+        assert process.returncode is not None and process.returncode != 0
+
+        with Session() as recovery:
+            crashed = recovery.query(OutboxEvent).filter_by(id=event_id).one()
+            assert crashed.status == "processing"
+            assert crashed.claimed_by == first_worker_id
+            crashed.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+            recovery.commit()
+
+            requeued, dead_lettered = reconcile_outbox_events(recovery, limit=10)
+            assert (requeued, dead_lettered) == (1, 0)
+            recovery.commit()
+
+        def idempotent_handler(message):
+            with engine.begin() as connection:
+                connection.execute(
+                    text(f'INSERT INTO "{effect_table}" (idempotency_key) VALUES (:key) ON CONFLICT DO NOTHING'),
+                    {"key": message.idempotency_key},
+                )
+
+        result = dispatch_outbox_batch(
+            Session, worker_id=f"outbox-restart-worker-{suffix}",
+            handlers={event_type: idempotent_handler}, limit=1,
+            lease_seconds=15, heartbeat_interval_seconds=2,
+        )
+        assert result == (1, 0, 0)
+
+        with Session() as verification:
+            recovered = verification.query(OutboxEvent).filter_by(id=event_id).one()
+            assert recovered.status == "published"
+            assert recovered.attempts == 2
+            assert recovered.claimed_by is None
+            assert recovered.lease_expires_at is None
+            effect_count = verification.execute(
+                text(f'SELECT count(*) FROM "{effect_table}"')
+            ).scalar_one()
+            assert effect_count == 1
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+        if process is not None:
+            if process.stdout:
+                process.stdout.close()
+            if process.stderr:
+                process.stderr.close()
+        if org_id:
+            with Session() as cleanup:
+                if event_id:
+                    cleanup.query(OutboxEvent).filter_by(id=event_id).delete(synchronize_session=False)
+                cleanup.query(Workspace).filter_by(id=workspace_id).delete(synchronize_session=False)
+                cleanup.query(Organization).filter_by(id=org_id).delete(synchronize_session=False)
+                cleanup.commit()
+        with engine.begin() as connection:
+            connection.execute(text(f'DROP TABLE IF EXISTS "{effect_table}"'))
+        engine.dispose()
