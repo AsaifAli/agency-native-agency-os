@@ -250,6 +250,54 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
 
 
 
+
+def test_expired_exhausted_checkpoint_lease_dead_letters_and_invalidates_capability():
+    admin, checkpoint = _engines()
+    suffix = uuid.uuid4().hex
+    org_id = audit_id = event_id = None
+    worker_id = f"checkpoint-worker-{suffix}"
+    try:
+        org_id, audit_id, event_id, _ = _create_checkpoint_event(
+            admin, suffix=suffix,
+        )
+        token, claim = _claim(checkpoint, worker_id=worker_id)
+        assert claim is not None
+        with admin.begin() as connection:
+            connection.execute(text("""
+                UPDATE public.outbox_events
+                   SET attempts = max_attempts,
+                       lease_expires_at = clock_timestamp() - interval '1 second'
+                 WHERE id = :event_id
+            """), {"event_id": event_id})
+            connection.execute(text("""
+                UPDATE agency_os_private.audit_checkpoint_capabilities
+                   SET expires_at = clock_timestamp() - interval '1 second'
+                 WHERE event_id = :event_id
+            """), {"event_id": event_id})
+
+        _claim(checkpoint, worker_id=worker_id)
+
+        with admin.connect() as connection:
+            event = connection.execute(text("""
+                SELECT status, claimed_by, lease_expires_at
+                  FROM public.outbox_events WHERE id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+            capability = connection.execute(text("""
+                SELECT invalidated_at
+                  FROM agency_os_private.audit_checkpoint_capabilities
+                 WHERE event_id = :event_id
+            """), {"event_id": event_id}).mappings().one()
+        assert event["status"] == "dead_letter"
+        assert event["claimed_by"] is None
+        assert event["lease_expires_at"] is None
+        assert capability["invalidated_at"] is not None
+    finally:
+        _cleanup(admin, org_id, audit_id, event_id)
+        checkpoint.dispose()
+        admin.dispose()
+
+
+
 def test_checkpoint_completion_publishes_only_the_active_event_and_invalidates_capability():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
