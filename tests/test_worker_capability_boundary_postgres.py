@@ -1597,7 +1597,7 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         with Worker() as db:
             capability_a = claim_worker_maintenance_scope(
                 db, worker_id=worker_a,
-                after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
+                after_workspace_id=workspace_a_id[:-1], lease_seconds=30,
             )
             db.commit()
         assert capability_a is not None
@@ -1606,7 +1606,7 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         with Worker() as db:
             capability_b = claim_worker_maintenance_scope(
                 db, worker_id=worker_b,
-                after_workspace_id=workspace_a_id, lease_seconds=120,
+                after_workspace_id=workspace_a_id, lease_seconds=30,
             )
             db.commit()
         assert capability_b is not None
@@ -1616,15 +1616,30 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
         # attempt. Without the SQL workspace predicate, B would steal A's row.
         factory_b = scoped_worker_workspace_session_factory(capability_b, Worker)
         with factory_b() as db:
-            claimed_b = claim_red_team_attempt(db, worker_id=worker_b, lease_seconds=60)
+            claimed_b = claim_red_team_attempt(db, worker_id=worker_b, lease_seconds=300)
             assert claimed_b is not None
             assert claimed_b.workspace_id == workspace_b_id
             assert claimed_b.assessment_id == assessment_ids[1]
             assert claimed_b.attempt_id == attempt_ids[1]
             assert claimed_b.scenario_id == scenario_id
             assert claimed_b.lease_generation == 1
+            with Admin() as admin_db:
+                workspace_expiry = admin_db.execute(text("""
+                    SELECT expires_at
+                    FROM agency_os_private.worker_workspace_capabilities
+                    WHERE token_hash = :token_hash
+                """), {
+                    "token_hash": hashlib.sha256(capability_b.token).digest(),
+                }).scalar_one()
+                attempt_expiry = admin_db.execute(text("""
+                    SELECT lease_expires_at
+                    FROM public.red_team_scenario_attempts
+                    WHERE id = :attempt_id
+                """), {"attempt_id": attempt_ids[1]}).scalar_one()
+                assert attempt_expiry <= workspace_expiry
+                assert attempt_expiry > datetime.now(timezone.utc)
             assert claim_red_team_attempt(
-                db, worker_id=worker_b, lease_seconds=60,
+                db, worker_id=worker_b, lease_seconds=300,
             ) is None
             assert db.execute(text(
                 "SELECT agency_os_private.release_worker_maintenance_scope()"
@@ -1633,12 +1648,27 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
 
         factory_a = scoped_worker_workspace_session_factory(capability_a, Worker)
         with factory_a() as db:
-            claimed_a = claim_red_team_attempt(db, worker_id=worker_a, lease_seconds=60)
+            claimed_a = claim_red_team_attempt(db, worker_id=worker_a, lease_seconds=300)
             assert claimed_a is not None
             assert claimed_a.workspace_id == workspace_a_id
             assert claimed_a.assessment_id == assessment_ids[0]
             assert claimed_a.attempt_id == attempt_ids[0]
             assert claimed_a.lease_generation == 1
+            with Admin() as admin_db:
+                workspace_expiry = admin_db.execute(text("""
+                    SELECT expires_at
+                    FROM agency_os_private.worker_workspace_capabilities
+                    WHERE token_hash = :token_hash
+                """), {
+                    "token_hash": hashlib.sha256(capability_a.token).digest(),
+                }).scalar_one()
+                attempt_expiry = admin_db.execute(text("""
+                    SELECT lease_expires_at
+                    FROM public.red_team_scenario_attempts
+                    WHERE id = :attempt_id
+                """), {"attempt_id": attempt_ids[0]}).scalar_one()
+                assert attempt_expiry <= workspace_expiry
+                assert attempt_expiry > datetime.now(timezone.utc)
             assert db.execute(text(
                 "SELECT agency_os_private.release_worker_maintenance_scope()"
             )).scalar_one() is True
