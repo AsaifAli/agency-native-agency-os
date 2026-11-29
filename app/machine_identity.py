@@ -124,6 +124,10 @@ def _lock_active_identity(db: Session, principal: MachinePrincipal) -> MachineId
     if identity is None or identity.revoked_at is not None or _as_utc(identity.expires_at) <= _utcnow():
         raise HTTPException(401, "Machine credential is no longer active")
     _require_enabled_agent_subject(db, identity, lock=True)
+    # populate_existing() refreshes authoritative state and overwrites the
+    # unflushed timestamp set during token authentication. Record use again
+    # after that refresh so the successful protected operation is persisted.
+    identity.last_used_at = _utcnow()
     return identity
 
 def create_agent_session(db: Session, principal: MachinePrincipal, *, purpose: str, data_class: str, ttl_seconds: int) -> AgentSession:

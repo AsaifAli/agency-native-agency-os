@@ -218,7 +218,7 @@ def test_worker_can_only_establish_context_through_capability_verifier():
 
 
 def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
-    """A worker can claim one execution, but cannot read another workspace."""
+    """An execution lease cannot cross executions; maintenance stays workspace-scoped."""
     admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
     worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
     Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
