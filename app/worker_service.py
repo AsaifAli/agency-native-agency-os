@@ -312,6 +312,7 @@ def _validate_red_team_completion(
         "evidence_references", "remediation_guidance",
     }
     seen_keys = set()
+    normalized_findings = []
     for finding in findings:
         if not isinstance(finding, dict) or set(finding) != required:
             raise WorkerServiceError("Red Team finding has an invalid field set")
@@ -356,18 +357,20 @@ def _validate_red_team_completion(
             for ref in refs
         ):
             raise WorkerServiceError("Finding evidence must reference this attempt's evidence")
-        finding["title"] = title
-        finding["description"] = description
-        finding["remediation_guidance"] = remediation
+        normalized_finding = dict(finding)
+        normalized_finding["title"] = title
+        normalized_finding["description"] = description
+        normalized_finding["remediation_guidance"] = remediation
+        normalized_findings.append(normalized_finding)
 
     if len(json.dumps(result, separators=(",", ":")).encode("utf-8")) > 1024:
         raise WorkerServiceError("Red Team result exceeds its size limit")
-    if len(json.dumps(findings, separators=(",", ":")).encode("utf-8")) > 65536:
+    if len(json.dumps(normalized_findings, separators=(",", ":")).encode("utf-8")) > 65536:
         raise WorkerServiceError("Red Team findings exceed their size limit")
     return {
         "result": result,
         "evidence_references": evidence_references,
-        "findings": findings,
+        "findings": normalized_findings,
     }
 
 
