@@ -18,6 +18,7 @@ from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, Co
 from app.operational_alert_routes import router as operational_alert_router
 from app.models import AuditEvent
 from app.operations_routes import router
+from app.outbox_observability_routes import router as outbox_observability_router
 from app.telephony.models import OutboxEvent
 
 
@@ -68,6 +69,7 @@ def client():
     app = FastAPI()
     app.include_router(router)
     app.include_router(operational_alert_router)
+    app.include_router(outbox_observability_router)
     principal = {"user": user}
 
     def override_db():

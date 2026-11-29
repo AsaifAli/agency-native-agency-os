@@ -151,6 +151,9 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         "reconcile_outbox_events",
         Mock(return_value=(0, 0)),
     )
+    # This test covers worker orchestration, not SQLAlchemy outbox delivery.
+    # The dispatcher has its own lease/ack/retry tests and needs a real DB session.
+    monkeypatch.setattr(runner, "dispatch_outbox_batch", Mock(return_value=(0, 0, 0)))
 
     stop_event = StopAfterWait()
     processor = Mock(return_value=None)
