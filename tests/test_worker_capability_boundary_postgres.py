@@ -361,8 +361,10 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             ))
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
             execution_a_other_id = execution_a_other.id
+            execution_b_id = execution_b.id
             attempt_a_history_id = attempt_a_history.id
             attempt_a_other_id = attempt_a_other.id
+            attempt_b_id = attempt_b.id
             workspace_a_id, workspace_b_id = workspace_a.id, workspace_b.id
             db.commit()
 
@@ -615,6 +617,30 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 {"task_a_id": task_a_id, "task_b_id": task_b_id},
             ).scalars().all()
             assert visible_fixture_tasks == [task_a_id]
+
+            # Workspace maintenance has its own exact workspace capability: it
+            # may reconcile executions/attempts in this workspace, but not the
+            # neighboring workspace. An execution lease alone must remain narrower.
+            visible_execution_ids = set(db.execute(text("""
+                SELECT id FROM public.executions
+                WHERE id IN (:execution_id, :same_workspace_id, :other_workspace_id)
+            """), {
+                "execution_id": execution_id,
+                "same_workspace_id": execution_a_other_id,
+                "other_workspace_id": execution_b_id,
+            }).scalars().all())
+            assert visible_execution_ids == {execution_id, execution_a_other_id}
+
+            visible_attempt_ids = set(db.execute(text("""
+                SELECT id FROM public.execution_attempts
+                WHERE id IN (:history_id, :same_workspace_id, :other_workspace_id)
+            """), {
+                "history_id": attempt_a_history_id,
+                "same_workspace_id": attempt_a_other_id,
+                "other_workspace_id": attempt_b_id,
+            }).scalars().all())
+            assert visible_attempt_ids == {attempt_a_history_id, attempt_a_other_id}
+
             visible_usage_ids = set(db.execute(text(
                 "SELECT id FROM public.provider_usage_observations"
             )).scalars().all())
