@@ -92,7 +92,7 @@ def upgrade() -> None:
     )
     op.execute(
         "REVOKE ALL ON TABLE public.lead_qualification_assessments "
-        "FROM PUBLIC, agency_os_worker"
+        "FROM PUBLIC, agency_os_app, agency_os_worker"
     )
     op.execute(
         "GRANT SELECT, INSERT ON TABLE public.lead_qualification_assessments "
@@ -163,7 +163,7 @@ def upgrade() -> None:
     """)
     op.execute("""
         CREATE TRIGGER lead_qualification_decision_guard
-        BEFORE UPDATE ON public.lead_qualification_assessments
+        BEFORE UPDATE OR DELETE ON public.lead_qualification_assessments
         FOR EACH ROW
         EXECUTE FUNCTION agency_os_private.enforce_lead_qualification_decision()
     """)
