@@ -36,6 +36,14 @@ def worker_workspace_predicate(table: str) -> str:
         # Worker identity metadata remains unavailable through ordinary RLS.
         return "FALSE"
     non_null = "workspace_id IS NOT NULL AND " if table == "outbox_events" else ""
+    if table == "executions":
+        # Execution leases can see only their own execution row. The separate
+        # maintenance capability can inspect all executions in its exact workspace.
+        return (
+            f"(session_user = 'agency_os_worker' AND {non_null}("
+            "agency_os_private.worker_has_execution_context(org_id, workspace_id, id) "
+            "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
+        )
     return (
         f"(session_user = 'agency_os_worker' AND {non_null}("
         "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
