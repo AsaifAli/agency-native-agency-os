@@ -426,9 +426,11 @@ def test_revenue_qualification_and_attribution_migration_is_workspace_scoped_and
     from app.db import REQUIRED_RLS_TABLES
 
     assert {"lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence"} <= REQUIRED_RLS_TABLES
-    assert source.count("ENABLE ROW LEVEL SECURITY") >= 3
-    assert source.count("FORCE ROW LEVEL SECURITY") >= 3
-    assert source.count("user_has_workspace_access") >= 3
+    assert "tables = (\"lead_attribution_touchpoints\", \"lead_qualification_assessments\", \"lead_qualification_evidence\")" in source
+    assert "for table in tables:" in source
+    assert source.count("ENABLE ROW LEVEL SECURITY") == 1
+    assert source.count("FORCE ROW LEVEL SECURITY") == 1
+    assert source.count("user_has_workspace_access") == 2
     assert "lead_attribution_append_only" in source
     assert "lead_qualification_decision_guard" in source
     assert "lead_qualification_evidence_append_only" in source
