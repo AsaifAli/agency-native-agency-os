@@ -92,7 +92,7 @@ rollback procedure.
 ## Remaining acceptance work
 
 1. Define handler-specific authorization, idempotency, timeout, and failure behavior before registering any external handler.
-2. Validate the founder-authorized Prometheus endpoint against the actual deployed scrape configuration and confirm that scrape credentials retain exact-workspace founder authorization. External notification delivery is optional and remains unconfigured; if enabled later, it needs an approved channel, authenticated OS action, bounded retries, idempotency and a stop/reconciliation policy.
+2. Design and implement a dedicated, read-only monitoring identity before enabling unattended Prometheus scraping. The current metrics route uses browser-session authentication and explicit founder authority; no machine identity, scoped monitoring token lifecycle, or credential refresh integration exists. Do not store a founder's browser-session token in Prometheus. Validate short-lived credential issuance/rotation/revocation, exact-workspace scope, cross-workspace denial, audit and deployed scrape behavior before enabling it. External notification delivery is optional and remains unconfigured; if enabled later, it needs an approved channel, authenticated OS action, bounded retries, idempotency and a stop/reconciliation policy.
 3. Validate lease duration and recovery behavior under representative staging load.
 4. Complete the final code review and production-readiness review; do not infer production readiness from CI alone.
 
