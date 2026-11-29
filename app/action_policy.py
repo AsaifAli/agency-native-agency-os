@@ -51,7 +51,7 @@ def red_team_assessment_resource_id(
     empty scenario lists. The red-team engine applies the same fail-closed rule.
     """
     if not isinstance(scenario_ids, (list, tuple)) or not scenario_ids:
-        raise ValueError("At least one scenario is required")
+        raise ValueError("at least one scenario is required")
     if any(
         not isinstance(item, str) or not item.strip() or item != item.strip()
         or "," in item
