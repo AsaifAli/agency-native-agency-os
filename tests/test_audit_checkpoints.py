@@ -855,9 +855,9 @@ class StableSnapshotConnection:
         return type("Result", (), {"scalar_one": lambda _self: "repeatable read"})()
 
 
-def test_database_checkpoint_producer_signs_and_persists_only_verified_stable_head(monkeypatch):
+def test_database_checkpoint_builder_returns_only_verified_snapshot_material(monkeypatch):
     from app import audit_chain
-    from app.audit_checkpoints import create_checkpoint_from_database
+    from app.audit_checkpoints import build_checkpoint_payload_from_database
 
     head_hash = "a" * 64
     local_chain = {
@@ -880,27 +880,23 @@ def test_database_checkpoint_producer_signs_and_persists_only_verified_stable_he
         ),
     )
 
-    store = MemoryCheckpointStore()
-    record, persistence = create_checkpoint_from_database(
+    result = build_checkpoint_payload_from_database(
         StableSnapshotConnection(),
         "org-synthetic-001",
-        signer=FakeSigner(b"unit-test-only-secret"),
         signing_key_id="test-key-v1",
-        verifier=FakeVerifier(b"unit-test-only-secret"),
-        key_registry=TestKeyRegistry(),
-        store=store,
+        signature_algorithm="test-hmac-sha256",
         created_at=datetime(2026, 11, 29, 10, 30, 0, 123456, tzinfo=timezone.utc),
     )
 
-    assert persistence == "created"
-    assert record.payload.chain_sequence == 42
-    assert record.payload.chain_head_hash == head_hash
-    assert store.get(record.checkpoint_id) == record
+    assert result.organization_id == "org-synthetic-001"
+    assert result.chain_sequence == 42
+    assert result.chain_head_hash == head_hash
+    assert result.chain_serialization_version == 1
 
 
-def test_database_checkpoint_producer_refuses_invalid_or_unstable_chain(monkeypatch):
+def test_database_checkpoint_builder_refuses_invalid_or_unstable_chain(monkeypatch):
     from app import audit_chain
-    from app.audit_checkpoints import create_checkpoint_from_database
+    from app.audit_checkpoints import build_checkpoint_payload_from_database
 
     monkeypatch.setattr(
         audit_chain, "verify_audit_chain",
@@ -909,58 +905,60 @@ def test_database_checkpoint_producer_refuses_invalid_or_unstable_chain(monkeypa
             "failures": [{"code": "EVENT_HASH_MISMATCH"}],
         },
     )
-    signer = Mock(side_effect=AssertionError("invalid chain must not be signed"))
     with pytest.raises(ValueError, match="local audit chain"):
-        create_checkpoint_from_database(
+        build_checkpoint_payload_from_database(
             StableSnapshotConnection(),
             "org-synthetic-001",
-            signer=signer,
             signing_key_id="test-key-v1",
-            verifier=FakeVerifier(b"unit-test-only-secret"),
-            key_registry=TestKeyRegistry(),
-            store=MemoryCheckpointStore(),
+            signature_algorithm="test-hmac-sha256",
             created_at=datetime(2026, 11, 29, 10, 30, tzinfo=timezone.utc),
         )
-    signer.assert_not_called()
 
 
-def test_database_checkpoint_producer_reuses_existing_checkpoint_for_same_head(monkeypatch):
-    from app import audit_chain
-    from app.audit_checkpoints import create_checkpoint_from_database
+def test_sign_and_persist_checkpoint_runs_without_database_connection():
+    from app.audit_checkpoints import sign_and_persist_checkpoint
 
-    existing = signed_record()
-    head_hash = existing.payload.chain_head_hash
-    monkeypatch.setattr(
-        audit_chain, "verify_audit_chain",
-        lambda _connection, _org: {
-            "valid": True, "head_sequence": 42, "head_hash": head_hash, "failures": [],
-        },
-    )
-    monkeypatch.setattr(
-        audit_chain, "read_audit_chain_checkpoint_snapshot",
-        lambda _connection, _org, *, checkpoint_sequence: {
-            "status": "snapshot_verified", "org_id": "org-synthetic-001",
-            "database_head_sequence": 42, "database_head_hash": head_hash,
-            "database_hash_at_checkpoint": head_hash,
-            "database_serialization_version": 1, "failures": [],
-        },
-    )
-
-    class ExistingStore(MemoryCheckpointStore):
-        def __init__(self, record):
-            super().__init__()
-            self.records[record.checkpoint_id] = record
-
-    signer = Mock(side_effect=AssertionError("existing checkpoint must be reused"))
-    record, persistence = create_checkpoint_from_database(
-        StableSnapshotConnection(),
-        "org-synthetic-001",
-        signer=signer,
-        signing_key_id="test-key-v1",
+    checkpoint_payload = payload()
+    store = MemoryCheckpointStore()
+    record, persistence = sign_and_persist_checkpoint(
+        checkpoint_payload,
+        signer=FakeSigner(b"unit-test-only-secret"),
         verifier=FakeVerifier(b"unit-test-only-secret"),
         key_registry=TestKeyRegistry(),
-        store=ExistingStore(existing),
-        created_at=datetime(2026, 11, 29, 11, 30, tzinfo=timezone.utc),
+        store=store,
+    )
+    assert persistence == "created"
+    assert record.payload == checkpoint_payload
+    assert store.get(record.checkpoint_id) == record
+
+    retry, retry_status = sign_and_persist_checkpoint(
+        checkpoint_payload,
+        signer=FakeSigner(b"unit-test-only-secret"),
+        verifier=FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
+        store=store,
+    )
+    assert retry == record
+    assert retry_status == "already_present"
+
+
+def test_sign_and_persist_checkpoint_reuses_existing_signed_head_without_resigning():
+    from app.audit_checkpoints import sign_and_persist_checkpoint
+
+    existing = signed_record()
+    store = MemoryCheckpointStore()
+    store.records[existing.checkpoint_id] = existing
+    retry_payload = payload(
+        checkpoint_created_at=datetime(2026, 11, 29, 11, 30, tzinfo=timezone.utc)
+    )
+    signer = Mock(side_effect=AssertionError("existing checkpoint must be reused"))
+
+    record, persistence = sign_and_persist_checkpoint(
+        retry_payload,
+        signer=signer,
+        verifier=FakeVerifier(b"unit-test-only-secret"),
+        key_registry=TestKeyRegistry(),
+        store=store,
     )
 
     assert record == existing
