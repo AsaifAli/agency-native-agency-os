@@ -1,4 +1,5 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -876,3 +877,62 @@ def test_revenue_pipeline_summary_is_workspace_scoped_and_currency_safe(client):
         headers=auth(),
     )
     assert foreign_workspace.status_code == 404
+
+
+def test_revenue_research_freshness_reports_old_fresh_and_missing_evidence(client):
+    org, ws = client.org_id, client.ws_id
+    leads = {}
+    for name in ["Stale Research Co", "Fresh Research Co", "Unresearched Co"]:
+        response = client.post(f"/v1/orgs/{org}/leads", headers=auth(), json={
+            "workspace_id": ws, "company_name": name, "source": "website",
+        })
+        assert response.status_code == 201, response.text
+        leads[name] = response.json()["id"]
+
+    now = datetime.now(timezone.utc)
+    for name, age in [("Stale Research Co", 120), ("Fresh Research Co", 10)]:
+        researched_at = now - timedelta(days=age)
+        recorded = client.post(f"/v1/orgs/{org}/lead-research", headers=auth(), json={
+            "workspace_id": ws, "lead_id": leads[name],
+            "summary": f"Research evidence for {name} with a documented source and current business context.",
+            "fit_score": 70, "confidence_score": 80,
+            "researched_at": researched_at.isoformat(),
+            "source_references": [{
+                "label": "Company website",
+                "url": "https://example.test/company",
+                "accessed_at": researched_at.isoformat(),
+            }],
+        })
+        assert recorded.status_code == 201, recorded.text
+
+    response = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": ws, "stale_after_days": 90},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["total_leads"] == 3
+    assert payload["never_researched"] == 1
+    assert payload["stale_researched"] == 1
+    assert payload["fresh_researched"] == 1
+    by_name = {item["company_name"]: item for item in payload["items"]}
+    assert by_name["Stale Research Co"]["stale"] is True
+    assert by_name["Stale Research Co"]["research_age_days"] >= 119
+    assert by_name["Fresh Research Co"]["stale"] is False
+    assert by_name["Unresearched Co"]["stale"] is True
+    assert by_name["Unresearched Co"]["last_researched_at"] is None
+
+    foreign_scope = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": client.other_ws_id},
+    )
+    assert foreign_scope.status_code == 404
+
+    invalid_threshold = client.get(
+        f"/v1/orgs/{org}/revenue/research-freshness",
+        headers=auth(),
+        params={"workspace_id": ws, "stale_after_days": 0},
+    )
+    assert invalid_threshold.status_code == 422
