@@ -271,6 +271,7 @@ def test_processor_deletes_uncommitted_evidence_when_heartbeat_fails_after_write
     receipt = SimpleNamespace(
         artifact_id="00000000-0000-4000-8000-000000000003",
         object_version="version-1",
+        reference="evidence://00000000-0000-4000-8000-000000000003/dmVyc2lvbi0x/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/16",
     )
     storage = Mock()
     storage.delete_private.return_value = True
