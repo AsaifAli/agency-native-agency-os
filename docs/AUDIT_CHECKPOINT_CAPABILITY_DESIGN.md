@@ -1,6 +1,6 @@
 # Audit checkpoint capability design
 
-**Status:** Role bootstrap and provider-neutral checkpoint payload/sign-persist helpers are implemented. No organization-scoped checkpoint database capability, transactional outbox request producer, worker runtime, concrete signer, or immutable storage adapter is enabled.
+**Status:** Role bootstrap, provider-neutral checkpoint payload/sign-persist helpers, and the transactional organization-scoped request producer are implemented. Migration `a2c4e6f8b0d2` backfills existing non-empty chains and emits null-workspace requests every 100 chain events. No organization-scoped checkpoint database capability, worker runtime/handler, concrete signer, or immutable storage adapter is enabled.
 
 ## Database identity
 
@@ -37,7 +37,7 @@ Every function must use a fixed safe `search_path`, be owned by the migration ro
 - Payload: organization ID and committed chain sequence only
 - Idempotency key: `audit-checkpoint:v1:<org_id>:<sequence>:<format_version>`
 
-The checkpoint request must be inserted atomically with the audit-chain append. Cadence and coalescing must be explicit and bounded; do not trigger an external signing operation for every audit event by default. The handler re-reads the authoritative chain head and safely coalesces stale requests.
+Implemented producer behavior: an `AFTER INSERT` trigger on `agency_os_private.audit_event_chain` emits `security.audit_checkpoint.requested` schema-v1 events at each 100-event boundary in the same transaction as the chain append. Migration cutover also enqueues one baseline request for each existing non-empty chain. Payload is limited to organization ID and committed sequence; the deterministic idempotency key includes organization, sequence and format version. The event is null-workspace and intentionally cannot be consumed by the ordinary workspace dispatcher. The future handler must re-read the authoritative chain head and safely coalesce stale requests.
 
 ## Reliability and verification gates
 
