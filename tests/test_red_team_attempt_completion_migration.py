@@ -88,3 +88,13 @@ def test_finding_evidence_references_are_validated_as_json_strings_before_member
     assert "finding_evidence_item #>> '{}'" in source
     assert "(finding_evidence_item #>> '{}') !~" in source
     assert "jsonb_array_elements_text(finding_refs)" not in source
+
+
+def test_completion_migration_evidence_guard_is_complete_and_file_has_no_duplicate_tail():
+    source = MIGRATION_PATH.read_text()
+    assert (
+        "OR (finding_evidence_item #>> '{}') !~ "
+        "'^[A-Za-z0-9:/._-]+$' THEN"
+    ) in source
+    assert source.count("def downgrade()") == 1
+    assert source.rstrip().endswith(")")
