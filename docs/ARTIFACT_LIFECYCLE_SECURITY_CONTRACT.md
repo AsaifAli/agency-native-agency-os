@@ -1,6 +1,6 @@
 # Artifact Lifecycle Security Contract
 
-Status: partially implemented contract. The artifact model/database now require exact object-version-bound scan evidence before `available`, and a strict scan-result validator is present. Private object storage, upload transport, scanner integration, extraction, deletion workers and production readiness are not implemented or claimed.
+Status: partially implemented contract. The artifact model/database require exact object-version-bound scan evidence before `available`; bounded validation, a provider-neutral private-storage contract with an in-memory test fake, outbox-backed operation enqueue, and lease-bound worker metadata reads exist. A production storage provider, upload/download transport, scanner integration, operation executors, extraction, physical deletion, and retention/reconciliation workers are not implemented or claimed.
 Scope: workspace-owned files used by Revenue and Delivery workflows. Public website intake remains a separate, signed lead-only integration and does not accept file uploads.
 
 ## 1. Security invariants
@@ -220,7 +220,7 @@ At the time this contract was added:
 - `app/artifact_gateway.py` provides bounded in-memory validation, hashing, opaque key construction and a strict fail-closed scan-result gate.
 - `app/models.py` contains workspace-owned artifact metadata and an availability constraint requiring clean scan metadata.
 - The artifact migration enables and forces tenant RLS.
-- No artifact upload/download API, storage adapter, scanner integration, extraction worker, artifact operation queue, or artifact retention/reconciliation job exists.
+- No artifact upload/download API, production storage adapter, scanner integration, artifact operation executor, extraction worker, physical deletion worker, or artifact retention/reconciliation job exists. A provider-neutral storage protocol and in-memory test adapter exist; artifact operation intent is stored in the canonical outbox, and a lease-bound metadata-read capability exists for workers.
 - `app/retention.py` currently scrubs session/tool payloads; it does not delete artifact bytes or derived content.
 - The latest documented Cloudflare account check found R2 disabled. This must be reverified before provisioning.
 - These are repository inspection findings, not live provider verification or test results.
