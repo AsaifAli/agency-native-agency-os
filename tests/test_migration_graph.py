@@ -258,7 +258,7 @@ def test_red_team_completion_sql_hardening_follows_completion_rpc():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("b3e5f7a9c1d2")
+    revision = script.get_revision("a8c0e2f4b6d8")
     assert revision.down_revision == "y7f9b1d3e5a6"
     assert _is_ancestor(script, "y7f9b1d3e5a6", "b3e5f7a9c1d2")
     assert script.get_heads() == ["ab2d4f6a8c0e"]
