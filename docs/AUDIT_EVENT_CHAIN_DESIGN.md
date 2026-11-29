@@ -42,7 +42,7 @@ Use a private schema owned by the migration/security owner for per-organization 
 
 The application and worker roles must not have direct privileges on private chain tables or functions that mutate them. The trigger function must use a fixed safe `search_path`, be owned by the trusted migration role, and have EXECUTE revoked from PUBLIC where appropriate. Existing row-level security remains responsible for tenant authorization; the trigger is not a substitute for RLS.
 
-Do not assume `pgcrypto` is installed or that the migration role can install it. Before selecting the digest implementation, verify the supported PostgreSQL versions, extension availability/ownership in CI and deployment environments, and the actual migration role privileges. If a trusted database hash primitive is unavailable, stop the migration rather than silently falling back to application-supplied hashes.
+Prefer PostgreSQL's built-in `pg_catalog.sha256(bytea)` binary-string function for the event digest. It is documented in PostgreSQL 11 and later, so it avoids an extension-install dependency; this repository's CI currently runs PostgreSQL 16. Before implementation, verify the exact function signature in the CI database and the declared minimum supported PostgreSQL version. Do not silently fall back to application-supplied hashes if the database primitive is unavailable. The `pgcrypto` extension is not required for SHA-256 and should not be installed solely for this feature.
 
 ## Verification
 
