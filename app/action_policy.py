@@ -22,6 +22,7 @@ MANDATORY_APPROVAL_ACTIONS = {
     "resource.delete",
     "client_data.delete",
     "security.permission.change",
+    "security.assessment.execute",
     "scope.change.accept",
 }
 
@@ -33,6 +34,24 @@ def workspace_access_resource_id(workspace_id: str, user_id: str, operation: str
     return str(uuid.uuid5(
         uuid.NAMESPACE_URL,
         f"agency-os:workspace-access:v1:{operation}:{workspace_id}:{user_id}",
+    ))
+
+
+def red_team_assessment_resource_id(
+    workspace_id: str,
+    project_id: str,
+    target_asset_ref: str,
+    commit_sha: str,
+    pack_version: str,
+    scenario_ids: list[str],
+) -> str:
+    """Stable approval resource bound to the exact authorized assessment scope."""
+    normalized_scenarios = ",".join(sorted(set(scenario_ids)))
+    return str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        "agency-os:red-team-assessment:v1:"
+        f"{workspace_id}:{project_id}:{target_asset_ref}:{commit_sha}:"
+        f"{pack_version}:{normalized_scenarios}",
     ))
 
 
