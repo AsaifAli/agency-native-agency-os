@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_api_can_read_users_but_only_update_oidc_binding_columns():
+def test_api_cannot_select_users_directly_but_can_execute_narrow_lookup_functions():
     for url in (APP_URL, WORKER_URL):
         parsed = make_url(url)
         assert parsed.get_backend_name() == "postgresql"
@@ -29,6 +29,10 @@ def test_api_can_read_users_but_only_update_oidc_binding_columns():
             privileges = connection.execute(text("""
                 SELECT
                     has_table_privilege(current_user, 'public.users', 'SELECT'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_email(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_id(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE'),
                     has_table_privilege(current_user, 'public.users', 'INSERT'),
                     has_table_privilege(current_user, 'public.users', 'UPDATE'),
                     has_table_privilege(current_user, 'public.users', 'DELETE'),
@@ -38,12 +42,17 @@ def test_api_can_read_users_but_only_update_oidc_binding_columns():
                     has_column_privilege(current_user, 'public.users', 'display_name', 'UPDATE'),
                     has_column_privilege(current_user, 'public.users', 'active', 'UPDATE')
             """)).one()
-            assert privileges == (True, False, False, False, True, True, False, False, False)
+            assert privileges == (False, True, True, True, True, False, False, False, True, True, False, False, False)
+            with pytest.raises(DBAPIError):
+                connection.execute(text("SELECT * FROM public.users LIMIT 1"))
+            assert connection.execute(text(
+                "SELECT count(*) FROM agency_os_private.lookup_user_by_email(:email)"
+            ), {"email": ""}).scalar_one() == 0
     finally:
         engine.dispose()
 
 
-def test_worker_cannot_read_or_mutate_the_shared_user_directory():
+def test_worker_cannot_read_or_mutate_the_shared_user_directory_or_execute_identity_lookups():
     engine = create_engine(WORKER_URL, pool_pre_ping=True)
     try:
         with engine.connect() as connection:
@@ -52,9 +61,13 @@ def test_worker_cannot_read_or_mutate_the_shared_user_directory():
                     has_table_privilege(current_user, 'public.users', 'SELECT'),
                     has_table_privilege(current_user, 'public.users', 'INSERT'),
                     has_table_privilege(current_user, 'public.users', 'UPDATE'),
-                    has_table_privilege(current_user, 'public.users', 'DELETE')
+                    has_table_privilege(current_user, 'public.users', 'DELETE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_email(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_id(text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lookup_user_by_oidc_subject(text, text)', 'EXECUTE'),
+                    has_function_privilege(current_user, 'agency_os_private.lock_user_by_email(text)', 'EXECUTE')
             """)).one()
-            assert privileges == (False, False, False, False)
+            assert privileges == (False, False, False, False, False, False, False, False)
     finally:
         engine.dispose()
 
@@ -95,6 +108,15 @@ def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
                 connection.execute(text("""
                     UPDATE public.users SET email = 'attacker@example.test' WHERE id = :id
                 """), {"id": user_id})
+
+        with app_engine.connect() as connection:
+            identity = connection.execute(text("""
+                SELECT email, oidc_issuer, oidc_subject
+                  FROM agency_os_private.lookup_user_by_id(:id)
+            """), {"id": user_id}).one()
+            assert identity == (original_email, "https://auth.example.test", "synthetic-subject")
+            with pytest.raises(DBAPIError):
+                connection.execute(text("SELECT * FROM public.users WHERE id = :id"), {"id": user_id})
 
         with admin_engine.connect() as connection:
             identity = connection.execute(text("""
