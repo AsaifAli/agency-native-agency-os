@@ -2236,6 +2236,11 @@ def test_founder_can_list_and_acknowledge_workspace_alert_once(client):
     assert len(listed.json()["items"]) == 1
     assert listed.json()["items"][0]["id"] == alert_id
 
+    detail = client.get(f"{url}/{alert_id}", headers=headers())
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["id"] == alert_id
+    assert detail.json()["status"] == "active"
+
     acknowledged = client.post(
         f"{url}/{alert_id}/acknowledge", headers=headers(),
     )
