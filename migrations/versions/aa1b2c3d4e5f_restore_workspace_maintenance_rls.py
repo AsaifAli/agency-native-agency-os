@@ -108,6 +108,49 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
+    if table == "orchestration_plan_drafts":
+        # A leased execution may update only the draft linked to that exact
+        # execution. Workspace maintenance retains its separate exact-scope path.
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = orchestration_plan_drafts.org_id
+                      AND e.workspace_id = orchestration_plan_drafts.workspace_id
+                      AND e.id = orchestration_plan_drafts.execution_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    orchestration_plan_drafts.org_id,
+                    orchestration_plan_drafts.workspace_id
+                )
+            )
+        )"""
+
+    if table == "delegations":
+        # Delegation status synchronization follows the active execution's
+        # child task, not every delegation in the workspace.
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = delegations.org_id
+                      AND e.workspace_id = delegations.workspace_id
+                      AND e.task_id = delegations.child_task_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    delegations.org_id, delegations.workspace_id
+                )
+            )
+        )"""
+
     if table == "agent_sessions":
         # Reads and updates are limited to the session linked to this execution.
         # INSERT gets a separate WITH CHECK predicate below because the link is
