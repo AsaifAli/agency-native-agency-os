@@ -465,3 +465,66 @@ def test_monotonic_checkpoint_store_allows_sequence_gaps():
             store, record, FakeVerifier(b"unit-test-only-secret")
         ) == "created"
     assert sorted(item.payload.chain_sequence for item in store.records.values()) == [10, 25]
+
+
+@pytest.mark.parametrize("key_status,retired_at,revoked_at,compromised_at,expected", [
+    ("active", None, None, None, "accepted"),
+    ("retired", datetime(2026, 12, 1, tzinfo=timezone.utc), None, None, "accepted"),
+    ("retired", datetime(2026, 11, 28, tzinfo=timezone.utc), None, None, "not_trusted"),
+    ("revoked", None, datetime(2026, 11, 30, tzinfo=timezone.utc), datetime(2026, 11, 30, tzinfo=timezone.utc), "accepted"),
+    ("revoked", None, datetime(2026, 11, 30, tzinfo=timezone.utc), datetime(2026, 11, 28, tzinfo=timezone.utc), "revoked"),
+    ("revoked", None, datetime(2026, 11, 30, tzinfo=timezone.utc), None, "revoked"),
+])
+def test_checkpoint_key_lifecycle_policy(key_status, retired_at, revoked_at, compromised_at, expected):
+    from app.audit_checkpoints import (
+        CheckpointKeyNotTrustedError,
+        CheckpointKeyRevokedError,
+        TrustedCheckpointKey,
+        validate_checkpoint_key_for_record,
+    )
+
+    record = signed_record()
+    key = TrustedCheckpointKey(
+        key_id="test-key-v1",
+        signature_algorithm="test-hmac-sha256",
+        public_key_fingerprint="b" * 64,
+        status=key_status,
+        valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        retired_at=retired_at,
+        revoked_at=revoked_at,
+        compromised_at=compromised_at,
+    )
+    if expected == "accepted":
+        validate_checkpoint_key_for_record(record, key)
+    elif expected == "not_trusted":
+        with pytest.raises(CheckpointKeyNotTrustedError):
+            validate_checkpoint_key_for_record(record, key)
+    else:
+        with pytest.raises(CheckpointKeyRevokedError):
+            validate_checkpoint_key_for_record(record, key)
+
+
+def test_checkpoint_key_lifecycle_rejects_unknown_key_id_and_algorithm_mismatch():
+    from app.audit_checkpoints import (
+        CheckpointKeyNotTrustedError,
+        TrustedCheckpointKey,
+        validate_checkpoint_key_for_record,
+    )
+
+    record = signed_record()
+    unknown = TrustedCheckpointKey(
+        key_id="different-key",
+        signature_algorithm="test-hmac-sha256",
+        public_key_fingerprint="b" * 64,
+        status="active",
+        valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    )
+    with pytest.raises(CheckpointKeyNotTrustedError):
+        validate_checkpoint_key_for_record(record, unknown)
+
+    wrong_algorithm = unknown.model_copy(update={
+        "key_id": "test-key-v1",
+        "signature_algorithm": "other-algorithm",
+    })
+    with pytest.raises(CheckpointKeyNotTrustedError):
+        validate_checkpoint_key_for_record(record, wrong_algorithm)
