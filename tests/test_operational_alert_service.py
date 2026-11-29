@@ -122,3 +122,40 @@ def test_outbox_alert_sync_rejects_unknown_alert_keys_without_mutation():
         db.close()
         OperationalAlert.__table__.drop(engine)
         engine.dispose()
+
+
+def test_reopening_alert_preserves_previous_acknowledgement_as_history():
+    engine, db, org_id, workspace_id = _session()
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    try:
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary("expired_leases_detected"), now=now,
+        )
+        db.commit()
+        row = db.query(OperationalAlert).one()
+        row.status = "acknowledged"
+        row.acknowledged_by_user_id = "u1"
+        row.acknowledged_at = now
+        db.commit()
+
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary(), now=now.replace(minute=1),
+        )
+        db.commit()
+        sync_outbox_alerts(
+            db, org_id=org_id, workspace_id=workspace_id,
+            summary=_summary("expired_leases_detected"), now=now.replace(minute=2),
+        )
+        db.commit()
+
+        row = db.query(OperationalAlert).one()
+        assert row.status == "active"
+        assert row.acknowledged_by_user_id == "u1"
+        assert row.acknowledged_at == now
+        assert row.resolved_at is None
+    finally:
+        db.close()
+        OperationalAlert.__table__.drop(engine)
+        engine.dispose()
