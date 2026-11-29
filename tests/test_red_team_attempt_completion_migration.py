@@ -98,3 +98,9 @@ def test_completion_migration_evidence_guard_is_complete_and_file_has_no_duplica
     ) in source
     assert source.count("def downgrade()") == 1
     assert source.rstrip().endswith(")")
+
+
+def test_completion_function_does_not_reference_unbound_assessment_placeholder():
+    source = MIGRATION_PATH.read_text()
+    assert "active_assessment_placeholder" not in source
+    assert "assessment_row.status = 'running'" in source
