@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.2.0",
+  "catalog_version": "1.3.0",
   "policy": {
     "default_enabled": false,
     "default_allowed_tools": [],
@@ -608,6 +608,44 @@
         "finance-accounts",
         "project-management-office",
         "delivery-implementation"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "ai-red-team-assessment",
+      "path": "ai-red-team-assessment/SKILL.md",
+      "category": "quality",
+      "description": "Run authorized, bounded adversarial assessments of AI solutions and produce reproducible security findings for independent engineering remediation and retesting.",
+      "sources": [
+        "ainative-os"
+      ],
+      "recommended_departments": [
+        "quality-assurance-security"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "client-voice-point-of-contact",
+      "path": "client-voice-point-of-contact/SKILL.md",
+      "category": "client-success",
+      "description": "Handle authorized inbound client calls with clear AI disclosure, workspace-safe information, structured intake, support triage and human escalation.",
+      "sources": [
+        "ainative-os"
+      ],
+      "recommended_departments": [
+        "client-success-support"
       ],
       "review_status": "reviewed",
       "enabled": false,
