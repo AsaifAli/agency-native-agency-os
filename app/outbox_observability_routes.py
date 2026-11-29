@@ -16,6 +16,8 @@ from app.auth import (
     require_workspace_access,
 )
 from app.db import get_db
+from app.audit import record_event
+from app.machine_identity import MachinePrincipal, get_machine_principal
 from app.outbox_service import format_outbox_metrics, list_dead_letter_events, summarize_outbox
 
 router = APIRouter(tags=["founder-operations"])
@@ -65,6 +67,47 @@ def get_outbox_metrics(
     require_workspace_access(org_id, workspace_id, principal, db)
     require_founder_authority(db, org_id, principal.user.id)
     summary = summarize_outbox(db, org_id=org_id, workspace_id=workspace_id)
+    return PlainTextResponse(
+        format_outbox_metrics(summary),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
+
+@router.get(
+    "/v1/monitoring/orgs/{org_id}/workspaces/{workspace_id}/outbox/metrics",
+    response_class=PlainTextResponse,
+)
+def get_machine_outbox_metrics(
+    org_id: str,
+    workspace_id: str,
+    db: Session = Depends(get_db),
+    principal: MachinePrincipal = Depends(get_machine_principal),
+):
+    """Export aggregate metrics using a short-lived, workspace-bound service identity."""
+    identity = principal.identity
+    if (
+        identity.subject_type != "service"
+        or identity.org_id != org_id
+        or identity.workspace_id != workspace_id
+        or set(identity.scopes or []) != {"outbox:metrics:read"}
+        or identity.allowed_data_classes != ["synthetic"]
+    ):
+        from fastapi import HTTPException
+        raise HTTPException(403, "Monitoring credential is not authorized for this workspace")
+
+    summary = summarize_outbox(db, org_id=org_id, workspace_id=workspace_id)
+    record_event(
+        db,
+        org_id,
+        None,
+        "machine_identity.metrics_scraped",
+        "machine_identity",
+        identity.id,
+        workspace_id,
+        {"operation": "outbox_metrics.read"},
+    )
+    db.commit()
     return PlainTextResponse(
         format_outbox_metrics(summary),
         media_type="text/plain; version=0.0.4; charset=utf-8",
