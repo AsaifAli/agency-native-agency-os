@@ -1026,46 +1026,44 @@ def update_onboarding_checklist_item(
     onboarding = db.query(ClientOnboarding).filter_by(id=onboarding_id, org_id=org_id).with_for_update().first()
     if onboarding is None:
         raise HTTPException(404, "Onboarding not found")
-    if body.status == "waived":
-        _write_or_founder(org_id, onboarding.workspace_id, p, db)
-    else:
-        _write(org_id, onboarding.workspace_id, p, db)
-    if onboarding.status != "preparing":
-        raise HTTPException(409, "Checklist is locked after onboarding leaves preparation")
-    item = db.query(OnboardingChecklistItem).filter_by(
-        id=checklist_item_id, org_id=org_id, workspace_id=onboarding.workspace_id,
-        onboarding_id=onboarding.id,
-    ).with_for_update().first()
-    if item is None:
-        raise HTTPException(404, "Checklist item not found")
+    try:
+        safe_note, _ = sanitize_text(body.note.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Checklist evidence contains a blocked secret or invalid text") from exc
     if body.status == "waived":
         require_founder_authority(db, org_id, p.user.id)
-        if len(body.note.strip()) < 3:
+        if len(safe_note) < 3:
             raise HTTPException(422, "Founder waiver requires a reason")
         item.status = "waived"
         item.waived_by = p.user.id
         item.waived_at = datetime.now(timezone.utc)
         item.completed_by = None
         item.completed_at = None
-        item.completion_note = body.note.strip()
+        item.completion_note = safe_note
     elif body.status == "completed":
-        if len(body.note.strip()) < 3:
+        if len(safe_note) < 3:
             raise HTTPException(422, "Checklist completion requires an evidence note")
         item.status = "completed"
         item.completed_by = p.user.id
         item.completed_at = datetime.now(timezone.utc)
         item.waived_by = None
         item.waived_at = None
-        item.completion_note = body.note.strip()
+        item.completion_note = safe_note
     else:
         item.status = "open"
         item.completed_by = None
         item.completed_at = None
         item.waived_by = None
         item.waived_at = None
-        item.completion_note = body.note.strip()
+        item.completion_note = safe_note
     _event(db, org_id, p.user.id, "delivery.onboarding_checklist_updated", "onboarding_checklist_item", item.id,
            onboarding.workspace_id, {"status": item.status, "required": item.required})
+    _outbox(
+        db, org_id, onboarding.workspace_id, "delivery.onboarding_checklist_updated",
+        "onboarding_checklist_item", item.id,
+        {"onboarding_id": onboarding.id, "checklist_item_id": item.id, "status": item.status},
+        key_suffix=uuid.uuid4().hex,
+    )
     db.commit()
     db.refresh(item)
     return item
