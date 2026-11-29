@@ -495,3 +495,19 @@ def test_lead_attribution_rls_is_workspace_scoped():
     assert "user_has_org_access" not in source
     assert "WITH CHECK" in source
     assert "workspace_id" in source
+
+
+def test_lead_qualification_assessments_enforce_workspace_rls_and_founder_only_decisions():
+    path = PATH.with_name("e2f4a6c8d0b2_lead_qualification_assessments.py")
+    source = path.read_text()
+    assert 'down_revision = "d8e0f2a4c6b8"' in source
+    assert "fk_lead_qualification_lead_scope" in source
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "REVOKE ALL ON TABLE public.lead_qualification_assessments" in source
+    assert "agency_os_worker" in source
+    assert "GRANT SELECT, INSERT" in source
+    assert "GRANT UPDATE (decision, rationale, decided_by_user_id, decided_at)" in source
+    assert "founder_authorities" in source
+    assert "founder decision is immutable once recorded" in source
