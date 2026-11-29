@@ -28,6 +28,7 @@ from app.auth import (
     issue_access_token,
 )
 from app.user_identity import get_user_by_email, get_user_by_id
+from app.domain_models import Milestone
 from app.models import (
     User,
     Workspace,
@@ -691,9 +692,20 @@ def create_task(
 
     workspace_in_org(db, org_id, body.workspace_id)
 
+    milestone = None
+    if body.milestone_id:
+        milestone = db.query(Milestone).filter_by(
+            id=body.milestone_id,
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+        ).first()
+        if milestone is None:
+            raise HTTPException(404, "Milestone not found in this workspace")
+
     task = Task(
         org_id=org_id,
         workspace_id=body.workspace_id,
+        milestone_id=milestone.id if milestone else None,
         title=body.title,
         description=body.description,
         created_by=p.user.id,
