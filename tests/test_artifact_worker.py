@@ -110,6 +110,12 @@ def test_load_artifact_operation_context_rejects_cross_scope_rpc_result():
     assert len(db.executed) == 1
 
 
+def test_load_artifact_operation_context_rejects_noncanonical_object_key():
+    db = _FakeDB(_row(object_key="another-org/another-workspace/another-artifact"))
+    with pytest.raises(ArtifactWorkerCapabilityError, match="non-canonical"):
+        load_artifact_operation_context(db, _message())
+
+
 def test_load_artifact_operation_context_rejects_missing_database_result():
     db = _FakeDB(None)
     with pytest.raises(ArtifactWorkerCapabilityError, match="did not return"):
