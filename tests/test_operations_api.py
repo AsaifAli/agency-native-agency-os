@@ -2278,6 +2278,12 @@ def test_operational_alert_routes_enforce_exact_workspace_and_founder_authority(
     )
     response = client.post(url, headers=headers())
     assert response.status_code == 404
+    own_workspace_alerts = client.get(
+        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/operational-alerts",
+        headers=headers(),
+    )
+    assert own_workspace_alerts.status_code == 200
+    assert own_workspace_alerts.json()["items"] == []
 
     db = client.session_factory()
     try:
