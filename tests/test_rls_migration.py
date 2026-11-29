@@ -32,6 +32,9 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("qa_issues", None)
     expected.pop("support_cases", None)
     expected.pop("support_case_messages", None)
+    expected.pop("lead_attribution_touchpoints", None)
+    expected.pop("lead_qualification_assessments", None)
+    expected.pop("lead_qualification_evidence", None)
     expected.pop("orchestration_plan_delegations", None)
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
@@ -107,6 +110,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
         "provider_usage_observations", "qa_issues", "support_cases", "support_case_messages",
+        "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -142,6 +146,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
         "provider_usage_observations", "qa_issues", "support_cases", "support_case_messages",
+        "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
