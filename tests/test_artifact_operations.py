@@ -464,3 +464,67 @@ def test_delete_operation_requires_approved_founder_action_before_state_change(a
     assert artifact.status == "available"
     assert artifact.version == 1
     assert ctx["db"].query(OutboxEvent).count() == 0
+
+
+def test_delete_operation_requires_exact_workspace_grant_even_with_founder_approval(artifact_context):
+    from datetime import datetime, timezone
+
+    from fastapi import HTTPException
+    from app.artifact_operations import enqueue_artifact_operation
+    from app.models import (
+        Approval, ApprovalStatus, FounderAuthority, Membership, Role, User,
+    )
+
+    ctx = artifact_context
+    artifact = ctx["artifact"]
+    artifact.status = "available"
+    artifact.object_key = f'{ctx["org_id"]}/{ctx["workspace_id"]}/{ctx["artifact_id"]}'
+    artifact.object_version = "object-version-no-grant"
+    artifact.sha256 = "f" * 64
+    artifact.scanner_sha256 = "f" * 64
+    artifact.scanner_byte_size = 10
+    artifact.byte_size = 10
+    artifact.scan_result = "clean"
+    artifact.scanner_name = "test-scanner"
+    artifact.scanner_version = "1"
+    ctx["db"].commit()
+
+    actor = User(email=f"artifact-no-grant-{uuid.uuid4().hex}@example.test", active=True)
+    ctx["db"].add(actor)
+    ctx["db"].flush()
+    ctx["db"].add(Membership(org_id=ctx["org_id"], user_id=actor.id, role=Role.operator))
+    ctx["db"].add(FounderAuthority(org_id=ctx["org_id"], user_id=actor.id, active=True))
+    approval = Approval(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        action_type="resource.delete",
+        idempotency_key=f"artifact-delete-no-grant-{uuid.uuid4().hex}",
+        request_payload={
+            "artifact_id": ctx["artifact_id"],
+            "artifact_version": artifact.version,
+            "operation": "delete",
+        },
+        resource_id=ctx["artifact_id"],
+        status=ApprovalStatus.approved,
+        requested_by=actor.id,
+        decided_by=actor.id,
+        decided_at=datetime.now(timezone.utc),
+    )
+    ctx["db"].add(approval)
+    ctx["db"].commit()
+
+    with pytest.raises(HTTPException) as denied:
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-no-grant",
+            approval_id=approval.id, actor_user_id=actor.id,
+        )
+
+    assert denied.value.status_code == 404
+    ctx["db"].refresh(artifact)
+    ctx["db"].refresh(approval)
+    assert artifact.status == "available"
+    assert artifact.version == 1
+    assert approval.consumed_at is None
+    assert approval.consumed_by is None
+    assert ctx["db"].query(OutboxEvent).count() == 0
