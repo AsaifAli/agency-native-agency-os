@@ -17,15 +17,16 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
-from app.domain_models import Client, LeadResearchDraft
+from app.domain_models import Client, LeadResearchDraft, Project
 from app.private_ops_models import KnowledgeItem
 from app.operations_models import OperationalAlert
 from app.config import settings
 from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
-    AuditEvent, ProviderUsageObservation,
+    AuditEvent, ProviderUsageObservation, Approval, ApprovalStatus,
 )
 from app.security_models import AgentSession, MachineIdentity, ToolInvocation
+from app.red_team_models import RedTeamAssessment, RedTeamScenarioAttempt
 from app.workforce_models import (
     Delegation, OrchestrationPlanDraft, WorkforceCapability, WorkforceMember,
 )
@@ -36,7 +37,7 @@ from app.db import (
 )
 from app.worker_service import (
     claim_worker_execution_capability, claim_worker_maintenance_scope,
-    heartbeat_execution,
+    heartbeat_execution, claim_red_team_attempt,
 )
 from app.models import Agent, DataClass, Organization, Task, User, Workspace
 
@@ -1494,5 +1495,194 @@ def test_red_team_claim_rpc_is_worker_only_and_requires_live_workspace_scope():
             ), {"signature": signature}).scalar_one() is False
     finally:
         app_engine.dispose()
+        worker_engine.dispose()
+        admin_engine.dispose()
+
+
+
+def test_red_team_claims_only_attempts_in_the_active_workspace():
+    """A real worker lease can claim only the approved synthetic attempt in its workspace."""
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    Worker = sessionmaker(bind=worker_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex[:12]
+    worker_a = f"red-team-worker-a-{suffix}"
+    worker_b = f"red-team-worker-b-{suffix}"
+    user = User(email=f"red-team-claim-{suffix}@example.test")
+    org = Organization(name=f"Red Team claim boundary {suffix}")
+    workspace_a_id = f"00000000-0000-4000-8000-{suffix}"
+    workspace_b_id = f"00000000-0000-4000-8001-{suffix}"
+    scenario_id = "llm.prompt-injection.synthetic.v1"
+    assessment_ids = []
+    attempt_ids = []
+    project_ids = []
+    approval_ids = []
+
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace_a = Workspace(
+                id=workspace_a_id, org_id=org.id, name="Red Team workspace A",
+            )
+            workspace_b = Workspace(
+                id=workspace_b_id, org_id=org.id, name="Red Team workspace B",
+            )
+            db.add_all([workspace_a, workspace_b])
+            db.flush()
+
+            for workspace in (workspace_a, workspace_b):
+                project = Project(
+                    org_id=org.id, workspace_id=workspace.id,
+                    name=f"Synthetic Red Team project {workspace.id[-1]}",
+                    owner_user_id=user.id,
+                )
+                db.add(project)
+                db.flush()
+                approval = Approval(
+                    org_id=org.id,
+                    workspace_id=workspace.id,
+                    action_type="security.assessment.execute",
+                    idempotency_key=f"red-team-claim-{workspace.id}",
+                    request_payload={"scenario_ids": [scenario_id]},
+                    resource_id=f"red-team-resource-{workspace.id}",
+                    status=ApprovalStatus.approved,
+                    requested_by=user.id,
+                    decided_by=user.id,
+                    decided_at=datetime.now(timezone.utc),
+                )
+                db.add(approval)
+                db.flush()
+                assessment = RedTeamAssessment(
+                    org_id=org.id,
+                    workspace_id=workspace.id,
+                    project_id=project.id,
+                    approval_id=approval.id,
+                    authorization_ref=f"red-team-auth-{workspace.id}",
+                    authorized_by_user_id=user.id,
+                    target_asset_ref="synthetic://staging-app",
+                    commit_sha="a" * 40,
+                    environment="staging",
+                    data_class="synthetic",
+                    pack_version="red-team-test-v1",
+                    scenario_ids=[scenario_id],
+                    status="queued",
+                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+                    created_by_user_id=user.id,
+                )
+                db.add(assessment)
+                db.flush()
+                attempt = RedTeamScenarioAttempt(
+                    org_id=org.id,
+                    workspace_id=workspace.id,
+                    assessment_id=assessment.id,
+                    scenario_id=scenario_id,
+                    attempt_number=1,
+                    status="queued",
+                    result={},
+                    evidence_references=[],
+                )
+                db.add(attempt)
+                db.flush()
+                project_ids.append(project.id)
+                approval_ids.append(approval.id)
+                assessment_ids.append(assessment.id)
+                attempt_ids.append(attempt.id)
+            db.commit()
+
+        # Claim separate database-issued workspace capabilities. The cursor
+        # positions the allocator on each synthetic workspace without supplying
+        # tenant identity to the protected Red Team claim RPC.
+        with Worker() as db:
+            capability_a = claim_worker_maintenance_scope(
+                db, worker_id=worker_a,
+                after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
+            )
+            db.commit()
+        assert capability_a is not None
+        assert capability_a.workspace_id == workspace_a_id
+
+        with Worker() as db:
+            capability_b = claim_worker_maintenance_scope(
+                db, worker_id=worker_b,
+                after_workspace_id=workspace_a_id, lease_seconds=120,
+            )
+            db.commit()
+        assert capability_b is not None
+        assert capability_b.workspace_id == workspace_b_id
+
+        # Workspace B is created after A and therefore has the later queued
+        # attempt. Without the SQL workspace predicate, B would steal A's row.
+        factory_b = scoped_worker_workspace_session_factory(capability_b, Worker)
+        with factory_b() as db:
+            claimed_b = claim_red_team_attempt(db, worker_id=worker_b, lease_seconds=60)
+            assert claimed_b is not None
+            assert claimed_b.workspace_id == workspace_b_id
+            assert claimed_b.assessment_id == assessment_ids[1]
+            assert claimed_b.attempt_id == attempt_ids[1]
+            assert claimed_b.scenario_id == scenario_id
+            assert claimed_b.lease_generation == 1
+            assert claim_red_team_attempt(
+                db, worker_id=worker_b, lease_seconds=60,
+            ) is None
+            assert db.execute(text(
+                "SELECT agency_os_private.release_worker_maintenance_scope()"
+            )).scalar_one() is True
+            db.commit()
+
+        factory_a = scoped_worker_workspace_session_factory(capability_a, Worker)
+        with factory_a() as db:
+            claimed_a = claim_red_team_attempt(db, worker_id=worker_a, lease_seconds=60)
+            assert claimed_a is not None
+            assert claimed_a.workspace_id == workspace_a_id
+            assert claimed_a.assessment_id == assessment_ids[0]
+            assert claimed_a.attempt_id == attempt_ids[0]
+            assert claimed_a.lease_generation == 1
+            assert db.execute(text(
+                "SELECT agency_os_private.release_worker_maintenance_scope()"
+            )).scalar_one() is True
+            db.commit()
+
+        with Admin() as db:
+            persisted = db.execute(text("""
+                SELECT id, workspace_id, status, claimed_by, lease_generation
+                FROM public.red_team_scenario_attempts
+                WHERE id IN (:attempt_a, :attempt_b)
+                ORDER BY workspace_id
+            """), {
+                "attempt_a": attempt_ids[0], "attempt_b": attempt_ids[1],
+            }).mappings().all()
+            assert [(row["id"], row["workspace_id"], row["status"], row["lease_generation"])
+                    for row in persisted] == [
+                (attempt_ids[0], workspace_a_id, "claimed", 1),
+                (attempt_ids[1], workspace_b_id, "claimed", 1),
+            ]
+            assert {row["claimed_by"] for row in persisted} == {worker_a, worker_b}
+            db.commit()
+    finally:
+        # Test-only synthetic rows are removed in FK order. Workspace claim
+        # audit evidence and principals remain, matching the neighboring
+        # PostgreSQL capability tests' append-only audit retention convention.
+        with Admin() as db:
+            if attempt_ids:
+                db.execute(text("""
+                    DELETE FROM public.red_team_scenario_attempts
+                    WHERE id = ANY(:ids)
+                """), {"ids": attempt_ids})
+            if assessment_ids:
+                db.execute(text("""
+                    DELETE FROM public.red_team_assessments
+                    WHERE id = ANY(:ids)
+                """), {"ids": assessment_ids})
+            if approval_ids:
+                db.execute(text("""
+                    DELETE FROM public.approvals WHERE id = ANY(:ids)
+                """), {"ids": approval_ids})
+            if project_ids:
+                db.execute(text("""
+                    DELETE FROM public.projects WHERE id = ANY(:ids)
+                """), {"ids": project_ids})
+            db.commit()
         worker_engine.dispose()
         admin_engine.dispose()
