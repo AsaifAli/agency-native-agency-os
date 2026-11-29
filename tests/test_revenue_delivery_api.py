@@ -854,6 +854,7 @@ def test_revenue_pipeline_summary_is_workspace_scoped_and_currency_safe(client):
         "by_source": {"website": 2, "referral": 1},
     }
     assert payload["opportunities"]["total"] == 4
+    assert payload["opportunities"]["by_stage"] == {"qualification": 2, "won": 1, "lost": 1}
     assert payload["opportunities"]["won"] == 1
     assert payload["opportunities"]["lost"] == 1
     assert payload["opportunities"]["closed_win_rate_percent"] == 50.0
