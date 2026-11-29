@@ -14,6 +14,7 @@ const groups = [
       ["Agent Studio", "/agents", "✳"],
       ["Tasks", "/tasks", "☷"],
       ["QA & Defects", "/qa", "⚑"],
+      ["Support & Service Desk", "/support", "◉"],
       ["Operations", "/operations", "◉"],
       ["Private Operations", "/private-ops", "✧"],
       ["Approvals", "/approvals", "✓"],
