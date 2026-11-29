@@ -158,11 +158,6 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
         # Synthetic test rows are removed through the privileged test role.
         if org_id is not None:
             with Admin() as db:
-                db.query(AuditEvent).filter(
-                    AuditEvent.org_id == org_id,
-                    AuditEvent.event_type == "machine_identity.metrics_scraped",
-                    AuditEvent.resource_id == identity_id,
-                ).delete(synchronize_session=False)
                 if event_ids:
                     db.query(OutboxEvent).filter(
                         OutboxEvent.id.in_(event_ids)
@@ -170,15 +165,9 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 db.query(MachineIdentity).filter_by(id=identity_id).delete(
                     synchronize_session=False
                 )
-                db.query(Workspace).filter(
-                    Workspace.id.in_([workspace_id, other_workspace_id])
-                ).delete(synchronize_session=False)
-                db.query(User).filter(
-                    User.email == f"monitor-rls-{suffix}@test.local"
-                ).delete(synchronize_session=False)
-                db.query(Organization).filter_by(id=org_id).delete(
-                    synchronize_session=False
-                )
                 db.commit()
+            # The successful scrape emits append-only audit evidence. Retain
+            # its synthetic organization/workspaces/user rather than bypassing
+            # the audit-chain retention contract during test cleanup.
         app_engine.dispose()
         admin_engine.dispose()
