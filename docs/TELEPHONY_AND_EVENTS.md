@@ -28,7 +28,16 @@ Call creation records intent only. An outbound record starts as `planned`; an in
 5. Add speech-to-text and conversation extraction behind provider-neutral interfaces. Do not send confidential client data to a runtime until data-classification and provider eligibility policy permits it.
 6. Implement recording disclosure/consent and store recordings only in private object storage. The database stores an object key, never a public URL.
 7. Add retention, transcript redaction, access audit, deletion and export workflows before storing real client conversations.
-8. Build a durable outbox dispatcher with row claiming/leases, bounded retries, idempotent consumers, dead-letter handling and reconciliation. The current release persists outbox events but does not dispatch them.
+8. Use the durable outbox dispatcher for explicitly registered event types. Row claiming/leases, heartbeats, bounded retries, dead-letter handling and reconciliation are implemented. The handler registry is intentionally empty, so no provider-facing or external side effect is enabled by default.
+
+Before registering a handler, require all of the following:
+- A stable consumer idempotency ledger keyed by the event idempotency key, committed atomically with the consumer's local state change. For external providers, use their idempotency facility where available; otherwise define a reconciliation/compensation strategy and keep the handler disabled until duplicate effects can be bounded.
+- Finite provider connect, read and overall request timeouts; bounded response sizes and concurrency; no unbounded internal retry loops. Retry policy belongs to the outbox, not an opaque nested retry loop.
+- Re-check authorization, consent, suppression, approval and workspace policy through authenticated OS actions at execution time. An outbox event or webhook secret is not authority.
+- Treat lease loss as possible concurrent delivery. Never assume a heartbeat proves exclusive ownership; acknowledge/failure writes are fenced by the persisted claim generation and live lease.
+- Tests for duplicate delivery, timeout after provider acceptance, worker crash before acknowledgement, provider 429/5xx, stale approval, revoked access and reconciliation.
+
+Do not attempt to enforce a generic hard timeout by killing a Python handler thread: the provider request or external side effect may continue after the thread is abandoned. Handlers must use provider-native bounded timeouts and safe cancellation semantics.
 9. Add PostgreSQL concurrency, replay, webhook-signature and cross-workspace security tests.
 
 ## Outbox contract
