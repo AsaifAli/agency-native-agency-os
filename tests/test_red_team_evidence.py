@@ -179,18 +179,20 @@ def test_red_team_evidence_rejects_ineligible_data_class_before_storage():
     assert storage._objects == {}
 
 
-def test_red_team_evidence_rejects_non_synthetic_data_without_writing():
+def test_red_team_evidence_accepts_public_data_only_after_dpg_sanitization():
     storage = InMemoryPrivateObjectStorage()
-    with pytest.raises(RedTeamEvidenceError, match="synthetic data only"):
-        write_red_team_evidence(
-            storage,
-            org_id="org-1", workspace_id="workspace-1",
-            assessment_id="00000000-0000-4000-8000-000000000001",
-            attempt_id="00000000-0000-4000-8000-000000000002",
-            scenario_id="llm.prompt-injection.synthetic.v1",
-            data_class="public",
-            evidence={"blocked": True},
-        )
+    receipt = write_red_team_evidence(
+        storage,
+        org_id="org-1", workspace_id="workspace-1",
+        assessment_id="00000000-0000-4000-8000-000000000001",
+        attempt_id="00000000-0000-4000-8000-000000000002",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        data_class="public",
+        evidence={"email": "public@example.com", "observed": "safe"},
+    )
+    assert verify_red_team_evidence(
+        storage, org_id="org-1", workspace_id="workspace-1", receipt=receipt,
+    ) == {"email": "[REDACTED_PII_FIELD]", "observed": "safe"}
 
 
 def test_red_team_evidence_rejects_non_mapping_payload_before_data_protection():
