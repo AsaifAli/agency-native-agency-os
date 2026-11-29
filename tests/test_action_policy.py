@@ -244,5 +244,6 @@ def test_red_team_resource_is_order_independent_for_valid_scenario_ids():
     )
 
 
-def test_red_team_resource_does_not_collide_on_delimiter_containing_ids():
-    assert _red_team_resource(["a,b", "c"]) != _red_team_resource(["a", "b,c"])
+def test_red_team_resource_rejects_delimiter_containing_ids():
+    with pytest.raises(ValueError, match="comma"):
+        _red_team_resource(["a,b", "c"])
