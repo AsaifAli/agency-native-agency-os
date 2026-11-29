@@ -85,7 +85,12 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 company_name="Hidden synthetic lead", source="synthetic_test",
                 created_by=founder.id,
             )
-            db.add_all([granted_lead, hidden_lead])
+            same_workspace_other_lead = Lead(
+                org_id=org.id, workspace_id=granted_workspace.id,
+                company_name="Other same-workspace synthetic lead",
+                source="synthetic_test", created_by=founder.id,
+            )
+            db.add_all([granted_lead, hidden_lead, same_workspace_other_lead])
             db.flush()
 
             granted_research = LeadResearchRecord(
@@ -100,7 +105,14 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 fit_score=75, confidence_score=80, created_by=founder.id,
                 source_references=[],
             )
-            db.add_all([granted_research, hidden_research])
+            same_workspace_other_research = LeadResearchRecord(
+                org_id=org.id, workspace_id=granted_workspace.id,
+                lead_id=same_workspace_other_lead.id,
+                summary="Evidence belonging to a different lead in the same workspace",
+                fit_score=70, confidence_score=85, created_by=founder.id,
+                source_references=[],
+            )
+            db.add_all([granted_research, hidden_research, same_workspace_other_research])
             db.flush()
 
             granted_assessment = LeadQualificationAssessment(
@@ -133,6 +145,18 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                 ),
             ])
             db.commit()
+
+            # Same-workspace evidence is not sufficient: the research record
+            # must belong to the exact lead attached to the assessment.
+            with pytest.raises(DBAPIError):
+                db.add(LeadQualificationEvidence(
+                    org_id=org.id, workspace_id=granted_workspace.id,
+                    lead_id=granted_lead.id, assessment_id=granted_assessment.id,
+                    research_record_id=same_workspace_other_research.id,
+                    position=1,
+                ))
+                db.flush()
+            db.rollback()
 
             granted_assessment_id = granted_assessment.id
             hidden_assessment_id = hidden_assessment.id
