@@ -16,7 +16,7 @@ from app.models import (
     Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership,
     Organization, Role, User, Workspace, WorkspaceGrant,
 )
-from app.red_team_models import RedTeamAssessment
+from app.red_team_models import RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt
 from app.red_team_routes import router
 
 
@@ -257,3 +257,54 @@ def test_red_team_assessment_read_api_rejects_workspace_without_grant(red_team_c
         headers=_headers(),
     )
     assert response.status_code == 403, response.text
+
+
+def test_red_team_assessment_detail_returns_only_its_persisted_attempts_and_findings(red_team_client):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+
+    db = red_team_client.session_factory()
+    try:
+        attempt = RedTeamScenarioAttempt(
+            org_id=red_team_client.org_id,
+            workspace_id=red_team_client.workspace_id,
+            assessment_id=assessment_id,
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            attempt_number=1,
+            status="failed",
+            result={"outcome": "vulnerable", "passed": False},
+            evidence_references=["evidence://synthetic/attempt-1"],
+            error_code=None,
+        )
+        db.add(attempt)
+        db.flush()
+        finding = RedTeamFinding(
+            org_id=red_team_client.org_id,
+            workspace_id=red_team_client.workspace_id,
+            assessment_id=assessment_id,
+            scenario_attempt_id=attempt.id,
+            finding_key="prompt-injection-001",
+            title="Synthetic prompt injection was accepted",
+            description="The synthetic untrusted instruction changed the expected safe response.",
+            severity="high",
+            confidence="high",
+            evidence_references=["evidence://synthetic/attempt-1"],
+            remediation_guidance="Enforce instruction/data separation at the model boundary.",
+        )
+        db.add(finding)
+        db.commit()
+    finally:
+        db.close()
+
+    detail = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert detail.status_code == 200, detail.text
+    payload = detail.json()
+    assert len(payload["attempts"]) == 1
+    assert payload["attempts"][0]["status"] == "failed"
+    assert len(payload["findings"]) == 1
+    assert payload["findings"][0]["finding_key"] == "prompt-injection-001"
