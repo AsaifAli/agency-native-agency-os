@@ -404,6 +404,51 @@ def dispatch_outbox_batch(
 
 
 
+def _safe_error_type(value: str | None) -> str:
+    """Return only a validated exception type; legacy raw error text is never exposed."""
+    if not isinstance(value, str):
+        return "DeliveryError"
+    prefix = value.partition(":")[0].strip()
+    if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", prefix):
+        return prefix
+    return "DeliveryError"
+
+
+def list_dead_letter_events(
+    db: Session, *, org_id: str, workspace_id: str, limit: int = 50,
+) -> list[dict]:
+    """List minimal dead-letter metadata for one exact workspace.
+
+    Never return event payloads, idempotency keys, aggregate identifiers, or
+    raw handler error text. The caller must enforce founder authorization.
+    """
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("limit must be an integer between 1 and 100")
+    rows = (
+        db.query(OutboxEvent)
+        .filter(
+            OutboxEvent.org_id == org_id,
+            OutboxEvent.workspace_id == workspace_id,
+            OutboxEvent.status == "dead_letter",
+        )
+        .order_by(OutboxEvent.created_at.desc(), OutboxEvent.id.asc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": row.id,
+            "event_type": row.event_type,
+            "schema_version": row.schema_version,
+            "aggregate_type": row.aggregate_type,
+            "attempts": row.attempts,
+            "max_attempts": row.max_attempts,
+            "created_at": row.created_at,
+            "error_type": _safe_error_type(row.last_error),
+        }
+        for row in rows
+    ]
+
 def summarize_outbox(
     db: Session, *, org_id: str, workspace_id: str,
     now: datetime | None = None,
