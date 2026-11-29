@@ -2076,3 +2076,29 @@ def test_monitor_identity_provisioning_rejects_extra_scopes_and_long_ttl(securit
             allowed_data_classes=["synthetic"],
             ttl_days=8,
         )
+
+
+
+def test_monitor_endpoint_rejects_persisted_identity_with_excessive_ttl(security_client):
+    from datetime import timedelta
+
+    issued = _create_identity(
+        security_client,
+        scopes=["sessions:create"],
+        classes=["synthetic"],
+        subject_type="service",
+    )
+    db = security_client.factory()
+    try:
+        identity = db.get(MachineIdentity, issued["id"])
+        identity.scopes = ["outbox:metrics:read"]
+        identity.expires_at = identity.created_at + timedelta(days=8)
+        db.commit()
+    finally:
+        db.close()
+
+    denied = security_client.get(
+        f"/v1/monitoring/orgs/{security_client.org_id}/workspaces/{security_client.workspace_id}/outbox/metrics",
+        headers={"Authorization": "Bearer " + issued["token"]},
+    )
+    assert denied.status_code == 403
