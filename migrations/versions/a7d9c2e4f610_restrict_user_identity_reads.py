@@ -25,7 +25,7 @@ def upgrade() -> None:
         LANGUAGE sql
         STABLE
         SECURITY DEFINER
-        SET search_path = pg_catalog
+        SET search_path = pg_catalog, public
         AS $function$
             SELECT u.id, u.email, u.display_name, u.active,
                    u.oidc_issuer, u.oidc_subject
@@ -44,7 +44,7 @@ def upgrade() -> None:
         LANGUAGE sql
         STABLE
         SECURITY DEFINER
-        SET search_path = pg_catalog
+        SET search_path = pg_catalog, public
         AS $function$
             SELECT u.id, u.email, u.display_name, u.active,
                    u.oidc_issuer, u.oidc_subject
@@ -64,7 +64,7 @@ def upgrade() -> None:
         LANGUAGE sql
         STABLE
         SECURITY DEFINER
-        SET search_path = pg_catalog
+        SET search_path = pg_catalog, public
         AS $function$
             SELECT u.id, u.email, u.display_name, u.active,
                    u.oidc_issuer, u.oidc_subject
@@ -84,7 +84,7 @@ def upgrade() -> None:
         LANGUAGE plpgsql
         VOLATILE
         SECURITY DEFINER
-        SET search_path = pg_catalog
+        SET search_path = pg_catalog, public
         AS $function$
         BEGIN
             RETURN QUERY
@@ -97,18 +97,48 @@ def upgrade() -> None:
         $function$
     """)
 
+    op.execute("""
+        CREATE OR REPLACE FUNCTION agency_os_private.bind_user_oidc_identity(
+            p_user_id text, p_issuer text, p_subject text
+        ) RETURNS boolean
+        LANGUAGE plpgsql
+        VOLATILE
+        SECURITY DEFINER
+        SET search_path = pg_catalog, public
+        AS $function$
+        BEGIN
+            IF p_user_id IS NULL OR pg_catalog.length(p_user_id) NOT BETWEEN 1 AND 36
+               OR p_issuer IS NULL OR pg_catalog.length(p_issuer) NOT BETWEEN 1 AND 500
+               OR p_subject IS NULL OR pg_catalog.length(p_subject) NOT BETWEEN 1 AND 255 THEN
+                RETURN false;
+            END IF;
+
+            UPDATE public.users AS u
+               SET oidc_issuer = p_issuer,
+                   oidc_subject = p_subject
+             WHERE u.id = p_user_id
+               AND u.active IS TRUE
+               AND u.oidc_issuer IS NULL
+               AND u.oidc_subject IS NULL;
+            RETURN FOUND;
+        END
+        $function$
+    """)
+
     for signature in (
         "agency_os_private.lookup_user_by_email(text)",
         "agency_os_private.lookup_active_user_by_id(text)",
         "agency_os_private.lookup_user_by_oidc_subject(text, text)",
         "agency_os_private.lock_user_by_email(text)",
+        "agency_os_private.bind_user_oidc_identity(text, text, text)",
     ):
         op.execute(f"ALTER FUNCTION {signature} OWNER TO agency_os_migrator")
         op.execute(f"REVOKE ALL ON FUNCTION {signature} FROM PUBLIC, agency_os_worker, agency_os_app")
         op.execute(f"GRANT EXECUTE ON FUNCTION {signature} TO agency_os_app")
 
     op.execute("GRANT USAGE ON SCHEMA agency_os_private TO agency_os_app")
-    op.execute("REVOKE SELECT ON TABLE public.users FROM PUBLIC, agency_os_app, agency_os_worker")
+    op.execute("REVOKE ALL ON TABLE public.users FROM PUBLIC, agency_os_app, agency_os_worker")
+    op.execute("REVOKE UPDATE (oidc_issuer, oidc_subject) ON TABLE public.users FROM agency_os_app")
 
 
 def downgrade() -> None:
