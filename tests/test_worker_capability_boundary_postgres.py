@@ -17,7 +17,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
-from app.domain_models import Client
+from app.domain_models import Client, LeadResearchDraft
+from app.private_ops_models import KnowledgeItem
 from app.operations_models import OperationalAlert
 from app.config import settings
 from app.models import (
@@ -292,6 +293,15 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
                 created_by_user_id=user.id,
             )
+            identity_a_other = MachineIdentity(
+                org_id=org.id, workspace_id=workspace_a.id,
+                name=f"Unrelated agent identity {suffix}", subject_type="agent",
+                subject_id=agent_a_other.id, token_hash=hashlib.sha256(f"{suffix}-identity-a-other".encode()).hexdigest(), token_prefix="aos_mi_x",
+                scopes=["sessions:create", "tools:invoke", "tool:sample"],
+                allowed_data_classes=["synthetic"],
+                expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
+                created_by_user_id=user.id,
+            )
             identity_b = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_b.id,
                 name=f"Agent identity B {suffix}", subject_type="agent",
@@ -301,9 +311,40 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 expires_at=datetime(2099, 1, 1, tzinfo=timezone.utc),
                 created_by_user_id=user.id,
             )
-            db.add_all([identity_a, identity_b])
+            db.add_all([identity_a, identity_a_other, identity_b])
             db.flush()
             identity_a_id = identity_a.id
+            identity_a_other_id = identity_a_other.id
+            knowledge_now = datetime.now(timezone.utc)
+            db.add_all([
+                KnowledgeItem(
+                    org_id=org.id, workspace_id=workspace_a.id, client_id=None,
+                    key=f"public-approved-{suffix}", version=1,
+                    title="Approved public knowledge", content="Public synthetic guidance",
+                    source_type="manual", source_reference="https://example.test/public",
+                    classification="public", owner_user_id=user.id,
+                    effective_from=knowledge_now, status="approved",
+                    approved_by=user.id, approved_at=knowledge_now, created_by=user.id,
+                ),
+                KnowledgeItem(
+                    org_id=org.id, workspace_id=workspace_a.id, client_id=None,
+                    key=f"internal-approved-{suffix}", version=1,
+                    title="Internal knowledge", content="Must not be returned to agent tools",
+                    source_type="manual", source_reference="https://example.test/internal",
+                    classification="internal", owner_user_id=user.id,
+                    effective_from=knowledge_now, status="approved",
+                    approved_by=user.id, approved_at=knowledge_now, created_by=user.id,
+                ),
+                KnowledgeItem(
+                    org_id=org.id, workspace_id=workspace_a.id, client_id=client_a.id,
+                    key=f"client-public-{suffix}", version=1,
+                    title="Client-linked public knowledge", content="Must remain excluded",
+                    source_type="manual", source_reference="https://example.test/client",
+                    classification="public", owner_user_id=user.id,
+                    effective_from=knowledge_now, status="approved",
+                    approved_by=user.id, approved_at=knowledge_now, created_by=user.id,
+                ),
+            ])
             execution = create_execution(
                 db, org_id=org.id, workspace_id=workspace_a.id,
                 task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
@@ -466,6 +507,50 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert visible_alert_ids == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
+
+            # The registered knowledge tool may read only approved public,
+            # non-client workspace knowledge; RLS enforces this independently
+            # of the tool adapter's query filters.
+            visible_knowledge = db.execute(text("""
+                SELECT key FROM public.knowledge_items
+                ORDER BY key
+            """)).scalars().all()
+            assert visible_knowledge == [f"public-approved-{suffix}"]
+
+            draft = LeadResearchDraft(
+                org_id=capability.org_id,
+                workspace_id=capability.workspace_id,
+                machine_identity_id=identity_a_id,
+                idempotency_key=f"worker-lead-research-{suffix}",
+                company_name="Synthetic researched company",
+                summary="Public-source synthetic research captured for founder review.",
+                source_references=["https://example.test/company"],
+                fit_score=75,
+                confidence_score=90,
+                buying_signals=["Published expansion plan"],
+                risks=["Unverified budget"],
+            )
+            db.add(draft)
+            db.flush()
+            lead_draft_id = draft.id
+
+            # A different same-workspace agent identity is not a valid
+            # execution principal for this draft, despite sharing the tenant.
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.add(LeadResearchDraft(
+                        org_id=capability.org_id,
+                        workspace_id=capability.workspace_id,
+                        machine_identity_id=identity_a_other_id,
+                        idempotency_key=f"worker-lead-research-other-{suffix}",
+                        company_name="Unauthorized synthetic company",
+                        summary="This draft must not be persisted.",
+                        source_references=["https://example.test/unauthorized"],
+                        fit_score=50,
+                        confidence_score=50,
+                    ))
+                    db.flush()
+            db.commit()
 
             observation_a_id = str(uuid.uuid4())
             db.execute(text("""
@@ -919,7 +1004,7 @@ def test_worker_public_table_grants_are_least_privilege():
     """Worker role has only the table operations required by its runtime paths."""
     expected_select = {
         "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
-        "provider_usage_observations",
+        "knowledge_items", "provider_usage_observations",
         "executions", "lead_research_drafts", "machine_identities",
         "operational_alerts", "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
