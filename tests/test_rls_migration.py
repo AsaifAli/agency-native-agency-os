@@ -512,3 +512,5 @@ def test_lead_qualification_assessments_enforce_workspace_rls_and_founder_only_d
     assert "BEFORE UPDATE OR DELETE ON public.lead_qualification_assessments" in source
     assert "founder_authorities" in source
     assert "founder decision is immutable once recorded" in source
+    assert "SELECT EXISTS (SELECT 1 FROM lead_qualification_assessments)" in source
+    assert "Unsafe downgrade refused" in source
