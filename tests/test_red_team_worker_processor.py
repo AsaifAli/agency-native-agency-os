@@ -38,7 +38,6 @@ def _assessment():
         target_asset_ref="synthetic://asset", commit_sha="a" * 40,
         environment="staging", data_class="synthetic", pack_version="1.0.0",
         authorization_ref="approval:synthetic", authorized_by_user_id="founder-1",
-        scenario_ids=["llm.prompt-injection.synthetic.v1"],
         scenario_ids=("llm.prompt-injection.synthetic.v1",),
         created_at=now - timedelta(minutes=1), expires_at=now + timedelta(minutes=10),
     )
