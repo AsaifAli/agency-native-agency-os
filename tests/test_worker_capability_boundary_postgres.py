@@ -51,23 +51,42 @@ pytestmark = pytest.mark.skipif(
 
 
 def _next_workspace_fixture_ids(db):
-    """Allocate two adjacent IDs after all retained fixture workspaces.
+    """Allocate two adjacent 36-character IDs after retained workspaces.
 
-    The maintenance allocator scans the global workspace ID order. These tests
-    intentionally retain workspace principals/audit evidence, so random IDs
-    near a fixed prefix are not a stable cursor fixture across repeated runs.
+    Workspace IDs are varchar(36), not UUID-typed: other tests intentionally
+    use readable IDs such as cap-ws-*. The maintenance allocator scans the
+    global lexical ID order, so these fixtures reserve the next two adjacent
+    fixed-width values after the current maximum.
     """
+    db.execute(text("LOCK TABLE public.workspaces IN SHARE ROW EXCLUSIVE MODE"))
     last_id = db.execute(
         text("SELECT max(id) FROM public.workspaces")
     ).scalar_one()
-    previous = uuid.UUID(str(last_id)) if last_id is not None else uuid.UUID(int=0)
-    if previous.int > (1 << 128) - 3:
-        raise AssertionError("No UUID range remains for ordered workspace fixtures")
-    return (
-        str(uuid.UUID(int=previous.int + 1)),
-        str(uuid.UUID(int=previous.int + 2)),
-        str(previous),
-    )
+    previous = str(last_id) if last_id is not None else None
+    if previous is not None and len(previous) > 36:
+        raise AssertionError("Workspace ID exceeds the declared 36-character limit")
+
+    if previous is None:
+        prefix = ""
+    elif len(previous) < 36:
+        prefix = previous + ("0" * (35 - len(previous)))
+    else:
+        def successor(value):
+            chars = list(value)
+            for index in range(len(chars) - 1, -1, -1):
+                codepoint = ord(chars[index])
+                if 33 <= codepoint < 126:
+                    chars[index] = chr(codepoint + 1)
+                    for reset_index in range(index + 1, len(chars)):
+                        chars[reset_index] = "!"
+                    return "".join(chars)
+            raise AssertionError("No printable workspace ID remains after the current maximum")
+
+        first = successor(previous)
+        second = successor(first)
+        return first, second, previous
+
+    return prefix + "0", prefix + "1", previous
 
 
 def test_forged_workspace_gucs_do_not_authorize_worker_reads():
