@@ -29,6 +29,9 @@ class FakeSession:
     def commit(self):
         self.committed = True
 
+    def rollback(self):
+        self.rolled_back = True
+
     def get(self, model, assessment_id):
         assert assessment_id == self.assessment.id
         return self.assessment
@@ -314,3 +317,39 @@ def test_processor_deletes_uncommitted_evidence_when_heartbeat_fails_after_write
         object_version=receipt.object_version,
     )
     complete.assert_not_called()
+
+
+
+def test_processor_deletes_evidence_when_completion_is_rejected_by_lease_fence(monkeypatch):
+    from app.artifact_storage import ObjectNotFound
+
+    capability = _capability()
+    storage = InMemoryPrivateObjectStorage()
+    receipts = []
+    write_evidence = red_team_processor.write_red_team_evidence
+
+    def capture_receipt(*args, **kwargs):
+        receipt = write_evidence(*args, **kwargs)
+        receipts.append(receipt)
+        return receipt
+
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", Mock(return_value=capability))
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", Mock(return_value=False))
+    monkeypatch.setattr(red_team_processor, "write_red_team_evidence", capture_receipt)
+    runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
+
+    with pytest.raises(RuntimeError, match="lease fence"):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(_assessment()),
+            worker_id="worker-1", lease_seconds=30,
+            scenario_runners=runners, evidence_storage=storage,
+        )
+
+    assert len(receipts) == 1
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id=capability.org_id,
+            workspace_id=capability.workspace_id,
+            artifact_id=receipts[0].artifact_id,
+            object_version=receipts[0].object_version,
+        )
