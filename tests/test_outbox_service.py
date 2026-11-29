@@ -171,7 +171,12 @@ def test_outbox_summary_is_workspace_scoped_and_never_returns_payload(outbox_con
 
     ctx = outbox_context
     now = datetime.now(timezone.utc)
-    add_event(ctx, payload={"secret": "must-not-leak"}, created_at=now - timedelta(seconds=90))
+    add_event(
+        ctx,
+        payload={"secret": "must-not-leak"},
+        created_at=now - timedelta(seconds=90),
+        available_at=now - timedelta(seconds=90),
+    )
     add_event(ctx, status="published")
 
     other_workspace = Workspace(
@@ -247,6 +252,7 @@ def test_outbox_summary_evaluates_configurable_warning_thresholds(outbox_context
     add_event(
         ctx,
         created_at=now - timedelta(seconds=120),
+        available_at=now - timedelta(seconds=120),
     )
     add_event(
         ctx,
