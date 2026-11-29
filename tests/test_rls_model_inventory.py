@@ -17,4 +17,5 @@ def test_every_mapped_table_is_classified_in_the_rls_inventory():
     global_identity_tables = {"users"}
 
     assert global_identity_tables <= model_tables
+    assert "operational_alerts" in model_tables
     assert model_tables - global_identity_tables == REQUIRED_RLS_TABLES
