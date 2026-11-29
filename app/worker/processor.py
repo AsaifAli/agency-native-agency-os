@@ -257,7 +257,7 @@ def process_one_execution(
                 fail_execution(
                     db,
                     execution_id=execution.id,
-                    attempt_id=attempt.id,
+                    attempt_id=attempt_id,
                     worker_id=worker_id,
                     error_code="AGENT_VERSION_UNAVAILABLE",
                     error_message="Pinned agent configuration is unavailable or inconsistent.",
@@ -287,7 +287,7 @@ def process_one_execution(
             fail_execution(
                 db,
                 execution_id=execution.id,
-                attempt_id=attempt.id,
+                attempt_id=attempt_id,
                 worker_id=worker_id,
                 error_code=error_code,
                 error_message=error_message,

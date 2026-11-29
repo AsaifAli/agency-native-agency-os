@@ -391,11 +391,14 @@ def test_founder_can_enable_capability_activate_execute_and_pause_member(app_cli
             department_key="ai_engineering_development",
         ).one()
         agent = db.get(Agent, member.agent_id)
-        db.add(FounderAuthority(
+        if db.query(FounderAuthority).filter_by(
             org_id=i["org"].id, user_id=i["user"].id,
-            active=True, grant_source="test_fixture",
-        ))
-        db.flush()
+        ).one_or_none() is None:
+            db.add(FounderAuthority(
+                org_id=i["org"].id, user_id=i["user"].id,
+                active=True, grant_source="test_fixture",
+            ))
+            db.flush()
         mock_version = create_agent_version(
             db,
             org_id=i["org"].id,
@@ -1361,12 +1364,17 @@ def test_agent_version_activation_and_rollback_require_exact_founder_approval(ap
 
     db = client.factory()
     try:
-        db.add(FounderAuthority(
+        if db.query(FounderAuthority).filter_by(
             org_id=identity["org"].id,
             user_id=identity["user"].id,
-            active=True,
-            grant_source="test_fixture",
-        ))
+        ).one_or_none() is None:
+            db.add(FounderAuthority(
+                org_id=identity["org"].id,
+                user_id=identity["user"].id,
+                active=True,
+                grant_source="test_fixture",
+            ))
+            db.flush()
         agent = Agent(
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,

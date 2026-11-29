@@ -1064,10 +1064,13 @@ def test_processor_completes_mock_execution(worker_context):
     assert attempt.lease_expires_at is None
 
 
-def test_processor_rejects_unsupported_runtime(worker_context):
+def test_processor_rejects_unsupported_runtime(worker_context, monkeypatch):
     ctx = worker_context
+    agent = ctx["db"].get(Agent, ctx["agent_id"])
+    agent.runtime = "unsupported_runtime"
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _name: True)
+    ctx["db"].commit()
     execution = create_worker_execution(ctx)
-    execution.runtime = "unsupported_runtime"
     ctx["db"].commit()
 
     session_factory = sessionmaker(
@@ -1975,6 +1978,7 @@ def test_processor_injects_attempt_scoped_os_tool_executor_for_managed_agents(wo
     import app.execution_service as execution_service_module
     monkeypatch.setattr(execution_service_module, "is_runtime_available", lambda _name: True)
     execution = create_worker_execution(ctx)
+    ctx["db"].commit()
     session_factory = sessionmaker(
         bind=ctx["db"].get_bind(),
         autoflush=False,
@@ -2393,6 +2397,7 @@ def test_processor_links_retried_attempt_to_existing_managed_agent_session(worke
     db = ctx["db"]
     agent = db.get(Agent, ctx["agent_id"])
     agent.runtime = "claude_managed_agents"
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _name: True)
     db.commit()
     execution = create_worker_execution(ctx, max_attempts=2)
     execution.attempt_count = 1

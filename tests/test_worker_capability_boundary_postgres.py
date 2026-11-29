@@ -429,7 +429,6 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             db.execute(text("DELETE FROM public.executions WHERE org_id = :org"), {"org": org.id})
             db.execute(text("DELETE FROM public.machine_identities WHERE org_id = :org"), {"org": org.id})
             db.execute(text("DELETE FROM public.tasks WHERE org_id = :org"), {"org": org.id})
-            db.execute(text("DELETE FROM public.agents WHERE org_id = :org"), {"org": org.id})
             db.commit()
         worker_engine.dispose()
         admin_engine.dispose()

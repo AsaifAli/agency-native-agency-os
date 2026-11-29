@@ -100,7 +100,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "organizations", "browser_sessions", "execution_attempts",
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
-        "machine_session_credentials", "learning_candidates", "artifacts",
+        "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -134,7 +134,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
     expected.difference_update({
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
-        "machine_session_credentials", "learning_candidates", "artifacts",
+        "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 

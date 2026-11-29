@@ -777,21 +777,7 @@ finally:
                     cleanup.query(Task).filter(Task.id == task_id).delete(
                         synchronize_session=False
                     )
-                if agent_id:
-                    cleanup.query(Agent).filter(Agent.id == agent_id).delete(
-                        synchronize_session=False
-                    )
-                if workspace_id:
-                    cleanup.query(Workspace).filter(
-                        Workspace.id == workspace_id
-                    ).delete(synchronize_session=False)
-                if user_id:
-                    cleanup.query(User).filter(User.id == user_id).delete(
-                        synchronize_session=False
-                    )
-                cleanup.query(Organization).filter(
-                    Organization.id == org_id
-                ).delete(synchronize_session=False)
+                # Keep the immutable Agent/version fixture and its parent scope.
                 cleanup.commit()
             except Exception:
                 cleanup.rollback()
