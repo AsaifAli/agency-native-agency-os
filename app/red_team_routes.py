@@ -67,6 +67,7 @@ class RedTeamAssessmentOut(BaseModel):
 
 
 READ_ROLES = {Role.owner, Role.admin, Role.operator, Role.reviewer, Role.viewer}
+READ_ARTIFACT_ROLES = {Role.owner, Role.admin, Role.operator, Role.reviewer}
 
 
 class RedTeamScenarioAttemptOut(BaseModel):
@@ -104,12 +105,20 @@ class RedTeamAssessmentDetailOut(RedTeamAssessmentOut):
     findings: list[RedTeamFindingOut]
 
 
-def _authorize_read(org_id: str, workspace_id: str, principal: Principal, db: Session) -> None:
+def _authorize_read(
+    org_id: str,
+    workspace_id: str,
+    principal: Principal,
+    db: Session,
+    *,
+    include_artifacts: bool = False,
+) -> None:
     role = require_membership(org_id, principal, db)
-    if role not in READ_ROLES and not has_founder_authority(
+    allowed_roles = READ_ARTIFACT_ROLES if include_artifacts else READ_ROLES
+    if role not in allowed_roles and not has_founder_authority(
         db, org_id, principal.user.id
     ):
-        raise HTTPException(403, "Insufficient permission to read Red Team assessments")
+        raise HTTPException(403, "Insufficient permission to read Red Team assessment data")
     require_workspace_access_from_context(org_id, workspace_id, db)
 
 
@@ -149,7 +158,12 @@ def get_red_team_assessment(
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
-    _authorize_read(org_id, workspace_id, principal, db)
+    # Attempt results, evidence references, and findings can expose target
+    # behavior and security-sensitive implementation details. Restrict this
+    # response to review-capable roles; workspace viewers can list metadata only.
+    _authorize_read(
+        org_id, workspace_id, principal, db, include_artifacts=True
+    )
     assessment = db.query(RedTeamAssessment).filter_by(
         id=assessment_id, org_id=org_id, workspace_id=workspace_id,
     ).first()
