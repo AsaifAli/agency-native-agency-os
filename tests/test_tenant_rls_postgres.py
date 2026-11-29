@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 from app.db import set_rls_context, verify_postgres_role
+from app.auth import has_founder_authority
 from app.models import Artifact, AuditEvent, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
 from app.security_models import BrowserSession, MachineIdentity
 from app.domain_models import Client, LeadResearchDraft
@@ -245,6 +246,86 @@ def test_postgres_workspace_grant_functions_require_authority_and_audit_changes(
                 db.query(FounderAuthority).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.query(Membership).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()
+
+
+def test_founder_authority_is_admin_only_and_app_uses_scoped_definer_check():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_size=1, max_overflow=0, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    org = Organization(name=f"Founder authority boundary {suffix}")
+    founder = User(email=f"founder-boundary-{suffix}@example.test")
+    org_owner = User(email=f"org-owner-boundary-{suffix}@example.test")
+    try:
+        with Admin() as db:
+            db.add_all([org, founder, org_owner])
+            db.flush()
+            db.add_all([
+                Membership(org_id=org.id, user_id=founder.id, role=Role.viewer),
+                Membership(org_id=org.id, user_id=org_owner.id, role=Role.owner),
+                FounderAuthority(
+                    org_id=org.id, user_id=founder.id,
+                    active=True, grant_source="cli_provisioning",
+                ),
+            ])
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=founder.id)
+            assert has_founder_authority(db, org.id, founder.id) is True
+            assert has_founder_authority(db, org.id, org_owner.id) is False
+
+            privileges = db.execute(text("""
+                SELECT
+                    has_table_privilege(current_user, 'public.founder_authorities', 'SELECT'),
+                    has_table_privilege(current_user, 'public.founder_authorities', 'INSERT'),
+                    has_table_privilege(current_user, 'public.founder_authorities', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.founder_authorities', 'DELETE')
+            """)).one()
+            assert privileges == (False, False, False, False)
+
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("SELECT id FROM public.founder_authorities"))
+
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.founder_authorities
+                            (id, org_id, user_id, active, grant_source, granted_at)
+                        VALUES
+                            (:id, :org_id, :user_id, true, 'self_grant', now())
+                    """), {
+                        "id": str(uuid.uuid4()),
+                        "org_id": org.id,
+                        "user_id": org_owner.id,
+                    })
+
+        with Admin() as db:
+            assert db.query(FounderAuthority).filter_by(
+                org_id=org.id, user_id=founder.id, active=True,
+            ).count() == 1
+            assert db.query(FounderAuthority).filter_by(
+                org_id=org.id, user_id=org_owner.id,
+            ).count() == 0
+    finally:
+        with Admin() as db:
+            db.query(FounderAuthority).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(Membership).filter_by(org_id=org.id).delete(
+                synchronize_session=False
+            )
+            db.query(User).filter(User.id.in_([founder.id, org_owner.id])).delete(
+                synchronize_session=False
+            )
+            db.query(Organization).filter_by(id=org.id).delete(
+                synchronize_session=False
+            )
+            db.commit()
         app_engine.dispose()
         admin_engine.dispose()
 
