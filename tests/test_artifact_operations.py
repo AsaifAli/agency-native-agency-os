@@ -175,6 +175,8 @@ def test_delete_operation_respects_legal_hold(artifact_context):
         enqueue_artifact_operation(
             ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
             artifact_id=ctx["artifact_id"], operation="delete", request_key="retention-delete",
+            approval_id="not-reached-legal-hold",
+            actor_user_id=ctx["actor_user_id"],
         )
     assert ctx["db"].query(OutboxEvent).count() == 0
 
@@ -504,6 +506,7 @@ def test_delete_operation_requires_approved_founder_action_before_state_change(a
         enqueue_artifact_operation(
             ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
             artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-no-approval",
+            actor_user_id=ctx["actor_user_id"],
         )
 
     ctx["db"].refresh(artifact)
