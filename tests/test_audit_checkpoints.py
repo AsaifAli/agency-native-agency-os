@@ -1,0 +1,177 @@
+"""Unit tests for provider-neutral signed audit checkpoint contracts."""
+
+from datetime import datetime, timezone
+import base64
+import hashlib
+import hmac
+
+import pytest
+from pydantic import ValidationError
+
+from app.audit_checkpoints import (
+    CheckpointConflictError,
+    CheckpointPayload,
+    SignedAuditCheckpoint,
+    canonical_checkpoint_bytes,
+    checkpoint_identity,
+    persist_checkpoint_idempotently,
+    verify_checkpoint_signature,
+)
+
+
+def payload(**overrides):
+    values = {
+        "checkpoint_format_version": 1,
+        "organization_id": "org-synthetic-001",
+        "chain_sequence": 42,
+        "chain_head_hash": "a" * 64,
+        "chain_serialization_version": 1,
+        "checkpoint_created_at": datetime(2026, 11, 29, 10, 30, 0, 123456, tzinfo=timezone.utc),
+        "signing_key_id": "test-key-v1",
+        "signature_algorithm": "test-hmac-sha256",
+    }
+    values.update(overrides)
+    return CheckpointPayload(**values)
+
+
+class FakeSigner:
+    algorithm = "test-hmac-sha256"
+
+    def __init__(self, secret: bytes):
+        self.secret = secret
+
+    def sign(self, message: bytes, *, key_id: str) -> bytes:
+        assert key_id == "test-key-v1"
+        return hmac.new(self.secret, message, hashlib.sha256).digest()
+
+
+class FakeVerifier:
+    def __init__(self, secret: bytes):
+        self.secret = secret
+
+    def verify(self, signature: bytes, message: bytes, *, key_id: str, algorithm: str) -> bool:
+        return (
+            key_id == "test-key-v1"
+            and algorithm == "test-hmac-sha256"
+            and hmac.compare_digest(
+                signature, hmac.new(self.secret, message, hashlib.sha256).digest()
+            )
+        )
+
+
+class MemoryCheckpointStore:
+    def __init__(self):
+        self.records = {}
+
+    def put_if_absent(self, checkpoint_id, record):
+        if checkpoint_id in self.records:
+            return False
+        self.records[checkpoint_id] = record
+        return True
+
+    def get(self, checkpoint_id):
+        return self.records.get(checkpoint_id)
+
+    def list_for_org(self, organization_id):
+        return [
+            record for record in self.records.values()
+            if record.payload.organization_id == organization_id
+        ]
+
+
+def signed_record(secret=b"unit-test-only-secret"):
+    from app.audit_checkpoints import sign_checkpoint
+
+    checkpoint_payload = payload()
+    signature = sign_checkpoint(checkpoint_payload, FakeSigner(secret))
+    encoded = base64.urlsafe_b64encode(signature).rstrip(b"=").decode("ascii")
+    return SignedAuditCheckpoint(payload=checkpoint_payload, signature=encoded)
+
+
+def test_checkpoint_canonical_bytes_are_stable_and_domain_separated():
+    first = payload()
+    second = payload(checkpoint_created_at=datetime(
+        2026, 11, 29, 12, 30, 0, 123456, tzinfo=timezone.utc
+    ))
+
+    canonical = canonical_checkpoint_bytes(first)
+    assert canonical.startswith(b"agency-os.audit-checkpoint.v1\n")
+    assert b'"checkpoint_created_at":"2026-11-29T10:30:00.123456Z"' in canonical
+    assert canonical == canonical_checkpoint_bytes(first)
+    assert canonical != canonical_checkpoint_bytes(second)
+
+
+def test_checkpoint_identity_is_deterministic_and_scoped_to_org_sequence_and_format():
+    original = payload()
+    assert checkpoint_identity(original) == checkpoint_identity(original)
+    assert checkpoint_identity(original) != checkpoint_identity(
+        payload(organization_id="org-synthetic-002")
+    )
+    assert checkpoint_identity(original) != checkpoint_identity(
+        payload(chain_sequence=43)
+    )
+    assert checkpoint_identity(original) != checkpoint_identity(
+        payload(checkpoint_format_version=2)
+    )
+
+
+@pytest.mark.parametrize("overrides", [
+    {"chain_sequence": 0},
+    {"chain_head_hash": "not-a-hash"},
+    {"chain_head_hash": "A" * 64},
+    {"checkpoint_created_at": datetime(2026, 11, 29, 10, 30)},
+    {"signing_key_id": "../private-key"},
+    {"signature_algorithm": ""},
+])
+def test_checkpoint_payload_rejects_invalid_security_fields(overrides):
+    with pytest.raises(ValidationError):
+        payload(**overrides)
+
+
+def test_signature_verification_uses_injected_verifier_and_canonical_payload():
+    record = signed_record()
+    assert verify_checkpoint_signature(record, FakeVerifier(b"unit-test-only-secret")) is True
+    assert verify_checkpoint_signature(record, FakeVerifier(b"wrong-secret")) is False
+
+
+def test_signature_verification_rejects_noncanonical_or_malformed_signature():
+    record = signed_record()
+    malformed = record.model_copy(update={"signature": "not base64!"})
+    assert verify_checkpoint_signature(
+        malformed, FakeVerifier(b"unit-test-only-secret")
+    ) is False
+
+
+def test_store_retry_accepts_identical_existing_record_without_replacement():
+    from app.audit_checkpoints import persist_checkpoint_idempotently
+
+    store = MemoryCheckpointStore()
+    record = signed_record()
+    first = persist_checkpoint_idempotently(store, record)
+    retry = persist_checkpoint_idempotently(store, record)
+    assert first == "created"
+    assert retry == "already_present"
+    assert len(store.records) == 1
+
+
+def test_store_rejects_conflicting_payload_at_same_deterministic_identity():
+    store = MemoryCheckpointStore()
+    record = signed_record()
+    store.put_if_absent(checkpoint_identity(record.payload), record)
+
+    conflicting_payload = payload(chain_head_hash="b" * 64)
+    conflicting_record = SignedAuditCheckpoint(
+        payload=conflicting_payload,
+        signature=record.signature,
+    )
+    with pytest.raises(CheckpointConflictError):
+        persist_checkpoint_idempotently(store, conflicting_record)
+
+
+def test_store_detects_put_if_absent_without_read_after_write_record():
+    class BrokenStore(MemoryCheckpointStore):
+        def put_if_absent(self, checkpoint_id, record):
+            return False
+
+    with pytest.raises(RuntimeError, match="not readable"):
+        persist_checkpoint_idempotently(BrokenStore(), signed_record())
