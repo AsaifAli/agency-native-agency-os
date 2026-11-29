@@ -598,8 +598,8 @@ def test_founder_can_reject_contract_execution_and_approval_together(client):
 
 
 
-def _create_executed_contract(client, contract_number="AG-2026-ONBOARD"):
-    proposal_id = _create_approved_proposal_for_contract(client)
+def _create_executed_contract(client, contract_number="AG-2026-ONBOARD", engagement_terms=None):
+    proposal_id = _create_approved_proposal_for_contract(client, engagement_terms)
     created = client.post(
         "/v1/orgs/" + client.org_id + "/operations/contracts",
         headers=headers(), json={
@@ -1606,3 +1606,148 @@ def test_retainer_period_usage_rollover_and_closed_period_guard(client):
         "started_at":"2026-01-20T00:00:00+00:00",
     })
     assert late_entry.status_code == 409
+
+
+
+def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(
+        client, "AG-2026-SUPPORT-SLA", {"support_response_hours": 8},
+    )
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases",
+        headers=headers(),
+        json={
+            "workspace_id": ws, "contract_id": contract_id,
+            "project_id": client.project_id, "title": "Workflow is unavailable",
+            "description": "The production workflow is returning an error to users.",
+            "category": "incident", "priority": "high",
+        },
+    )
+    assert created.status_code == 201, created.text
+    case = created.json()
+    assert case["status"] == "open"
+    assert case["response_sla_hours"] == 8
+    assert case["response_due_at"] is not None
+    created_at = datetime.fromisoformat(case["created_at"])
+    due_at = datetime.fromisoformat(case["response_due_at"])
+    assert abs((due_at - created_at).total_seconds() - 8 * 3600) < 2
+
+    wrong_workspace = client.post(
+        f"/v1/orgs/{org}/operations/support-cases",
+        headers=headers(),
+        json={
+            "workspace_id": client.other_ws_id, "contract_id": contract_id,
+            "title": "Cross-workspace access", "description": "This must not be accepted.",
+            "category": "incident", "priority": "normal",
+        },
+    )
+    assert wrong_workspace.status_code in (404, 422)
+
+
+def test_support_case_requires_executed_contract_and_records_first_response_only_when_sent(client):
+    org, ws = client.org_id, client.ws_id
+    proposal_id = _create_approved_proposal_for_contract(client, {"support_response_hours": 4})
+    draft = client.post(
+        f"/v1/orgs/{org}/operations/contracts", headers=headers(),
+        json={"workspace_id": ws, "proposal_id": proposal_id,
+              "contract_number": "AG-2026-SUPPORT-DRAFT", "title": "Draft only"},
+    )
+    assert draft.status_code == 201
+    rejected = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": draft.json()["id"],
+              "title": "Not covered", "description": "A draft contract is not active support.",
+              "category": "question", "priority": "normal"},
+    )
+    assert rejected.status_code == 409
+
+    contract_id = _create_executed_contract(
+        client, "AG-2026-SUPPORT-RESPONSE", {"support_response_hours": 4},
+    )
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Need help", "description": "A support question from the client.",
+              "category": "question", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    draft_message = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "outbound_draft",
+              "body": "We are investigating and will update you shortly."},
+    )
+    assert draft_message.status_code == 201, draft_message.text
+    assert draft_message.json()["delivery_status"] == "draft"
+
+    still_unanswered = client.get(
+        f"/v1/orgs/{org}/operations/support-cases?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert still_unanswered.status_code == 200
+    item = next(x for x in still_unanswered.json() if x["id"] == case_id)
+    assert item["first_response_at"] is None
+
+    sent_record = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "outbound_sent",
+              "body": "We are investigating and will update you shortly.",
+              "external_reference": "mail-provider-message:abc123",
+              "sent_at": datetime.now(timezone.utc).isoformat()},
+    )
+    assert sent_record.status_code == 201, sent_record.text
+    assert sent_record.json()["delivery_status"] == "recorded"
+
+    updated = client.get(
+        f"/v1/orgs/{org}/operations/support-cases?workspace_id={ws}",
+        headers=headers(),
+    )
+    item = next(x for x in updated.json() if x["id"] == case_id)
+    assert item["first_response_at"] is not None
+
+
+def test_support_case_lifecycle_requires_resolution_evidence_and_audits_transitions(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-LIFECYCLE")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Integration error", "description": "The client integration fails intermittently.",
+              "category": "incident", "priority": "urgent"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    no_evidence = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "resolved", "note": ""},
+    )
+    assert no_evidence.status_code == 422
+
+    started = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Assigned for investigation."},
+    )
+    assert started.status_code == 200, started.text
+    resolved = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "resolved",
+              "note": "Root cause fixed and the client workflow was verified."},
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    history = client.get(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/history?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert history.status_code == 200, history.text
+    events = [x["event_type"] for x in history.json()]
+    assert "support.case_created" in events
+    assert "support.case_status_changed" in events
