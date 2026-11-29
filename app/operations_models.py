@@ -371,3 +371,66 @@ class ProjectCost(Base):
     incurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     recorded_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class SupportCase(Base):
+    """Workspace-scoped client support case; SLA response time is snapshotted from its executed contract."""
+    __tablename__ = "support_cases"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_support_cases_scope_id"),
+        Index("ix_support_cases_scope_status_priority", "org_id", "workspace_id", "status", "priority"),
+        Index("ix_support_cases_scope_response_due", "org_id", "workspace_id", "response_due_at"),
+        CheckConstraint("status IN ('open','in_progress','waiting_on_client','resolved','closed')", name="ck_support_case_status"),
+        CheckConstraint("priority IN ('low','normal','high','urgent')", name="ck_support_case_priority"),
+        CheckConstraint("response_sla_hours IS NULL OR response_sla_hours BETWEEN 1 AND 720", name="ck_support_case_sla_hours"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id", ondelete="RESTRICT"), nullable=False, index=True)
+    contract_id: Mapped[str] = mapped_column(ForeignKey("contract_records.id", ondelete="RESTRICT"), nullable=False, index=True)
+    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    priority: Mapped[str] = mapped_column(String(16), default="normal", server_default="normal", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="open", server_default="open", nullable=False)
+    assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    response_sla_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+
+class SupportCaseMessage(Base):
+    """Internal note or recorded/draft client communication; never sends externally."""
+    __tablename__ = "support_case_messages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "case_id"],
+            ["support_cases.org_id", "support_cases.workspace_id", "support_cases.id"],
+            ondelete="CASCADE", name="fk_support_case_messages_case_scope",
+        ),
+        Index("ix_support_case_messages_scope_case_created", "org_id", "workspace_id", "case_id", "created_at"),
+        CheckConstraint("kind IN ('internal_note','client_inbound','outbound_draft','outbound_sent')", name="ck_support_case_message_kind"),
+        CheckConstraint("delivery_status IN ('recorded','draft')", name="ck_support_case_message_delivery_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_status: Mapped[str] = mapped_column(String(16), default="recorded", server_default="recorded", nullable=False)
+    external_reference: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
