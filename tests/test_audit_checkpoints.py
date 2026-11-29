@@ -203,3 +203,14 @@ def test_store_created_record_rejects_mismatched_read_after_write():
 
     with pytest.raises(CheckpointConflictError):
         persist_checkpoint_idempotently(CorruptingStore(), signed_record())
+
+
+def test_signature_verification_distinguishes_provider_unavailability_from_bad_signature():
+    from app.audit_checkpoints import CheckpointVerificationUnavailable
+
+    class UnavailableVerifier:
+        def verify(self, signature, message, *, key_id, algorithm):
+            raise TimeoutError("synthetic key service timeout")
+
+    with pytest.raises(CheckpointVerificationUnavailable):
+        verify_checkpoint_signature(signed_record(), UnavailableVerifier())
