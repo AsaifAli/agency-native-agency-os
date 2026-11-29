@@ -6,7 +6,7 @@ Revises: z6f1b3d8a2c5
 from alembic import op
 
 revision = "a7d9c2e4f610"
-down_revision = "z6f1b3d8a2c5"
+down_revision = "aa1b2c3d4e5f"
 branch_labels = None
 depends_on = None
 
