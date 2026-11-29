@@ -1647,7 +1647,7 @@ def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(
 
 def test_support_case_requires_executed_contract_and_records_first_response_only_when_sent(client):
     org, ws = client.org_id, client.ws_id
-    proposal_id = _create_approved_proposal_for_contract(client, {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": false})
+    proposal_id = _create_approved_proposal_for_contract(client, {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": False})
     draft = client.post(
         f"/v1/orgs/{org}/operations/contracts", headers=headers(),
         json={"workspace_id": ws, "proposal_id": proposal_id,
