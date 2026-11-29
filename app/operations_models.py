@@ -406,7 +406,7 @@ class SupportCase(Base):
     escalation_level: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     escalation_reason: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    escalated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    escalated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     response_sla_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
