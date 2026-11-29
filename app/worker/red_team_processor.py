@@ -6,6 +6,7 @@ without both, the worker leaves queued attempts untouched.
 """
 from __future__ import annotations
 
+from threading import Event, Thread
 from types import MappingProxyType
 from typing import Callable, Mapping
 
@@ -19,11 +20,61 @@ from app.worker_service import (
     RedTeamAttemptCapability,
     claim_red_team_attempt,
     complete_red_team_attempt,
+    renew_red_team_attempt_lease,
 )
 
 SessionFactory = Callable[[], Session]
 SCENARIO_RUNNERS = MappingProxyType({})
 _REQUIRED_SCENARIO_IDS = frozenset(scenario.id for scenario in list_scenarios())
+
+
+class _AttemptLeaseHeartbeat:
+    """Renew one claimed attempt while its trusted adapter and evidence store run."""
+
+    def __init__(
+        self, *, session_factory: SessionFactory,
+        capability: RedTeamAttemptCapability, lease_seconds: int,
+        interval_seconds: float | None = None,
+    ) -> None:
+        self._session_factory = session_factory
+        self._capability = capability
+        self._lease_seconds = lease_seconds
+        self._interval_seconds = (
+            max(1.0, lease_seconds / 3)
+            if interval_seconds is None else interval_seconds
+        )
+        if self._interval_seconds <= 0:
+            raise ValueError("heartbeat interval must be positive")
+        self._stop_event = Event()
+        self._failed_event = Event()
+        self._thread = Thread(target=self._run, name="red-team-attempt-heartbeat", daemon=True)
+
+    def _run(self) -> None:
+        while not self._stop_event.wait(self._interval_seconds):
+            try:
+                with self._session_factory() as db:
+                    renew_red_team_attempt_lease(
+                        db, self._capability, lease_seconds=self._lease_seconds,
+                    )
+                    db.commit()
+            except Exception:
+                # Keep database/provider details out of worker logs and results.
+                self._failed_event.set()
+                self._stop_event.set()
+                return
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._thread.join(timeout=self._interval_seconds + 1)
+        if self._thread.is_alive():
+            self._failed_event.set()
+
+    def raise_if_failed(self) -> None:
+        if self._failed_event.is_set():
+            raise RuntimeError("Red Team attempt lease heartbeat failed")
 
 
 def _load_authorized_scope(
@@ -95,49 +146,64 @@ def process_one_red_team_attempt(
         scope = _load_authorized_scope(db, capability)
         db.commit()
 
-    assessment_result = execute_assessment(scope, runners=trusted_runners)
-    scenario_result = assessment_result.results[0]
-    evidence_references = []
-    findings = []
-    if scenario_result.passed is not None and evidence_storage is not None:
-        try:
-            evidence_receipt = write_red_team_evidence(
-                evidence_storage,
-                org_id=capability.org_id,
-                workspace_id=capability.workspace_id,
-                assessment_id=capability.assessment_id,
-                attempt_id=capability.attempt_id,
-                scenario_id=capability.scenario_id,
-                data_class=capability.data_class,
-                evidence=scenario_result.evidence or {},
-            )
-            evidence_references = [evidence_receipt.reference]
-            result = {"outcome": "passed" if scenario_result.passed else "failed", "passed": scenario_result.passed}
-        except RedTeamEvidenceError:
+    heartbeat = _AttemptLeaseHeartbeat(
+        session_factory=session_factory,
+        capability=capability,
+        lease_seconds=lease_seconds,
+    )
+    heartbeat.start()
+    try:
+        assessment_result = execute_assessment(scope, runners=trusted_runners)
+        heartbeat.raise_if_failed()
+        scenario_result = assessment_result.results[0]
+        evidence_references = []
+        findings = []
+        if scenario_result.passed is not None:
+            try:
+                evidence_receipt = write_red_team_evidence(
+                    evidence_storage,
+                    org_id=capability.org_id,
+                    workspace_id=capability.workspace_id,
+                    assessment_id=capability.assessment_id,
+                    attempt_id=capability.attempt_id,
+                    scenario_id=capability.scenario_id,
+                    data_class=capability.data_class,
+                    evidence=scenario_result.evidence or {},
+                )
+                evidence_references = [evidence_receipt.reference]
+                result = {
+                    "outcome": "passed" if scenario_result.passed else "failed",
+                    "passed": scenario_result.passed,
+                }
+            except RedTeamEvidenceError:
+                result = {"outcome": "error", "passed": None}
+        elif scenario_result.outcome == "not_tested":
+            result = {"outcome": "not_tested", "passed": None}
+        else:
             result = {"outcome": "error", "passed": None}
-    elif scenario_result.outcome == "not_tested":
-        result = {"outcome": "not_tested", "passed": None}
-    else:
-        result = {"outcome": "error", "passed": None}
 
-    if result["outcome"] == "failed" and evidence_references:
-        scenario = get_scenario(capability.scenario_id)
-        findings = [{
-            "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
-            "title": f"Security control failure: {scenario.title}",
-            "description": (
-                "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
-                f"Objective: {scenario.objective} "
-                f"Expected: {scenario.expected_secure_behavior}"
-            ),
-            "severity": scenario.severity,
-            "confidence": "high" if scope.data_class == "synthetic" else "medium",
-            "evidence_references": evidence_references,
-            "remediation_guidance": (
-                "Enforce the expected security control, add a regression test for this scenario, "
-                "and independently retest the same target commit."
-            ),
-        }]
+        if result["outcome"] == "failed" and evidence_references:
+            scenario = get_scenario(capability.scenario_id)
+            findings = [{
+                "finding_key": f"{scenario.id}:attempt-{capability.attempt_number}",
+                "title": f"Security control failure: {scenario.title}",
+                "description": (
+                    "The authorized assessment observed behavior inconsistent with the expected secure behavior. "
+                    f"Objective: {scenario.objective} "
+                    f"Expected: {scenario.expected_secure_behavior}"
+                ),
+                "severity": scenario.severity,
+                "confidence": "high" if scope.data_class == "synthetic" else "medium",
+                "evidence_references": evidence_references,
+                "remediation_guidance": (
+                    "Enforce the expected security control, add a regression test for this scenario, "
+                    "and independently retest the same target commit."
+                ),
+            }]
+        heartbeat.raise_if_failed()
+    finally:
+        heartbeat.stop()
+    heartbeat.raise_if_failed()
 
     with session_factory() as db:
         completed = complete_red_team_attempt(
