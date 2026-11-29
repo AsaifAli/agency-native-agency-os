@@ -243,6 +243,24 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
             db.rollback()
 
         with Admin() as db:
+            evidence = db.query(LeadQualificationEvidence).filter_by(
+                assessment_id=granted_assessment_id
+            ).one()
+            evidence.position = 1
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        with Admin() as db:
+            evidence = db.query(LeadQualificationEvidence).filter_by(
+                assessment_id=granted_assessment_id
+            ).one()
+            db.delete(evidence)
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        with Admin() as db:
             row = db.query(LeadQualificationAssessment).filter_by(
                 id=granted_assessment_id
             ).one()
