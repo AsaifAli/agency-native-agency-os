@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
@@ -152,19 +153,34 @@ def sync_outbox_alerts(
             workspace_id=workspace_id,
             payload=payload,
         )
-        db.add(OutboxEvent(
-            org_id=org_id,
-            workspace_id=workspace_id,
-            event_type="operations.alert.lifecycle",
-            schema_version=1,
-            aggregate_type="operational_alert",
-            aggregate_id=row.id,
-            idempotency_key=f"operational-alert:{row.id}:{transition}:{current.isoformat()}",
-            payload={"alert_id": row.id, **payload},
-            status="pending",
-            attempts=0,
-            max_attempts=8,
-            available_at=current,
-        ))
+        if db.get_bind().dialect.name == "postgresql":
+            db.execute(text(
+                "SELECT agency_os_private.enqueue_operational_alert_event("
+                ":org_id, :workspace_id, :alert_id, :alert_key, :status, "
+                ":transition, :observed_at)"
+            ), {
+                "org_id": org_id,
+                "workspace_id": workspace_id,
+                "alert_id": row.id,
+                "alert_key": row.alert_key,
+                "status": status,
+                "transition": transition,
+                "observed_at": current,
+            })
+        else:
+            db.add(OutboxEvent(
+                org_id=org_id,
+                workspace_id=workspace_id,
+                event_type="operations.alert.lifecycle",
+                schema_version=1,
+                aggregate_type="operational_alert",
+                aggregate_id=row.id,
+                idempotency_key=f"operational-alert:{row.id}:{transition}:{current.isoformat()}",
+                payload={"alert_id": row.id, **payload},
+                status="pending",
+                attempts=0,
+                max_attempts=8,
+                available_at=current,
+            ))
     db.flush()
     return result
