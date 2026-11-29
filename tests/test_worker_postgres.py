@@ -631,6 +631,10 @@ def test_postgres_worker_process_killed_during_runtime_recovers_execution(monkey
                 requested_by=user_id,
                 idempotency_key=f"pg-worker-crash-{suffix}",
             )
+            # The worker claims globally. Make this synthetic fixture the
+            # oldest queued row so the child process cannot consume another
+            # test's pending execution and leave this fixture untouched.
+            execution.queued_at = datetime(1800, 1, 1, tzinfo=timezone.utc)
             execution_id = execution.id
             setup.commit()
         finally:
