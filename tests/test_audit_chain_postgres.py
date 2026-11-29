@@ -639,7 +639,7 @@ def test_checkpoint_snapshot_requires_an_explicit_transaction():
         def in_transaction(self):
             return False
 
-    with pytest.raises(RuntimeError, match="active transaction"):
+    with pytest.raises(RuntimeError, match="active .* transaction"):
         read_audit_chain_checkpoint_snapshot(
             Connection(), "org-synthetic-001", checkpoint_sequence=1
         )
