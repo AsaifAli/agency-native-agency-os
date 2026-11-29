@@ -11,8 +11,67 @@ class FakeDatabase:
     def __init__(self):
         self.close_calls = 0
 
+    def claim(self, **kwargs):
+        return None
+
+    def renew(self, *args, **kwargs):
+        return True
+
+    def verify_snapshot(self, *args, **kwargs):
+        return {}
+
+    def complete(self, *args, **kwargs):
+        return True
+
+    def fail(self, *args, **kwargs):
+        return "retry"
+
     def close(self):
         self.close_calls += 1
+
+
+class FakeSigner:
+    algorithm = "test-algorithm"
+
+    def sign(self, message, *, key_id):
+        return b"signature"
+
+
+class FakeVerifier:
+    def verify(self, signature, message, **kwargs):
+        return True
+
+
+class FakeKeyRegistry:
+    def resolve(self, key_id):
+        return None
+
+
+class FakeStore:
+    def put_if_absent_monotonic(self, checkpoint_id, record):
+        return True
+
+    def get(self, checkpoint_id):
+        return None
+
+    def list_for_org(self, organization_id):
+        return []
+
+
+def process_dependencies(**overrides):
+    dependencies = {
+        "stop_event": Event(),
+        "worker_id": "checkpoint-worker-test",
+        "database": FakeDatabase(),
+        "signer": FakeSigner(),
+        "verifier": FakeVerifier(),
+        "key_registry": FakeKeyRegistry(),
+        "store": FakeStore(),
+        "signing_key_id": "test-key",
+        "signature_algorithm": "test-algorithm",
+    }
+    dependencies.update(overrides)
+    return dependencies
 
 
 class FakeSignals:
@@ -31,36 +90,27 @@ class FakeSignals:
 
 
 def test_process_runs_checkpoint_consumer_and_closes_database(monkeypatch):
-    database = FakeDatabase()
-    stop_event = Event()
+    dependencies = process_dependencies()
+    database = dependencies["database"]
     calls = []
 
-    def run_worker(**kwargs):
-        calls.append(kwargs)
-
-    monkeypatch.setattr(process_module, "run_audit_checkpoint_worker", run_worker)
-
-    process_module.run_checkpoint_process(
-        stop_event=stop_event,
-        worker_id="checkpoint-worker-test",
-        database=database,
-        signer=object(),
-        verifier=object(),
-        key_registry=object(),
-        store=object(),
-        signing_key_id="test-key",
-        signature_algorithm="test-algorithm",
+    monkeypatch.setattr(
+        process_module, "run_audit_checkpoint_worker",
+        lambda **kwargs: calls.append(kwargs),
     )
 
+    process_module.run_checkpoint_process(**dependencies)
+
     assert len(calls) == 1
-    assert calls[0]["stop_event"] is stop_event
+    assert calls[0]["stop_event"] is dependencies["stop_event"]
     assert calls[0]["database"] is database
     assert calls[0]["worker_id"] == "checkpoint-worker-test"
     assert database.close_calls == 1
 
 
 def test_process_closes_database_when_consumer_raises(monkeypatch):
-    database = FakeDatabase()
+    dependencies = process_dependencies()
+    database = dependencies["database"]
 
     def run_worker(**kwargs):
         raise RuntimeError("synthetic worker failure")
@@ -68,17 +118,7 @@ def test_process_closes_database_when_consumer_raises(monkeypatch):
     monkeypatch.setattr(process_module, "run_audit_checkpoint_worker", run_worker)
 
     with pytest.raises(RuntimeError, match="synthetic worker failure"):
-        process_module.run_checkpoint_process(
-            stop_event=Event(),
-            worker_id="checkpoint-worker-test",
-            database=database,
-            signer=object(),
-            verifier=object(),
-            key_registry=object(),
-            store=object(),
-            signing_key_id="test-key",
-            signature_algorithm="test-algorithm",
-        )
+        process_module.run_checkpoint_process(**dependencies)
 
     assert database.close_calls == 1
 
@@ -88,24 +128,14 @@ def test_process_refuses_database_without_close_lifecycle(monkeypatch):
         pass
 
     called = []
+    dependencies = process_dependencies(database=UnmanagedDatabase())
     monkeypatch.setattr(
-        process_module,
-        "run_audit_checkpoint_worker",
+        process_module, "run_audit_checkpoint_worker",
         lambda **kwargs: called.append(kwargs),
     )
 
     with pytest.raises(TypeError, match="close"):
-        process_module.run_checkpoint_process(
-            stop_event=Event(),
-            worker_id="checkpoint-worker-test",
-            database=UnmanagedDatabase(),
-            signer=object(),
-            verifier=object(),
-            key_registry=object(),
-            store=object(),
-            signing_key_id="test-key",
-            signature_algorithm="test-algorithm",
-        )
+        process_module.run_checkpoint_process(**dependencies)
 
     assert called == []
 
@@ -154,3 +184,20 @@ def test_signal_registration_failure_restores_already_installed_handler():
         signals.SIGINT: "old-int",
         signals.SIGTERM: "old-term",
     }
+
+
+def test_process_fails_closed_and_closes_database_for_incomplete_provider(monkeypatch):
+    dependencies = process_dependencies(signer=object())
+    database = dependencies["database"]
+    called = []
+
+    monkeypatch.setattr(
+        process_module, "run_audit_checkpoint_worker",
+        lambda **kwargs: called.append(kwargs),
+    )
+
+    with pytest.raises(TypeError, match="signer.*sign"):
+        process_module.run_checkpoint_process(**dependencies)
+
+    assert called == []
+    assert database.close_calls == 1
