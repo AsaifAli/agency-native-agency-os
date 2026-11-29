@@ -441,3 +441,15 @@ def test_artifact_machine_rls_excludes_worker_and_explicitly_revokes_worker_tabl
     assert "session_user <> 'agency_os_worker'" in source
     assert "REVOKE ALL ON TABLE public.artifacts FROM PUBLIC, agency_os_worker" in source
     assert "FORCE ROW LEVEL SECURITY" in source
+
+def test_onboarding_workspace_integrity_migration_preflights_and_adds_composite_foreign_keys():
+    source = (PATH.parent / "a6b8c0d2e4f6_onboarding_workspace_integrity.py").read_text()
+    assert 'down_revision = "f4c0e2a6b8d1"' in source
+    assert "uq_client_onboardings_scope_id" in source
+    assert "fk_onboardings_client_scope" in source
+    assert "fk_onboardings_contract_scope" in source
+    assert "fk_onboardings_project_scope" in source
+    assert "fk_onboardings_approval_scope" in source
+    assert "uq_onboarding_checklist_scope_id" in source
+    assert "fk_onboarding_checklist_parent_scope" in source
+    assert "RAISE EXCEPTION" in source or "RuntimeError" in source
