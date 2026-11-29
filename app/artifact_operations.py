@@ -12,6 +12,8 @@ import hashlib
 from sqlalchemy.orm import Session
 
 from app.models import Artifact
+from app.action_policy import require_approved_action
+from app.audit import record_event
 from app.artifact_gateway import build_object_key
 from app.telephony.models import OutboxEvent
 
@@ -44,6 +46,8 @@ def enqueue_artifact_operation(
     artifact_id: str,
     operation: str,
     request_key: str,
+    approval_id: str | None = None,
+    actor_user_id: str | None = None,
 ) -> OutboxEvent:
     """Persist one versioned, tenant-scoped artifact operation in the caller's transaction.
 
@@ -149,6 +153,26 @@ def enqueue_artifact_operation(
             raise ArtifactOperationError("artifact is not eligible for deletion")
         if not artifact.object_key or not artifact.object_version:
             raise ArtifactOperationError("delete requires an exact stored object version")
+        if not approval_id or not actor_user_id:
+            raise ArtifactOperationError(
+                "founder approval and authenticated actor are required for artifact deletion"
+            )
+        # Approval consumption, artifact unavailability, audit and outbox
+        # persistence all remain in the caller's single transaction.
+        require_approved_action(
+            db,
+            approval_id=approval_id,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            action_type="resource.delete",
+            resource_id=artifact_id,
+            actor_user_id=actor_user_id,
+            expected_request_payload={
+                "artifact_id": artifact_id,
+                "artifact_version": artifact.version,
+                "operation": "delete",
+            },
+        )
 
     # State transition and outbox insert share the caller's transaction. A
     # worker can therefore never observe a committed request without the
@@ -159,6 +183,20 @@ def enqueue_artifact_operation(
     elif operation == "delete":
         artifact.status = "deleting"
         artifact.version += 1
+        record_event(
+            db,
+            org_id,
+            actor_user_id,
+            "artifact.deletion_requested",
+            "artifact",
+            artifact_id,
+            workspace_id,
+            {
+                "approval_id": approval_id,
+                "artifact_version": artifact.version,
+                "object_version": artifact.object_version,
+            },
+        )
 
     payload["artifact_version"] = artifact.version
     event = OutboxEvent(
