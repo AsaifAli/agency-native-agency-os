@@ -72,3 +72,46 @@ def test_checkpoint_login_cannot_read_generic_outbox_or_private_audit_chain():
             connection.rollback()
     finally:
         engine.dispose()
+
+
+def test_checkpoint_login_has_no_direct_privileges_on_audit_or_outbox_tables():
+    engine = create_engine(CHECKPOINT_URL, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            privileges = connection.execute(text("""
+                SELECT
+                    has_table_privilege(session_user, 'public.outbox_events', 'SELECT') AS outbox_select,
+                    has_table_privilege(session_user, 'public.outbox_events', 'INSERT') AS outbox_insert,
+                    has_table_privilege(session_user, 'public.audit_events', 'SELECT') AS audit_select,
+                    has_table_privilege(session_user, 'agency_os_private.audit_event_chain', 'SELECT') AS chain_select,
+                    has_table_privilege(session_user, 'agency_os_private.audit_event_chain_heads', 'SELECT') AS heads_select,
+                    has_function_privilege(
+                        session_user,
+                        'agency_os_private.enqueue_audit_checkpoint_request()',
+                        'EXECUTE'
+                    ) AS producer_execute
+            """)).mappings().one()
+
+            assert all(value is False for value in privileges.values())
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT id FROM public.outbox_events LIMIT 1",
+        "SELECT id FROM public.audit_events LIMIT 1",
+        "SELECT event_id FROM agency_os_private.audit_event_chain LIMIT 1",
+        "SELECT org_id FROM agency_os_private.audit_event_chain_heads LIMIT 1",
+    ],
+)
+def test_checkpoint_login_cannot_read_audit_or_outbox_tables(statement):
+    engine = create_engine(CHECKPOINT_URL, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            with pytest.raises(DBAPIError):
+                connection.execute(text(statement))
+            connection.rollback()
+    finally:
+        engine.dispose()
