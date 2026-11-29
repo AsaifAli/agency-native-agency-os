@@ -177,9 +177,9 @@ class ClientOnboarding(Base):
             ondelete="RESTRICT", name="fk_onboardings_contract_client_scope",
         ),
         ForeignKeyConstraint(
-            ["org_id", "workspace_id", "project_id"],
-            ["projects.org_id", "projects.workspace_id", "projects.id"],
-            ondelete="RESTRICT", name="fk_onboardings_project_scope",
+            ["org_id", "workspace_id", "project_id", "client_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"],
+            ondelete="RESTRICT", name="fk_onboardings_project_client_scope",
         ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id", "approval_id"],
