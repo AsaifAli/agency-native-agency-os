@@ -62,8 +62,6 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "executions":
-        # An execution lease can read only its own execution row. Maintenance
-        # can inspect executions in the one workspace it has claimed.
         return (
             "(session_user = 'agency_os_worker' AND ("
             "agency_os_private.worker_has_execution_context(org_id, workspace_id, id) "
@@ -109,8 +107,8 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "agent_sessions":
-        # SELECT/UPDATE sees only the session already linked to this execution.
-        # INSERT uses the separate check predicate below because the link is
+        # Reads and updates are limited to the session linked to this execution.
+        # INSERT gets an additional restrictive policy below because the link is
         # written immediately after the session row is created.
         return """(
             session_user = 'agency_os_worker'
@@ -194,7 +192,11 @@ def worker_workspace_predicate(table: str) -> str:
                     SELECT 1 FROM public.executions AS e
                     WHERE e.org_id = delegations.org_id
                       AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id = delegations.child_task_id
+                      AND e.task_id IN (
+                          delegations.parent_task_id,
+                          delegations.child_task_id,
+                          delegations.dependency_task_id
+                      )
                       AND agency_os_private.worker_has_execution_context(
                           e.org_id, e.workspace_id, e.id
                       )
@@ -226,8 +228,8 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "lead_research_drafts":
-        # The revenue tool may only create/read its own pending founder-review
-        # draft, tied to the exact active execution's agent identity.
+        # A runtime may create/read only its own pending founder-review draft.
+        # The draft is attributed to the active execution's agent identity.
         return """(
             session_user = 'agency_os_worker'
             AND status = 'pending_review'
@@ -290,8 +292,7 @@ def worker_workspace_predicate(table: str) -> str:
 
     if table == "audit_events":
         # Execution lifecycle, MCP credential and tool invocation audit writes
-        # are required by the worker. Keep them workspace-bounded; the
-        # dedicated maintenance capability remains exact-workspace scoped.
+        # are required by the worker. The role has INSERT, not SELECT.
         return (
             "(session_user = 'agency_os_worker' AND ("
             "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
@@ -309,6 +310,8 @@ def worker_workspace_predicate(table: str) -> str:
     # Fail closed for tables without an explicit execution or maintenance
     # resource binding. Workspace membership alone is never a worker grant.
     return "FALSE"
+
+
 
 def worker_agent_session_check_predicate() -> str:
     return """(
@@ -337,6 +340,31 @@ def worker_agent_session_check_predicate() -> str:
             )
         )
     )"""
+
+
+def worker_agent_session_insert_predicate() -> str:
+    return """(
+        session_user = 'agency_os_worker'
+        AND EXISTS (
+            SELECT 1
+            FROM public.executions AS e
+            JOIN public.machine_identities AS mi
+              ON mi.org_id = e.org_id
+             AND mi.workspace_id = e.workspace_id
+            WHERE e.org_id = agent_sessions.org_id
+              AND e.workspace_id = agent_sessions.workspace_id
+              AND mi.id = agent_sessions.machine_identity_id
+              AND mi.subject_type = 'agent'
+              AND mi.subject_id = e.agent_id
+              AND mi.revoked_at IS NULL
+              AND mi.expires_at > clock_timestamp()
+              AND agency_os_private.worker_has_execution_context(
+                  e.org_id, e.workspace_id, e.id
+              )
+        )
+    )"""
+
+
 
 def workspace_select_predicate() -> str:
     user_id = "nullif(current_setting('agency_os.user_id', true), '')"
@@ -499,6 +527,12 @@ def upgrade() -> None:
     # INSERT to that execution's agent identity; no delete or broad session grant.
     op.execute(
         "GRANT INSERT ON TABLE public.agent_sessions TO agency_os_worker"
+    )
+    op.execute(
+        "CREATE POLICY worker_agent_session_insert_guard "
+        "ON public.agent_sessions AS RESTRICTIVE FOR INSERT "
+        "WITH CHECK (session_user <> 'agency_os_worker' OR "
+        f"{worker_agent_session_insert_predicate()})"
     )
 
     op.execute("DROP POLICY IF EXISTS tenant_isolation ON public.workspaces")
