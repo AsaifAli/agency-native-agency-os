@@ -117,7 +117,7 @@ def upgrade() -> None:
     op.execute("REVOKE UPDATE, DELETE ON TABLE public.support_cases FROM agency_os_app")
     op.execute("""
         GRANT UPDATE (
-            status, first_response_at, resolved_at, closed_at,
+            status, assigned_to_user_id, first_response_at, resolved_at, closed_at,
             resolution_note, updated_at
         ) ON TABLE public.support_cases TO agency_os_app
     """)
