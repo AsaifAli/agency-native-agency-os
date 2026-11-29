@@ -261,40 +261,20 @@ class CheckpointChainVerification(BaseModel):
     uncheckpointed_events: int
 
 
-def verify_checkpoint_against_chain(
+def _checkpoint_chain_result(
     record: SignedAuditCheckpoint,
-    verifier: CheckpointSignatureVerifier,
     *,
     organization_id: str,
     database_head_sequence: int,
     database_hash_at_checkpoint: str | None,
     database_serialization_version: int,
 ) -> CheckpointChainVerification:
-    """Verify signature, then compare the DB's exact checkpoint prefix.
-
-    The caller must obtain database_hash_at_checkpoint by recomputing the
-    local chain through the checkpoint's exact sequence using a trusted,
-    consistent database snapshot. database_head_sequence is the latest
-    committed sequence from that same snapshot. This function does not query
-    PostgreSQL and must not be treated as a substitute for local-chain checks.
-    """
+    """Compare an already signature-verified record with one DB snapshot."""
     if database_head_sequence < 0:
         raise ValueError("database_head_sequence cannot be negative")
 
     payload = record.payload
     checkpoint_sequence = payload.chain_sequence
-
-    # Cryptographic verification always precedes accepting any DB comparison.
-    if not verify_checkpoint_signature(record, verifier):
-        return CheckpointChainVerification(
-            status="invalid_signature",
-            signature_valid=False,
-            checkpoint_matches=False,
-            latest_head_checkpointed=False,
-            checkpoint_sequence=checkpoint_sequence,
-            database_head_sequence=database_head_sequence,
-            uncheckpointed_events=max(database_head_sequence - checkpoint_sequence, 0),
-        )
 
     if organization_id != payload.organization_id:
         status = "organization_mismatch"
@@ -323,4 +303,90 @@ def verify_checkpoint_against_chain(
         checkpoint_sequence=checkpoint_sequence,
         database_head_sequence=database_head_sequence,
         uncheckpointed_events=max(database_head_sequence - checkpoint_sequence, 0),
+    )
+
+
+def verify_checkpoint_against_chain(
+    record: SignedAuditCheckpoint,
+    verifier: CheckpointSignatureVerifier,
+    *,
+    organization_id: str,
+    database_head_sequence: int,
+    database_hash_at_checkpoint: str | None,
+    database_serialization_version: int,
+) -> CheckpointChainVerification:
+    """Verify signature, then compare the DB's exact checkpoint prefix."""
+    if not verify_checkpoint_signature(record, verifier):
+        return CheckpointChainVerification(
+            status="invalid_signature",
+            signature_valid=False,
+            checkpoint_matches=False,
+            latest_head_checkpointed=False,
+            checkpoint_sequence=record.payload.chain_sequence,
+            database_head_sequence=database_head_sequence,
+            uncheckpointed_events=max(
+                database_head_sequence - record.payload.chain_sequence, 0
+            ),
+        )
+
+    return _checkpoint_chain_result(
+        record,
+        organization_id=organization_id,
+        database_head_sequence=database_head_sequence,
+        database_hash_at_checkpoint=database_hash_at_checkpoint,
+        database_serialization_version=database_serialization_version,
+    )
+
+
+def verify_checkpoint_against_database(
+    connection: object,
+    record: SignedAuditCheckpoint,
+    verifier: CheckpointSignatureVerifier,
+) -> CheckpointChainVerification:
+    """Verify a signed checkpoint against a trusted stable PostgreSQL snapshot.
+
+    The caller must pass a trusted security connection already inside an
+    explicit REPEATABLE READ or SERIALIZABLE transaction. The snapshot reader
+    recomputes the local chain and reads the exact checkpoint prefix in that
+    same transaction. Signature verification occurs before any DB read.
+    """
+    if not verify_checkpoint_signature(record, verifier):
+        return CheckpointChainVerification(
+            status="invalid_signature",
+            signature_valid=False,
+            checkpoint_matches=False,
+            latest_head_checkpointed=False,
+            checkpoint_sequence=record.payload.chain_sequence,
+            database_head_sequence=0,
+            uncheckpointed_events=0,
+        )
+
+    # Lazy import keeps the provider-neutral checkpoint contracts independent
+    # of SQLAlchemy and avoids coupling pure signature tests to database code.
+    from app.audit_chain import read_audit_chain_checkpoint_snapshot
+
+    snapshot = read_audit_chain_checkpoint_snapshot(
+        connection,
+        record.payload.organization_id,
+        checkpoint_sequence=record.payload.chain_sequence,
+    )
+    if snapshot["status"] != "snapshot_verified":
+        return CheckpointChainVerification(
+            status="local_chain_invalid",
+            signature_valid=True,
+            checkpoint_matches=False,
+            latest_head_checkpointed=False,
+            checkpoint_sequence=record.payload.chain_sequence,
+            database_head_sequence=snapshot["database_head_sequence"],
+            uncheckpointed_events=max(
+                snapshot["database_head_sequence"] - record.payload.chain_sequence, 0
+            ),
+        )
+
+    return _checkpoint_chain_result(
+        record,
+        organization_id=snapshot["org_id"],
+        database_head_sequence=snapshot["database_head_sequence"],
+        database_hash_at_checkpoint=snapshot["database_hash_at_checkpoint"],
+        database_serialization_version=snapshot["database_serialization_version"],
     )
