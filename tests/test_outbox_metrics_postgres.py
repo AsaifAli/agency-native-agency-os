@@ -129,7 +129,17 @@ def test_monitoring_metrics_are_workspace_scoped_under_postgres_rls():
                 request_hash="2" * 64, request_payload={"synthetic": True},
                 result={"ok": True}, status="succeeded",
             )
-            db.add_all([invocation_a, invocation_b])
+            # A malformed row cannot cross identity boundaries by pointing
+            # at this identity's session while naming another identity.
+            invocation_mismatch = ToolInvocation(
+                org_id=org.id, workspace_id=workspace.id,
+                machine_identity_id=other_identity.id, session_id=session_a.id,
+                tool_key="test.synthetic", tool_version="1",
+                idempotency_key=f"monitor-tool-mismatch-{suffix}",
+                request_hash="3" * 64, request_payload={"synthetic": True},
+                result={"ok": True}, status="succeeded",
+            )
+            db.add_all([invocation_a, invocation_b, invocation_mismatch])
             db.flush()
             session_a_id = session_a.id
             session_b_id = session_b.id
