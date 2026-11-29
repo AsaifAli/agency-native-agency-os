@@ -147,6 +147,9 @@ def test_lead_qualification_is_workspace_scoped_and_founder_decisions_are_guarde
                     research_record_id=hidden_research.id, position=0,
                 ),
             ])
+            founder_id = founder.id
+            org_id = org.id
+            org_owner_id = org_owner_without_founder_grant.id
             db.commit()
 
             # Same-workspace evidence is not sufficient: the research record
