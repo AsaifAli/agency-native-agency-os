@@ -345,6 +345,53 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
+    if table == "delegations":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = delegations.org_id
+                      AND e.workspace_id = delegations.workspace_id
+                      AND e.task_id = delegations.child_task_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    delegations.org_id, delegations.workspace_id
+                )
+            )
+        )"""
+
+    if table == "orchestration_plan_drafts":
+        return """(
+            session_user = 'agency_os_worker'
+            AND (
+                EXISTS (
+                    SELECT 1 FROM public.executions AS e
+                    WHERE e.org_id = orchestration_plan_drafts.org_id
+                      AND e.workspace_id = orchestration_plan_drafts.workspace_id
+                      AND e.id = orchestration_plan_drafts.execution_id
+                      AND agency_os_private.worker_has_execution_context(
+                          e.org_id, e.workspace_id, e.id
+                      )
+                )
+                OR agency_os_private.worker_has_workspace_context(
+                    orchestration_plan_drafts.org_id,
+                    orchestration_plan_drafts.workspace_id
+                )
+            )
+        )"""
+
+    if table == "operational_alerts":
+        # Alert reconciliation is a maintenance operation, never a runtime
+        # execution capability.
+        return (
+            "(session_user = 'agency_os_worker' AND "
+            "agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
+        )
+
     if table == "audit_events":
         # Execution lifecycle, MCP credential and tool invocation audit writes
         # are required by the worker. Keep them workspace-bounded; the
@@ -363,13 +410,9 @@ def worker_workspace_predicate(table: str) -> str:
             "AND agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
         )
 
-    # Tables without an explicit execution-resource binding are maintenance
-    # only. An execution lease must never inherit workspace-wide visibility of
-    # CRM, delivery, finance, approvals, or other business records.
-    return (
-        "(session_user = 'agency_os_worker' AND "
-        "agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
-    )
+    # Fail closed for tables without an explicit execution or maintenance
+    # resource binding. Workspace membership alone is never a worker grant.
+    return "FALSE"
 
 
 def worker_agent_session_check_predicate() -> str:
