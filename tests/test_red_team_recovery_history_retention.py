@@ -18,9 +18,9 @@ def test_recovery_history_migration_removes_cascading_business_foreign_keys():
     assert 'type_="foreignkey"' in source
     assert "ON DELETE CASCADE" not in source
     assert "DROP CONSTRAINT" in source
-    assert "red_team_worker_recovery_events_org_id_workspace_id_assessment_id_fkey" in source
-    assert "red_team_worker_recovery_events_org_id_workspace_id_attempt_id_fkey" in source
-    assert "red_team_worker_recovery_events_org_id_workspace_id_next_attempt_id_fkey" in source
+    assert "red_team_worker_recovery_events_org_id_workspace_id_assessment_" in source
+    assert "red_team_worker_recovery_events_org_id_workspace_id_attempt_id_" in source
+    assert "red_team_worker_recovery_events_org_id_workspace_id_next_attemp" in source
 
 
 def test_recovery_history_retains_tenant_and_business_identifiers_without_foreign_keys():
