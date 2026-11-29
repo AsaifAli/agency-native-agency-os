@@ -14,7 +14,6 @@ from app.audit_checkpoint_worker import (
     CheckpointLeaseLost,
     process_one_audit_checkpoint,
     run_audit_checkpoint_worker,
-    run_checkpoint_worker,
 )
 
 
