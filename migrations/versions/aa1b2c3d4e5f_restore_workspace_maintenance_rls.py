@@ -109,23 +109,14 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "agent_sessions":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = agent_sessions.org_id
-                      AND e.workspace_id = agent_sessions.workspace_id
-                      AND e.machine_session_id = agent_sessions.id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    agent_sessions.org_id, agent_sessions.workspace_id
-                )
-            )
-        )"""
+        # Session creation happens before the execution row is linked to the
+        # new session. Keep this workspace-scoped read path for execution
+        # workers; identity access itself remains bound to the exact agent.
+        return (
+            "(session_user = 'agency_os_worker' AND ("
+            "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
+            "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
+        )
 
     if table == "workforce_members":
         return """(
@@ -191,30 +182,14 @@ def worker_workspace_predicate(table: str) -> str:
         )"""
 
     if table == "audit_events":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                agency_os_private.worker_has_workspace_context(org_id, workspace_id)
-                OR (
-                    resource_type = 'execution'
-                    AND agency_os_private.worker_has_execution_context(
-                        org_id, workspace_id, resource_id
-                    )
-                )
-                OR (
-                    resource_type = 'agent_session'
-                    AND EXISTS (
-                        SELECT 1 FROM public.executions AS e
-                        WHERE e.org_id = audit_events.org_id
-                          AND e.workspace_id = audit_events.workspace_id
-                          AND e.machine_session_id = audit_events.resource_id
-                          AND agency_os_private.worker_has_execution_context(
-                              e.org_id, e.workspace_id, e.id
-                          )
-                    )
-                )
-            )
-        )"""
+        # Execution lifecycle, MCP credential and tool invocation audit writes
+        # are required by the worker. Keep them workspace-bounded; the
+        # dedicated maintenance capability remains exact-workspace scoped.
+        return (
+            "(session_user = 'agency_os_worker' AND ("
+            "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
+            "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
+        )
 
     if table == "outbox_events":
         # Outbox dispatch is a workspace-maintenance operation, not a side
