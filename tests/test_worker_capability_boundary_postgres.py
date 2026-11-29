@@ -739,6 +739,37 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                         "payload": '{"synthetic": true}',
                     })
 
+            db.execute(text("""
+                INSERT INTO public.audit_events
+                    (id, org_id, workspace_id, actor_user_id, event_type,
+                     resource_type, resource_id, payload, created_at)
+                VALUES
+                    (:id, :org_id, :workspace_id, NULL, 'test.worker.identity_audit',
+                     'machine_identity', :resource_id,
+                     CAST(:payload AS json), now())
+            """), {
+                "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id,
+                "resource_id": identity_a_id,
+                "payload": '{"synthetic": true}',
+            })
+            with pytest.raises(DBAPIError):
+                with db.begin_nested():
+                    db.execute(text("""
+                        INSERT INTO public.audit_events
+                            (id, org_id, workspace_id, actor_user_id, event_type,
+                             resource_type, resource_id, payload, created_at)
+                        VALUES
+                            (:id, :org_id, :workspace_id, NULL, 'test.worker.fake_identity_audit',
+                             'machine_identity', :resource_id,
+                             CAST(:payload AS json), now())
+                    """), {
+                        "id": str(uuid.uuid4()), "org_id": capability.org_id,
+                        "workspace_id": capability.workspace_id,
+                        "resource_id": identity_a_other_id,
+                        "payload": '{"synthetic": true}',
+                    })
+
             # A second active session cannot be inserted for the same execution.
             with pytest.raises(DBAPIError):
                 with db.begin_nested():
