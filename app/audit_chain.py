@@ -142,3 +142,79 @@ def verify_audit_chain(connection: Connection, org_id: str) -> dict:
         "checkpoint_verified": False,
         "checkpoint_status": "unconfigured",
     }
+
+
+_CHECKPOINT_PREFIX_SQL = text("""
+    SELECT event_hash, serialization_version
+      FROM agency_os_private.audit_event_chain
+     WHERE org_id = :org_id
+       AND chain_sequence = :sequence
+""")
+
+
+def read_audit_chain_checkpoint_snapshot(
+    connection: Connection,
+    org_id: str,
+    *,
+    checkpoint_sequence: int,
+) -> dict:
+    """Return a verified local-chain prefix from one stable PostgreSQL snapshot.
+
+    The caller must open an explicit REPEATABLE READ or SERIALIZABLE
+    transaction on a trusted security connection before calling this helper.
+    Runtime app/worker roles cannot read the private chain. The function
+    recomputes the full local chain and reads the exact prefix hash within the
+    same transaction, so the result cannot combine different committed heads.
+
+    This is still only local database evidence. The caller must separately
+    verify the signed checkpoint and compare the returned fields.
+    """
+    if not isinstance(org_id, str) or not org_id.strip():
+        raise ValueError("org_id must be a non-empty string")
+    if isinstance(checkpoint_sequence, bool) or not isinstance(checkpoint_sequence, int):
+        raise ValueError("checkpoint_sequence must be an integer")
+    if checkpoint_sequence < 1:
+        raise ValueError("checkpoint_sequence must be positive")
+    if not connection.in_transaction():
+        raise RuntimeError(
+            "checkpoint comparison requires an active REPEATABLE READ transaction"
+        )
+
+    isolation_level = connection.execute(
+        text("SHOW transaction_isolation")
+    ).scalar_one()
+    if str(isolation_level).lower() not in {"repeatable read", "serializable"}:
+        raise RuntimeError(
+            "checkpoint comparison requires REPEATABLE READ or SERIALIZABLE isolation"
+        )
+
+    local = verify_audit_chain(connection, org_id)
+    if not local["valid"]:
+        return {
+            "status": "local_chain_invalid",
+            "org_id": org_id,
+            "database_head_sequence": local["head_sequence"],
+            "database_head_hash": local["head_hash"],
+            "database_hash_at_checkpoint": None,
+            "database_serialization_version": None,
+            "failures": local["failures"],
+        }
+
+    prefix = connection.execute(
+        _CHECKPOINT_PREFIX_SQL,
+        {"org_id": org_id, "sequence": checkpoint_sequence},
+    ).mappings().first()
+
+    return {
+        "status": "snapshot_verified",
+        "org_id": org_id,
+        "database_head_sequence": local["head_sequence"],
+        "database_head_hash": local["head_hash"],
+        "database_hash_at_checkpoint": (
+            bytes(prefix["event_hash"]).hex() if prefix is not None else None
+        ),
+        "database_serialization_version": (
+            prefix["serialization_version"] if prefix is not None else _SERIALIZATION_VERSION
+        ),
+        "failures": [],
+    }
