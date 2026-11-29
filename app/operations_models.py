@@ -129,13 +129,14 @@ class ContractRecord(Base):
         UniqueConstraint("org_id", "workspace_id", "contract_number", name="uq_contract_number_workspace"),
         Index("ix_contract_records_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('draft','pending_approval','executed','rejected','terminated')", name="ck_contract_record_status"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_contract_records_scope_id"),
         CheckConstraint("amount_minor >= 0", name="ck_contract_record_amount_nonnegative"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
-    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id", ondelete="RESTRICT"), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     proposal_id: Mapped[str] = mapped_column(ForeignKey("proposals.id", ondelete="RESTRICT"), nullable=False, index=True)
     contract_number: Mapped[str] = mapped_column(String(80), nullable=False)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
@@ -167,8 +168,8 @@ class ClientOnboarding(Base):
     org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     client_id: Mapped[str] = mapped_column(ForeignKey("clients.id", ondelete="RESTRICT"), nullable=False, index=True)
-    contract_id: Mapped[str] = mapped_column(ForeignKey("contract_records.id", ondelete="RESTRICT"), nullable=False, index=True)
-    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=True, index=True)
+    contract_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    project_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(24), default="preparing", server_default="preparing", nullable=False)
     approval_id: Mapped[str | None] = mapped_column(ForeignKey("approvals.id"), nullable=True)
     activation_plan: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
@@ -378,6 +379,10 @@ class SupportCase(Base):
     __tablename__ = "support_cases"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_support_cases_scope_id"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "client_id"], ["clients.org_id", "clients.workspace_id", "clients.id"], ondelete="RESTRICT", name="fk_support_cases_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "contract_id"], ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id"], ondelete="RESTRICT", name="fk_support_cases_contract_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "project_id"], ["projects.org_id", "projects.workspace_id", "projects.id"], ondelete="RESTRICT", name="fk_support_cases_project_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "task_id"], ["tasks.org_id", "tasks.workspace_id", "tasks.id"], ondelete="RESTRICT", name="fk_support_cases_task_scope"),
         Index("ix_support_cases_scope_status_priority", "org_id", "workspace_id", "status", "priority"),
         Index("ix_support_cases_scope_response_due", "org_id", "workspace_id", "response_due_at"),
         CheckConstraint("status IN ('open','in_progress','waiting_on_client','resolved','closed')", name="ck_support_case_status"),
@@ -391,13 +396,13 @@ class SupportCase(Base):
     client_id: Mapped[str] = mapped_column(ForeignKey("clients.id", ondelete="RESTRICT"), nullable=False, index=True)
     contract_id: Mapped[str] = mapped_column(ForeignKey("contract_records.id", ondelete="RESTRICT"), nullable=False, index=True)
     project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="RESTRICT"), nullable=True, index=True)
-    task_id: Mapped[str | None] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(240), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False)
     priority: Mapped[str] = mapped_column(String(16), default="normal", server_default="normal", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="open", server_default="open", nullable=False)
-    assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     response_sla_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
     response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
