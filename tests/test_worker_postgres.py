@@ -1,14 +1,16 @@
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 import select
 import subprocess
 import sys
 import uuid
+from threading import Barrier
 
 import pytest
 
 from app.config import settings
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -28,6 +30,7 @@ from app.models import (
 from app.worker_service import (
     claim_next_execution,
     recover_expired_execution_leases,
+    _record_provider_usage_observation,
 )
 from datetime import datetime, timedelta, timezone
 import app.security_models  # noqa: F401 — register security FK metadata
@@ -312,6 +315,129 @@ def test_postgres_workers_claim_different_executions(monkeypatch):
                 cleanup.close()
 
         engine.dispose()
+
+def test_postgres_provider_usage_observation_is_concurrency_safe(monkeypatch):
+    """Two workers recording the same snapshot create one ledger row and audit event."""
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "mock_runtime_enabled", True)
+    database_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("Set AGENCY_OS_TEST_DATABASE_URL for PostgreSQL usage concurrency test")
+
+    parsed_url = make_url(database_url)
+    assert parsed_url.get_backend_name() == "postgresql"
+    assert parsed_url.database == "agency_os_worker_test", (
+        "Safety check: usage concurrency test may only use agency_os_worker_test"
+    )
+
+    engine = create_engine(database_url, pool_size=5, max_overflow=0, pool_pre_ping=True)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    org_id = execution_id = attempt_id = None
+    usage = {"input_tokens": 31, "output_tokens": 12}
+    insert_barrier = Barrier(2)
+
+    def synchronize_duplicate_inserts(connection, cursor, statement, parameters, context, executemany):
+        if "insert into provider_usage_observations" in statement.lower():
+            insert_barrier.wait(timeout=20)
+
+    try:
+        with Session() as setup:
+            suffix = uuid.uuid4().hex[:12]
+            user = User(email=f"usage-race-{suffix}@test.local")
+            org = Organization(name=f"Usage race {suffix}")
+            setup.add_all([user, org])
+            setup.flush()
+            workspace = Workspace(
+                id=f"usage-race-ws-{suffix}", org_id=org.id,
+                name="Usage race workspace",
+            )
+            agent = Agent(
+                org_id=org.id, workspace_id=workspace.id,
+                name=f"Usage race agent {suffix}", runtime="mock",
+                data_class=DataClass.synthetic, enabled=True,
+            )
+            task = Task(
+                org_id=org.id, workspace_id=workspace.id,
+                title="Concurrent usage observation",
+                description="Synthetic idempotency test", created_by=user.id,
+            )
+            setup.add_all([workspace, agent, task])
+            setup.flush()
+            execution = create_execution(
+                setup, org_id=org.id, workspace_id=workspace.id,
+                task_id=task.id, agent_id=agent.id, requested_by=user.id,
+                idempotency_key=f"usage-race-{suffix}",
+            )
+            now = datetime.now(timezone.utc)
+            execution.status = ExecutionStatus.succeeded
+            execution.attempt_count = 1
+            execution.finished_at = now
+            attempt = ExecutionAttempt(
+                execution_id=execution.id, attempt_number=1,
+                runtime=execution.runtime, status=ExecutionAttemptStatus.succeeded,
+                finished_at=now, result={"usage": usage},
+            )
+            setup.add(attempt)
+            setup.flush()
+            org_id, execution_id, attempt_id = org.id, execution.id, attempt.id
+            setup.commit()
+
+        def record_same_snapshot():
+            with Session() as db:
+                execution = db.get(Execution, execution_id)
+                attempt = db.get(ExecutionAttempt, attempt_id)
+                assert execution is not None and attempt is not None
+                _record_provider_usage_observation(
+                    db, execution, attempt, usage, source="runtime_result",
+                )
+                db.commit()
+
+        event.listen(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+        try:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(record_same_snapshot) for _ in range(2)]
+                for future in futures:
+                    future.result(timeout=30)
+        finally:
+            event.remove(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+
+        with Session() as verify:
+            observation_count = verify.execute(text("""
+                SELECT count(*) FROM public.provider_usage_observations
+                WHERE execution_id = :execution_id AND attempt_id = :attempt_id
+            """), {"execution_id": execution_id, "attempt_id": attempt_id}).scalar_one()
+            audit_count = verify.execute(text("""
+                SELECT count(*) FROM public.audit_events
+                WHERE event_type = 'execution.provider_usage_observed'
+                  AND resource_type = 'execution_attempt'
+                  AND resource_id = :attempt_id
+            """), {"attempt_id": attempt_id}).scalar_one()
+            assert observation_count == 1
+            assert audit_count == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", synchronize_duplicate_inserts)
+        if execution_id and attempt_id:
+            with engine.begin() as connection:
+                connection.execute(text("""
+                    DELETE FROM public.provider_usage_observations
+                    WHERE execution_id = :execution_id
+                """), {"execution_id": execution_id})
+                connection.execute(text("""
+                    DELETE FROM public.audit_events
+                    WHERE event_type = 'execution.provider_usage_observed'
+                      AND resource_type = 'execution_attempt'
+                      AND resource_id = :attempt_id
+                """), {"attempt_id": attempt_id})
+                connection.execute(
+                    text("DELETE FROM public.execution_attempts WHERE id = :attempt_id"),
+                    {"attempt_id": attempt_id},
+                )
+                connection.execute(
+                    text("DELETE FROM public.executions WHERE id = :execution_id"),
+                    {"execution_id": execution_id},
+                )
+        engine.dispose()
+
 
 def test_postgres_outbox_workers_claim_different_events(monkeypatch):
     """PostgreSQL SKIP LOCKED prevents two dispatchers claiming one event."""
