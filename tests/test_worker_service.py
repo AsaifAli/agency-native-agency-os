@@ -2651,8 +2651,11 @@ def test_worker_stops_queued_execution_when_capability_is_revoked(worker_context
 
 @pytest.mark.parametrize("control_action", ["pause", "cancel"])
 def test_managed_agent_tool_callback_rejects_pending_execution_control(
-    worker_context, control_action,
+    worker_context, control_action, monkeypatch,
 ):
+    import app.execution_service as execution_service_module
+    monkeypatch.setattr(execution_service_module, "is_runtime_available", lambda _name: True)
+
     from types import SimpleNamespace
 
     from app.worker.tool_executor import (
