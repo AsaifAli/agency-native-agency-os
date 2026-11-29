@@ -14,7 +14,7 @@ permissions:
 # supersedes older pending work, but must not cancel a suite already validating
 # a commit on main while parallel workstreams are pushing.
 concurrency:
-  group: agency-os-ci-v3-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: agency-os-ci-v4-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -88,7 +88,12 @@ jobs:
           set +e
           timeout --signal=TERM --kill-after=30s 10m alembic upgrade head &
           migration_pid=$!
-          while kill -0 "$migration_pid" 2>/dev/null; do
+          poll_count=0
+          while [ "$poll_count" -lt 30 ]; do
+            process_state="$(ps -o stat= -p "$migration_pid" 2>/dev/null | tr -d '[:space:]')"
+            case "$process_state" in
+              ""|Z*) break ;;
+            esac
             echo "::group::PostgreSQL migration activity snapshot"
             PGOPTIONS="-c statement_timeout=3000" psql -h localhost -U agency_os -d agency_os_worker_test -X -q -A -t -F ' | ' -c "
               SELECT
@@ -107,6 +112,7 @@ jobs:
               ORDER BY query_start NULLS LAST;
             "
             echo "::endgroup::"
+            poll_count=$((poll_count + 1))
             sleep 20
           done
           wait "$migration_pid"
