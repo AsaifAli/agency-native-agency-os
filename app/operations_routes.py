@@ -19,7 +19,7 @@ from app.auth import (
 )
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
-from app.models import Role, Workspace, Approval, ApprovalStatus, Execution, ExecutionStatus, Task, Agent, AuditEvent
+from app.models import Role, Workspace, Approval, ApprovalStatus, Execution, ExecutionStatus, Task, Agent, AuditEvent, Membership, User, WorkspaceGrant
 
 from app.domain_models import Project, Opportunity, Client, Milestone
 from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod, SupportCase, SupportCaseMessage
@@ -110,6 +110,11 @@ class SupportCaseStatusUpdate(BaseModel):
     note: str = Field(default="", max_length=4000)
 
 
+class SupportCaseAssigneeUpdate(BaseModel):
+    workspace_id: str
+    assignee_user_id: str | None = None
+
+
 class SupportCaseMessageCreate(BaseModel):
     workspace_id: str
     kind: str = Field(pattern="^(internal_note|client_inbound|outbound_draft|outbound_sent)$")
@@ -131,6 +136,7 @@ class SupportCaseOut(BaseModel):
     category: str
     priority: str
     status: str
+    assigned_to_user_id: str | None
     response_sla_hours: int | None
     response_due_at: datetime | None
     first_response_at: datetime | None
@@ -2350,6 +2356,52 @@ def update_support_case_status(
         item.closed_at = now
     _event(db, org_id, p.user.id, "support.case_status_changed", "support_case", item.id,
            body.workspace_id, {"from": previous, "to": item.status, "note": note})
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@router.patch("/support-cases/{case_id}/assignee", response_model=SupportCaseOut)
+def update_support_case_assignee(
+    org_id: str, case_id: str, body: SupportCaseAssigneeUpdate,
+    db: Session = Depends(get_db), p: Principal = Depends(get_principal),
+):
+    item = db.query(SupportCase).filter_by(
+        id=case_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if item is None:
+        raise HTTPException(404, "Support case not found")
+    _write(org_id, body.workspace_id, p, db)
+
+    previous = item.assigned_to_user_id
+    if body.assignee_user_id == previous:
+        return item
+
+    if body.assignee_user_id is not None:
+        assignee = db.query(User).filter_by(
+            id=body.assignee_user_id, active=True,
+        ).first()
+        membership = db.query(Membership).filter_by(
+            org_id=org_id, user_id=body.assignee_user_id,
+        ).first()
+        grant = db.query(WorkspaceGrant).filter(
+            WorkspaceGrant.org_id == org_id,
+            WorkspaceGrant.workspace_id == body.workspace_id,
+            WorkspaceGrant.user_id == body.assignee_user_id,
+            WorkspaceGrant.revoked_at.is_(None),
+        ).first()
+        if assignee is None or membership is None or grant is None:
+            raise HTTPException(
+                422,
+                "Assignee must be an active organization member with an active grant to this workspace",
+            )
+
+    item.assigned_to_user_id = body.assignee_user_id
+    _event(
+        db, org_id, p.user.id, "support.case_assignee_changed",
+        "support_case", item.id, body.workspace_id,
+        {"from_user_id": previous, "to_user_id": item.assigned_to_user_id},
+    )
     db.commit()
     db.refresh(item)
     return item
