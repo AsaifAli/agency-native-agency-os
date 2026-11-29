@@ -20,7 +20,8 @@ from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_
 from app.machine_identity import expire_due_agent_sessions
 from app.retention import purge_due_retention_data
 from app.outbox_handlers import OUTBOX_HANDLERS
-from app.outbox_service import dispatch_outbox_batch, reconcile_outbox_events
+from app.outbox_service import dispatch_outbox_batch, reconcile_outbox_events, summarize_outbox
+from app.operational_alert_service import sync_outbox_alerts
 from app.worker_service import (
     promote_due_retries,
     recover_expired_execution_leases,
@@ -156,6 +157,27 @@ def _run_outbox_maintenance(
         max_retry_seconds=settings.outbox_max_retry_seconds,
     )
     return published, retried, dead_lettered + dispatched_dead, requeued
+
+
+def _run_outbox_alert_reconciliation(
+    session_factory: SessionFactory,
+    *,
+    org_id: str,
+    workspace_id: str,
+) -> dict[str, int]:
+    """Persist outbox warning transitions inside the exact leased workspace."""
+    with session_factory() as db:
+        summary = summarize_outbox(
+            db, org_id=org_id, workspace_id=workspace_id,
+        )
+        result = sync_outbox_alerts(
+            db,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            summary=summary,
+        )
+        db.commit()
+    return result
 
 
 class MaintenanceLeaseHeartbeat:
@@ -306,6 +328,12 @@ def run_worker(
                             scoped_factory,
                             worker_id=worker_id,
                             batch_size=maintenance_batch_size,
+                        )
+                    if not stop_event.is_set():
+                        _run_outbox_alert_reconciliation(
+                            scoped_factory,
+                            org_id=capability.org_id,
+                            workspace_id=capability.workspace_id,
                         )
                     if not stop_event.is_set():
                         usage_reconciled = _run_provider_usage_reconciliation(
