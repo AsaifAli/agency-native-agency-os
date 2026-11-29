@@ -210,3 +210,50 @@ def test_red_team_assessment_rejects_stale_founder_decision(red_team_client):
 
     response = _create(red_team_client)
     assert response.status_code == 403, response.text
+
+
+
+def test_red_team_assessment_read_api_returns_workspace_scoped_campaign_details(red_team_client):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+
+    listing = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert listing.status_code == 200, listing.text
+    assert [item["id"] for item in listing.json()] == [assessment_id]
+
+    detail = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["id"] == assessment_id
+    assert detail.json()["attempts"] == []
+    assert detail.json()["findings"] == []
+
+
+def test_red_team_assessment_read_api_rejects_workspace_without_grant(red_team_client):
+    db = red_team_client.session_factory()
+    try:
+        other = Workspace(
+            id="red-team-other-workspace",
+            org_id=red_team_client.org_id,
+            name="Unshared Workspace",
+            created_by=red_team_client.user_id,
+        )
+        db.add(other)
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments",
+        params={"workspace_id": "red-team-other-workspace"},
+        headers=_headers(),
+    )
+    assert response.status_code == 403, response.text
