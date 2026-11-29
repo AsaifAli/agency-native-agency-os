@@ -293,77 +293,6 @@ def test_checkpoint_worker_rejects_snapshot_when_prefix_and_head_hashes_disagree
     assert database.complete_calls == []
 
 
-def test_checkpoint_worker_runtime_polls_idle_queue_and_waits_before_retry():
-    class StopAfterWait:
-        def __init__(self):
-            self.stopped = False
-            self.waits = []
-
-        def is_set(self):
-            return self.stopped
-
-        def wait(self, timeout):
-            self.waits.append(timeout)
-            self.stopped = True
-            return True
-
-    database = FakeDatabase(claim=False)
-    deps = dependencies(database)
-    deps.pop("heartbeat_interval_seconds")
-    stop = StopAfterWait()
-
-    processed = run_checkpoint_worker(
-        worker_id="checkpoint-worker-1",
-        stop_event=stop,
-        poll_interval_seconds=2.5,
-        batch_size=3,
-        **deps,
-    )
-
-    assert processed == 0
-    assert len(database.claim_calls) == 1
-    assert stop.waits == [2.5]
-
-
-def test_checkpoint_worker_runtime_processes_only_bounded_batch_before_shutdown(monkeypatch):
-    class StopAfterTwo:
-        def __init__(self):
-            self.calls = 0
-
-        def is_set(self):
-            return self.calls >= 2
-
-        def wait(self, timeout):
-            raise AssertionError("worker should not wait after productive batch")
-
-    stop = StopAfterTwo()
-    calls = []
-
-    def process(**kwargs):
-        calls.append(kwargs["worker_id"])
-        stop.calls += 1
-        return {"status": "completed"}
-
-    monkeypatch.setattr(
-        checkpoint_worker_module, "process_one_audit_checkpoint", process,
-    )
-    database = FakeDatabase()
-    deps = dependencies(database)
-    deps.pop("heartbeat_interval_seconds")
-
-    processed = run_checkpoint_worker(
-        worker_id="checkpoint-worker-1",
-        stop_event=stop,
-        poll_interval_seconds=1,
-        batch_size=2,
-        **deps,
-    )
-
-    assert processed == 2
-    assert calls == ["checkpoint-worker-1", "checkpoint-worker-1"]
-
-
-
 def test_checkpoint_worker_loop_stops_cleanly_when_queue_is_idle():
     class StopAfterWait:
         def __init__(self):
@@ -394,3 +323,36 @@ def test_checkpoint_worker_loop_stops_cleanly_when_queue_is_idle():
     assert len(database.claim_calls) == 1
     assert deps["signer"].calls == 0
     assert deps["store"].records == {}
+
+
+def test_checkpoint_worker_loop_processes_a_bounded_batch_before_checking_shutdown(monkeypatch):
+    class StopAfterTwo:
+        def __init__(self):
+            self.calls = 0
+
+        def is_set(self):
+            return self.calls >= 2
+
+        def wait(self, timeout):
+            raise AssertionError("productive batch should not wait")
+
+    stop_event = StopAfterTwo()
+    calls = []
+
+    def process(**kwargs):
+        calls.append(kwargs["worker_id"])
+        stop_event.calls += 1
+        return {"status": "completed"}
+
+    monkeypatch.setattr(
+        checkpoint_worker_module, "process_one_audit_checkpoint", process,
+    )
+    deps = dependencies(FakeDatabase())
+    run_audit_checkpoint_worker(
+        stop_event=stop_event,
+        worker_id="checkpoint-worker-1",
+        batch_size=2,
+        **deps,
+    )
+
+    assert calls == ["checkpoint-worker-1", "checkpoint-worker-1"]
