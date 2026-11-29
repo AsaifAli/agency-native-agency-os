@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 from app.db import set_rls_context, verify_postgres_role
-from app.models import AuditEvent, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
+from app.models import Artifact, AuditEvent, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
 from app.security_models import BrowserSession, MachineIdentity
 from app.private_ops_models import LearningCandidate
 
@@ -309,3 +309,93 @@ def test_machine_identity_lookup_is_id_scoped_before_org_context_is_established(
             db.query(User).filter(User.id == user.id).delete(synchronize_session=False)
             db.commit()
         app_engine.dispose(); admin_engine.dispose()
+
+
+def test_artifact_rls_enforces_exact_workspace_grants_for_all_operations():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_size=1, max_overflow=0, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    user = User(email=f"artifact-rls-{suffix}@example.test")
+    org = Organization(name=f"Artifact RLS {suffix}")
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace_a = Workspace(org_id=org.id, name="Artifact workspace A", created_by=user.id)
+            workspace_b = Workspace(org_id=org.id, name="Artifact workspace B", created_by=user.id)
+            db.add_all([workspace_a, workspace_b])
+            db.flush()
+            db.add_all([
+                Membership(org_id=org.id, user_id=user.id, role=Role.operator),
+                WorkspaceGrant(org_id=org.id, workspace_id=workspace_a.id, user_id=user.id, granted_by=user.id),
+                Artifact(
+                    org_id=org.id, workspace_id=workspace_a.id, scope_type="workspace",
+                    scope_id=workspace_a.id, status="initiated", classification="synthetic",
+                    storage_provider="pending", original_filename="allowed.txt",
+                    media_type="text/plain", byte_size=0, created_by_principal=f"user:{user.id}",
+                ),
+                Artifact(
+                    org_id=org.id, workspace_id=workspace_b.id, scope_type="workspace",
+                    scope_id=workspace_b.id, status="initiated", classification="synthetic",
+                    storage_provider="pending", original_filename="hidden.txt",
+                    media_type="text/plain", byte_size=0, created_by_principal=f"user:{user.id}",
+                ),
+            ])
+            db.commit()
+            allowed_workspace_id = workspace_a.id
+            denied_workspace_id = workspace_b.id
+            org_id = org.id
+            user_id = user.id
+            allowed_artifact_id = db.query(Artifact).filter_by(
+                org_id=org_id, workspace_id=allowed_workspace_id
+            ).one().id
+            denied_artifact_id = db.query(Artifact).filter_by(
+                org_id=org_id, workspace_id=denied_workspace_id
+            ).one().id
+
+        with App() as db:
+            set_rls_context(db, user_id=user_id)
+            assert [row.id for row in db.query(Artifact).all()] == [allowed_artifact_id]
+            assert db.query(Artifact).filter_by(id=denied_artifact_id).update(
+                {"original_filename": "tampered.txt"}
+            ) == 0
+            assert db.query(Artifact).filter_by(id=denied_artifact_id).delete() == 0
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user_id)
+            db.add(Artifact(
+                org_id=org_id, workspace_id=denied_workspace_id, scope_type="workspace",
+                scope_id=denied_workspace_id, status="initiated", classification="synthetic",
+                storage_provider="pending", original_filename="forbidden.txt",
+                media_type="text/plain", byte_size=0, created_by_principal=f"user:{user_id}",
+            ))
+            with pytest.raises(DBAPIError):
+                db.commit()
+            db.rollback()
+
+        with Admin() as db:
+            grant = db.query(WorkspaceGrant).filter_by(
+                org_id=org_id, workspace_id=allowed_workspace_id, user_id=user_id,
+                revoked_at=None,
+            ).one()
+            grant.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user_id)
+            assert db.query(Artifact).count() == 0
+            db.commit()
+    finally:
+        with Admin() as db:
+            db.query(Artifact).filter_by(org_id=org.id).delete(synchronize_session=False)
+            db.query(WorkspaceGrant).filter_by(org_id=org.id).delete(synchronize_session=False)
+            db.query(Membership).filter_by(org_id=org.id).delete(synchronize_session=False)
+            db.query(Workspace).filter_by(org_id=org.id).delete(synchronize_session=False)
+            db.query(Organization).filter_by(id=org.id).delete(synchronize_session=False)
+            db.query(User).filter_by(id=user.id).delete(synchronize_session=False)
+            db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()
