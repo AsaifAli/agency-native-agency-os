@@ -10,11 +10,12 @@ on:
 permissions:
   contents: read
 
-# Push and pull_request events for the same head branch share one CI slot.
-# New commits cancel stale runs instead of letting obsolete suites pile up.
+# Keep one active run per branch and let it finish. A newer pending run
+# supersedes older pending work, but must not cancel a suite already validating
+# a commit on main while parallel workstreams are pushing.
 concurrency:
   group: agency-os-ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   backend:
