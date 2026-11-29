@@ -1,6 +1,6 @@
 # Audit checkpoint capability design
 
-**Status:** Role bootstrap only is implemented on this branch. No checkpoint database functions, producer, runtime, signer, or immutable storage are enabled.
+**Status:** Role bootstrap and provider-neutral checkpoint payload/sign-persist helpers are implemented. No organization-scoped checkpoint database capability, transactional outbox request producer, worker runtime, concrete signer, or immutable storage adapter is enabled.
 
 ## Database identity
 
