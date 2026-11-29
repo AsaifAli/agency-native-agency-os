@@ -16,7 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.execution_service import create_execution
 from app.config import settings
-from app.models import Execution, ExecutionAttempt, AuditEvent
+from app.models import Execution, ExecutionAttempt, AuditEvent, ProviderUsageObservation
 from app.security_models import MachineIdentity
 from app.worker.processor import process_one_execution
 from app.db import (
@@ -277,6 +277,24 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 idempotency_key=f"worker-capability-{suffix}",
             )
             execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+            execution_b = create_execution(
+                db, org_id=org.id, workspace_id=workspace_b.id,
+                task_id=task_b.id, agent_id=agent_b.id, requested_by=user.id,
+                idempotency_key=f"worker-capability-other-workspace-{suffix}",
+            )
+            attempt_b = ExecutionAttempt(
+                execution_id=execution_b.id, attempt_number=1, runtime="mock",
+            )
+            db.add(attempt_b)
+            db.flush()
+            db.add(ProviderUsageObservation(
+                org_id=org.id, workspace_id=workspace_b.id,
+                execution_id=execution_b.id, attempt_id=attempt_b.id,
+                provider="mock", provider_session_id=None,
+                source="runtime_result", snapshot_sha256="b" * 64,
+                usage={"input_tokens": 7, "output_tokens": 2},
+                observed_at=datetime.now(timezone.utc),
+            ))
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
             workspace_a_id, workspace_b_id = workspace_a.id, workspace_b.id
             db.commit()
@@ -309,6 +327,49 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert visible_task_b == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
+
+            observation_a_id = str(uuid.uuid4())
+            db.execute(text("""
+                INSERT INTO public.provider_usage_observations (
+                    id, org_id, workspace_id, execution_id, attempt_id,
+                    provider, provider_session_id, source, snapshot_sha256,
+                    usage, observed_at, created_at
+                ) VALUES (
+                    :id, :org_id, :workspace_id, :execution_id, :attempt_id,
+                    'mock', NULL, 'runtime_result', :snapshot_sha256,
+                    CAST(:usage AS json), clock_timestamp(), clock_timestamp()
+                )
+            """), {
+                "id": observation_a_id, "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id,
+                "execution_id": capability.execution_id,
+                "attempt_id": capability.attempt_id,
+                "snapshot_sha256": "a" * 64,
+                "usage": '{"input_tokens": 11, "output_tokens": 3}',
+            })
+            visible_usage = db.execute(text("""
+                SELECT id, workspace_id
+                FROM public.provider_usage_observations
+                ORDER BY id
+            """)).all()
+            assert visible_usage == [(observation_a_id, workspace_a_id)]
+            usage_write_privileges = db.execute(text("""
+                SELECT
+                    has_table_privilege(current_user, 'public.provider_usage_observations', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.provider_usage_observations', 'DELETE'),
+                    has_table_privilege(current_user, 'public.provider_usage_observations', 'TRUNCATE')
+            """)).one()
+            assert tuple(usage_write_privileges) == (False, False, False)
+            db.commit()
+
+            with pytest.raises(DBAPIError):
+                db.execute(text("""
+                    UPDATE public.provider_usage_observations
+                    SET usage = '{"input_tokens": 0}'::json
+                    WHERE id = :id
+                """), {"id": observation_a_id})
+            db.rollback()
+
             db.execute(text("""
                 UPDATE public.machine_identities
                 SET last_used_at = clock_timestamp()
