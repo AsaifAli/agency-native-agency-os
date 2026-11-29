@@ -71,7 +71,7 @@ They do not establish production readiness or compliance.
 - PostgreSQL integration tests kill a dispatcher/worker subprocess after a synthetic consumer effect commits but before acknowledgement, then verify lease recovery and one durable effect after idempotent redelivery. This is not a live external-provider delivery test.
 - Every claimed event has a heartbeat while it waits in the batch and while its handler runs. Renewal, acknowledgement and failure updates remain fenced by worker ID, active lease and claim generation.
 - Consumers must implement idempotency using the supplied idempotency key; the outbox does not claim exactly-once side effects.
-- A founder-only, organization-scoped /outbox-health read endpoint reports status counts, retrying count, oldest pending timestamp and expired leases; alert delivery and metrics export remain unimplemented.
+- Founder-only, exact-workspace summary and dead-letter endpoints expose redacted operational state. A founder-authorized Prometheus text endpoint now exports bounded lifecycle counts, oldest eligible pending age, expired leases and exhausted pending counts without tenant-identifying labels. External alert delivery remains unimplemented.
 
 ## Migration rollback policy
 
@@ -92,7 +92,7 @@ rollback procedure.
 ## Remaining acceptance work
 
 1. Define handler-specific authorization, idempotency, timeout, and failure behavior before registering any external handler.
-2. Add operational alert delivery and metrics export for pending events, retries, expired leases and dead letters.
+2. Add authenticated operational alert delivery for pending age, retries, expired leases and dead letters; bounded metrics export is implemented but still needs deployment/scrape validation.
 3. Validate lease duration and recovery behavior under representative staging load.
 4. Complete the final code review and production-readiness review; do not infer production readiness from CI alone.
 
