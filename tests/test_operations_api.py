@@ -1809,3 +1809,37 @@ def test_support_case_assignment_requires_active_org_membership_and_workspace_gr
     )
     assert unassigned.status_code == 200, unassigned.text
     assert unassigned.json()["assigned_to_user_id"] is None
+
+
+def test_support_assignee_roster_contains_only_active_workspace_members(client):
+    org, ws = client.org_id, client.ws_id
+    db = client.session_factory()
+    try:
+        granted = User(email="roster-granted@example.test", display_name="Workspace Operator")
+        ungranted = User(email="roster-ungranted@example.test", display_name="Other Workspace User")
+        inactive = User(email="roster-inactive@example.test", display_name="Inactive User", active=False)
+        db.add_all([granted, ungranted, inactive])
+        db.flush()
+        db.add_all([
+            Membership(org_id=org, user_id=granted.id, role=Role.operator),
+            Membership(org_id=org, user_id=ungranted.id, role=Role.operator),
+            Membership(org_id=org, user_id=inactive.id, role=Role.operator),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=granted.id, granted_by=client.user_id),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=inactive.id, granted_by=client.user_id),
+        ])
+        db.commit()
+        granted_id, ungranted_id, inactive_id = granted.id, ungranted.id, inactive.id
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/v1/orgs/{org}/operations/support-cases/assignees?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    ids = {row["id"] for row in rows}
+    assert granted_id in ids
+    assert ungranted_id not in ids
+    assert inactive_id not in ids
+    assert all(set(row) == {"id", "display_name", "role"} for row in rows)
