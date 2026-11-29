@@ -1,7 +1,7 @@
 """Bind artifact availability to immutable object and scanner evidence.
 
 Revision ID: ac3e7d9c1f52
-Revises: aa1b2c3d4e5f
+Revises: aa1b2c3d4e5f, e1a2b3c4d5f6
 
 This migration is metadata-only. It does not add upload, download, storage, or
 worker access. Existing available rows without verifiable evidence stop the
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 revision = "ac3e7d9c1f52"
-down_revision = "aa1b2c3d4e5f"
+down_revision = ("aa1b2c3d4e5f", "e1a2b3c4d5f6")
 branch_labels = None
 depends_on = None
 
