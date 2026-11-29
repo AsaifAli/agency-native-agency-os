@@ -481,6 +481,13 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 db.execute(text("SELECT id FROM public.tasks LIMIT 1")).all()
     finally:
         with Admin() as db:
+            # Usage evidence has a restrictive FK to its attempt. This test
+            # creates observations intentionally, so remove those rows first
+            # using the isolated CI superuser before deleting attempts.
+            db.execute(text("""
+                DELETE FROM public.provider_usage_observations
+                WHERE org_id = :org
+            """), {"org": org.id})
             db.execute(text("""
                 DELETE FROM public.execution_attempts
                 WHERE execution_id IN (
