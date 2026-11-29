@@ -98,13 +98,35 @@ def enqueue_artifact_operation(
         raise ArtifactOperationError("thread-scoped artifacts are not enabled")
     if operation == "store" and artifact.status != "initiated":
         raise ArtifactOperationError("store requires an initiated artifact")
-    if operation == "scan" and artifact.status != "quarantined":
-        raise ArtifactOperationError("scan requires a quarantined artifact")
+    if operation == "scan":
+        if artifact.status != "quarantined":
+            raise ArtifactOperationError("scan requires a quarantined artifact")
+        if (
+            not artifact.object_key
+            or not artifact.object_version
+            or not artifact.sha256
+            or artifact.byte_size <= 0
+        ):
+            raise ArtifactOperationError("scan requires a versioned stored object with a digest and positive size")
     if operation == "delete":
         if artifact.legal_hold:
             raise ArtifactOperationError("artifact is protected by legal hold")
         if artifact.status not in _DELETEABLE_STATES:
             raise ArtifactOperationError("artifact is not eligible for deletion")
+        if artifact.status == "available" and (
+            not artifact.object_key or not artifact.object_version
+        ):
+            raise ArtifactOperationError("delete requires an exact stored object version")
+
+    # State transition and outbox insert share the caller's transaction. A
+    # worker can therefore never observe a committed request without the
+    # corresponding lifecycle fence, and a rollback restores both records.
+    if operation == "scan":
+        artifact.status = "scanning"
+        artifact.version += 1
+    elif operation == "delete":
+        artifact.status = "deleting"
+        artifact.version += 1
 
     payload["artifact_version"] = artifact.version
     event = OutboxEvent(
