@@ -67,6 +67,7 @@ def upgrade() -> None:
         "ck_artifacts_available_requires_exact_scan_evidence",
         "artifacts",
         "status != 'available' OR (object_version IS NOT NULL "
+        "AND scanner_sha256 IS NOT NULL AND scanner_byte_size IS NOT NULL "
         "AND scanner_sha256 = sha256 AND scanner_byte_size = byte_size)",
     )
 
