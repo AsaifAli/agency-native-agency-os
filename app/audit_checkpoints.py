@@ -155,7 +155,12 @@ class CheckpointSigner(Protocol):
 
 @runtime_checkable
 class CheckpointSignatureVerifier(Protocol):
-    """Verifier resolves historical public keys internally by key identifier."""
+    """Verify only with the exact registry-bound public-key fingerprint.
+
+    Implementations must fail closed if the key resolved for key_id does not
+    match key_fingerprint. They must retain historical public keys for the
+    checkpoint retention period and must never export private key material.
+    """
 
     def verify(
         self,
