@@ -116,8 +116,23 @@ def load_artifact_operation_context(
             "Artifact worker capability returned a mismatched scope or lifecycle version"
         )
 
+    expected_object_key = (
+        f"{message.org_id}/{message.workspace_id}/{message.aggregate_id}"
+    )
+    if row["object_key"] != expected_object_key:
+        raise ArtifactWorkerCapabilityError(
+            "Artifact worker capability returned a non-canonical tenant object key"
+        )
+
     if (
-        not isinstance(row["storage_provider"], str)
+        not isinstance(row["org_id"], str)
+        or not isinstance(row["workspace_id"], str)
+        or not isinstance(row["artifact_id"], str)
+        or isinstance(row["artifact_version"], bool)
+        or not isinstance(row["artifact_version"], int)
+        or row["artifact_version"] < 1
+        or not isinstance(row["storage_provider"], str)
+        or not row["storage_provider"]
         or not isinstance(row["object_key"], str)
         or not row["object_key"]
         or not isinstance(row["media_type"], str)
