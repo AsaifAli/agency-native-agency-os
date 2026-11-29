@@ -392,3 +392,13 @@ def test_checkpoint_finalization_idempotency_migration_follows_lease_revocation(
     assert revision.down_revision == "d3f5a7b9c1e4"
     assert _is_ancestor(script, "d3f5a7b9c1e4", "d4f6a8b0c2e4")
     assert script.get_heads() == ["d4f6a8b0c2e4"]
+
+
+def test_checkpoint_finalization_idempotency_migration_follows_capability_revocation():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revision = script.get_revision("d4f6a8b0c2e4")
+    assert revision.down_revision == "d3f5a7b9c1e4"
+    assert _is_ancestor(script, "d3f5a7b9c1e4", "d4f6a8b0c2e4")
+    assert script.get_heads() == ["d4f6a8b0c2e4"]
