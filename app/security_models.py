@@ -85,7 +85,7 @@ class ToolInvocation(Base):
         UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_tool_invocation_scope_idempotency"),
         ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"], ondelete="CASCADE", name="fk_tool_invocation_workspace_scope"),
         ForeignKeyConstraint(["org_id", "workspace_id", "machine_identity_id"], ["machine_identities.org_id", "machine_identities.workspace_id", "machine_identities.id"], ondelete="CASCADE", name="fk_tool_invocation_identity_scope"),
-        ForeignKeyConstraint(["org_id", "workspace_id", "session_id"], ["agent_sessions.org_id", "agent_sessions.workspace_id", "agent_sessions.id"], ondelete="CASCADE", name="fk_tool_invocation_session_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "machine_identity_id", "session_id"], ["agent_sessions.org_id", "agent_sessions.workspace_id", "agent_sessions.machine_identity_id", "agent_sessions.id"], ondelete="CASCADE", name="fk_tool_invocation_identity_session_scope"),
         CheckConstraint("status IN ('succeeded','failed')", name="ck_tool_invocation_status"),
         Index("ix_tool_invocation_scope_created", "org_id", "workspace_id", "created_at"),
         Index("ix_tool_invocation_identity_tool", "machine_identity_id", "tool_key", "created_at"),
