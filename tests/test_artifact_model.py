@@ -184,3 +184,33 @@ def test_artifact_availability_binds_scanner_evidence_to_exact_object():
     finally:
         db.close()
         engine.dispose()
+
+
+def test_artifact_cannot_be_available_when_scanner_evidence_is_null():
+    """SQL CHECK constraints must reject NULL evidence, not treat it as valid."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    db = sessionmaker(bind=engine)()
+    try:
+        org = Organization(name="Org")
+        db.add(org)
+        db.flush()
+        workspace = Workspace(org_id=org.id, name="Workspace")
+        db.add(workspace)
+        db.flush()
+        db.add(Artifact(
+            org_id=org.id, workspace_id=workspace.id,
+            scope_type="workspace", scope_id=workspace.id,
+            status="available", classification="synthetic",
+            storage_provider="test", object_key="opaque/object",
+            object_version="generation-1", original_filename="report.pdf",
+            media_type="application/pdf", byte_size=100, sha256="a" * 64,
+            created_by_principal="user:test", scanner_name="test-scanner",
+            scanner_version="1.0", scan_result="clean",
+            scanner_sha256=None, scanner_byte_size=None,
+        ))
+        with pytest.raises(IntegrityError):
+            db.commit()
+    finally:
+        db.close()
+        engine.dispose()
