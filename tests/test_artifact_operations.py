@@ -268,6 +268,27 @@ def test_delete_request_marks_artifact_unavailable_before_async_work(artifact_co
     assert audit_event.payload["approval_id"] == approval.id
     ctx["db"].commit()
 
+    from fastapi import HTTPException
+    unauthorized_actor = User(
+        email=f"artifact-replay-no-grant-{uuid.uuid4().hex}@example.test",
+        active=True,
+    )
+    ctx["db"].add(unauthorized_actor)
+    ctx["db"].flush()
+    ctx["db"].add(Membership(
+        org_id=ctx["org_id"], user_id=unauthorized_actor.id, role=Role.operator,
+    ))
+    ctx["db"].commit()
+
+    with pytest.raises(HTTPException) as denied:
+        enqueue_artifact_operation(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            artifact_id=ctx["artifact_id"], operation="delete", request_key="delete-1",
+            actor_user_id=unauthorized_actor.id,
+        )
+    assert denied.value.status_code == 404
+    assert ctx["db"].query(OutboxEvent).count() == 1
+
 
 def test_scan_retry_returns_original_event_after_state_transition(artifact_context):
     from app.artifact_operations import enqueue_artifact_operation
