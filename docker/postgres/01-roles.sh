@@ -31,7 +31,7 @@ ALTER ROLE agency_os_worker LOGIN PASSWORD :'worker_password' NOSUPERUSER NOCREA
 
 -- Dedicated checkpoint identity; no inherited runtime role or direct object grants.
 SELECT format('CREATE ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS', :'checkpoint_password')
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker') \\gexec
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker') \gexec
 ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD :'checkpoint_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, agency_os_app, agency_os_worker, agency_os_checkpoint_worker;
