@@ -78,7 +78,7 @@ def test_run_maintenance_commits_separate_transactions(monkeypatch):
 
 
 
-def test_red_team_recovery_maintenance_commits_within_workspace_session():
+def test_red_team_recovery_maintenance_commits_within_workspace_session(monkeypatch):
     sessions = []
 
     def session_factory():
@@ -87,7 +87,7 @@ def test_red_team_recovery_maintenance_commits_within_workspace_session():
         return session
 
     recover = Mock(return_value=2)
-    runner.recover_expired_red_team_attempts = recover
+    monkeypatch.setattr(runner, "recover_expired_red_team_attempts", recover)
 
     assert runner._run_red_team_recovery(session_factory, batch_size=25) == 2
     assert len(sessions) == 1
@@ -182,15 +182,15 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     release_scope.assert_called_once()
     assert len(sessions) == 9
     assert all(session.committed for session in sessions)
-    expire_sessions.assert_called_once_with(sessions[3], limit=10)
+    expire_sessions.assert_called_once_with(sessions[4], limit=10)
     purge_retention.assert_called_once_with(
-        sessions[4],
+        sessions[5],
         limit=10,
         agent_session_days=runner.settings.agent_session_metadata_retention_days,
         tool_invocation_payload_days=runner.settings.tool_invocation_payload_retention_days,
     )
-    assert sessions[5].committed  # outbox reconciliation
-    assert sessions[7].committed  # bounded SECURITY DEFINER browser-session retention
+    assert sessions[6].committed  # outbox reconciliation
+    assert sessions[8].committed  # bounded SECURITY DEFINER browser-session retention
 
 
 def test_run_worker_propagates_processor_failure(monkeypatch):
