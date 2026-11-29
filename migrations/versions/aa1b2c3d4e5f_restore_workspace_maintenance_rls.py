@@ -108,52 +108,9 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
-    if table == "orchestration_plan_drafts":
-        # A leased execution may update only the draft linked to that exact
-        # execution. Workspace maintenance retains its separate exact-scope path.
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = orchestration_plan_drafts.org_id
-                      AND e.workspace_id = orchestration_plan_drafts.workspace_id
-                      AND e.id = orchestration_plan_drafts.execution_id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    orchestration_plan_drafts.org_id,
-                    orchestration_plan_drafts.workspace_id
-                )
-            )
-        )"""
-
-    if table == "delegations":
-        # Delegation status synchronization follows the active execution's
-        # child task, not every delegation in the workspace.
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = delegations.org_id
-                      AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id = delegations.child_task_id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    delegations.org_id, delegations.workspace_id
-                )
-            )
-        )"""
-
     if table == "agent_sessions":
-        # Reads and updates are limited to the session linked to this execution.
-        # INSERT gets a separate WITH CHECK predicate below because the link is
+        # SELECT/UPDATE sees only the session already linked to this execution.
+        # INSERT uses the separate check predicate below because the link is
         # written immediately after the session row is created.
         return """(
             session_user = 'agency_os_worker'
@@ -237,11 +194,7 @@ def worker_workspace_predicate(table: str) -> str:
                     SELECT 1 FROM public.executions AS e
                     WHERE e.org_id = delegations.org_id
                       AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id IN (
-                          delegations.parent_task_id,
-                          delegations.child_task_id,
-                          delegations.dependency_task_id
-                      )
+                      AND e.task_id = delegations.child_task_id
                       AND agency_os_private.worker_has_execution_context(
                           e.org_id, e.workspace_id, e.id
                       )
@@ -308,67 +261,6 @@ def worker_workspace_predicate(table: str) -> str:
             )
         )"""
 
-    if table == "delegations":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = delegations.org_id
-                      AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id = delegations.child_task_id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    delegations.org_id, delegations.workspace_id
-                )
-            )
-        )"""
-
-    if table == "orchestration_plan_drafts":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                agency_os_private.worker_has_execution_context(
-                    org_id, workspace_id, execution_id
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    org_id, workspace_id
-                )
-            )
-        )"""
-
-    if table == "lead_research_drafts":
-        # A runtime may create/read only drafts attributed to the active
-        # execution's agent identity; workspace maintenance can reconcile all.
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1
-                    FROM public.executions AS e
-                    JOIN public.machine_identities AS mi
-                      ON mi.org_id = e.org_id
-                     AND mi.workspace_id = e.workspace_id
-                    WHERE e.org_id = lead_research_drafts.org_id
-                      AND e.workspace_id = lead_research_drafts.workspace_id
-                      AND mi.id = lead_research_drafts.machine_identity_id
-                      AND mi.subject_type = 'agent'
-                      AND mi.subject_id = e.agent_id
-                      AND mi.revoked_at IS NULL
-                      AND mi.expires_at > clock_timestamp()
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    lead_research_drafts.org_id, lead_research_drafts.workspace_id
-                )
-            )
-        )"""
-
     if table == "tool_invocations":
         return """(
             session_user = 'agency_os_worker'
@@ -384,45 +276,6 @@ def worker_workspace_predicate(table: str) -> str:
                 )
                 OR agency_os_private.worker_has_workspace_context(
                     tool_invocations.org_id, tool_invocations.workspace_id
-                )
-            )
-        )"""
-
-    if table == "delegations":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = delegations.org_id
-                      AND e.workspace_id = delegations.workspace_id
-                      AND e.task_id = delegations.child_task_id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    delegations.org_id, delegations.workspace_id
-                )
-            )
-        )"""
-
-    if table == "orchestration_plan_drafts":
-        return """(
-            session_user = 'agency_os_worker'
-            AND (
-                EXISTS (
-                    SELECT 1 FROM public.executions AS e
-                    WHERE e.org_id = orchestration_plan_drafts.org_id
-                      AND e.workspace_id = orchestration_plan_drafts.workspace_id
-                      AND e.id = orchestration_plan_drafts.execution_id
-                      AND agency_os_private.worker_has_execution_context(
-                          e.org_id, e.workspace_id, e.id
-                      )
-                )
-                OR agency_os_private.worker_has_workspace_context(
-                    orchestration_plan_drafts.org_id,
-                    orchestration_plan_drafts.workspace_id
                 )
             )
         )"""
@@ -457,7 +310,6 @@ def worker_workspace_predicate(table: str) -> str:
     # resource binding. Workspace membership alone is never a worker grant.
     return "FALSE"
 
-
 def worker_agent_session_check_predicate() -> str:
     return """(
         session_user = 'agency_os_worker'
@@ -478,6 +330,7 @@ def worker_agent_session_check_predicate() -> str:
                   AND mi.subject_id = e.agent_id
                   AND mi.revoked_at IS NULL
                   AND mi.expires_at > clock_timestamp()
+                  AND (e.machine_session_id IS NULL OR e.machine_session_id = agent_sessions.id)
                   AND agency_os_private.worker_has_execution_context(
                       e.org_id, e.workspace_id, e.id
                   )
