@@ -199,11 +199,12 @@ def worker_workspace_predicate(table: str) -> str:
             "AND agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
         )
 
-    non_null = "workspace_id IS NOT NULL AND " if table == "outbox_events" else ""
+    # Tables without an explicit execution-resource binding are maintenance
+    # only. An execution lease must never inherit workspace-wide visibility of
+    # CRM, delivery, finance, approvals, or other business records.
     return (
-        f"(session_user = 'agency_os_worker' AND {non_null}("
-        "agency_os_private.worker_has_execution_context(org_id, workspace_id, NULL) "
-        "OR agency_os_private.worker_has_workspace_context(org_id, workspace_id)))"
+        "(session_user = 'agency_os_worker' AND "
+        "agency_os_private.worker_has_workspace_context(org_id, workspace_id))"
     )
 
 def workspace_select_predicate() -> str:
