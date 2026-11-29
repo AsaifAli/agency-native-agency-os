@@ -124,7 +124,7 @@ def test_requirement_traceability_migration_enforces_tenant_and_workspace_rls():
         "requirement_evaluation_links",
     }
     assert requirement_tables <= REQUIRED_RLS_TABLES
-    assert set(__import__("re").findall(r'"(project_requirements|project_requirement_revisions|requirement_task_links|requirement_qa_issue_links|requirement_evaluation_links)"', source)) == requirement_tables
+    for table in requirement_tables:\n        assert f'"{table}"' in source
     assert "ENABLE ROW LEVEL SECURITY" in source
     assert "FORCE ROW LEVEL SECURITY" in source
     assert "user_has_org_access" in source
