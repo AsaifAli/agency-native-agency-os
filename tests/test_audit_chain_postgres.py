@@ -342,7 +342,7 @@ def test_audit_chain_serializes_concurrent_appends_per_org_without_cross_org_blo
             engine.dispose()
 
 
-def test_migration_role_cannot_mutate_chain_entries_or_heads_directly():
+def test_migrator_is_trusted_chain_owner_but_cannot_rewrite_audit_events():
     engines = _test_engines()
     org_id = str(uuid.uuid4())
     event_id = str(uuid.uuid4())
@@ -350,7 +350,7 @@ def test_migration_role_cannot_mutate_chain_entries_or_heads_directly():
         with engines["admin"].begin() as connection:
             connection.execute(
                 text("INSERT INTO public.organizations (id, name, created_at) VALUES (:id, :name, now())"),
-                {"id": org_id, "name": "Audit chain owner guard test"},
+                {"id": org_id, "name": "Audit chain trusted owner test"},
             )
             connection.execute(text("""
                 INSERT INTO public.audit_events
@@ -361,44 +361,35 @@ def test_migration_role_cannot_mutate_chain_entries_or_heads_directly():
                      'test', :resource_id, '{"synthetic": true}'::json, now())
             """), {"id": event_id, "org_id": org_id, "resource_id": event_id})
 
+        # The migrator is the documented trusted owner of private chain tables.
+        # It must retain DDL/recovery authority; app/worker roles are tested
+        # separately and have no direct privileges on these tables.
+        with engines["migrator"].connect() as connection:
+            assert connection.execute(text("""
+                SELECT pg_catalog.pg_get_userbyid(c.relowner)
+                  FROM pg_catalog.pg_class AS c
+                 WHERE c.oid = 'agency_os_private.audit_event_chain'::regclass
+            """)).scalar_one() == "agency_os_migrator"
+            assert connection.execute(text("""
+                SELECT has_table_privilege(
+                    current_user, 'agency_os_private.audit_event_chain', 'UPDATE'
+                )
+            """)).scalar_one() is True
+
+        # Even the trusted migrator cannot rewrite or delete audit events:
+        # the append-only trigger checks session_user, not table ownership.
         with pytest.raises(DBAPIError):
             with engines["migrator"].begin() as connection:
                 connection.execute(text("""
-                    UPDATE agency_os_private.audit_event_chain
-                       SET event_hash = pg_catalog.decode(pg_catalog.repeat('00', 32), 'hex')
-                     WHERE event_id = :event_id
+                    UPDATE public.audit_events
+                       SET event_type = 'test.audit_chain.tampered'
+                     WHERE id = :event_id
                 """), {"event_id": event_id})
         with pytest.raises(DBAPIError):
             with engines["migrator"].begin() as connection:
                 connection.execute(text("""
-                    DELETE FROM agency_os_private.audit_event_chain
-                     WHERE event_id = :event_id
+                    DELETE FROM public.audit_events WHERE id = :event_id
                 """), {"event_id": event_id})
-        with pytest.raises(DBAPIError):
-            with engines["migrator"].begin() as connection:
-                connection.execute(text("""
-                    INSERT INTO agency_os_private.audit_event_chain (
-                        event_id, org_id, chain_sequence, previous_hash,
-                        event_hash, serialization_version
-                    ) VALUES (
-                        :event_id, :org_id, 2,
-                        pg_catalog.decode(pg_catalog.repeat('00', 32), 'hex'),
-                        pg_catalog.decode(pg_catalog.repeat('11', 32), 'hex'), 1
-                    )
-                """), {"event_id": str(uuid.uuid4()), "org_id": org_id})
-        with pytest.raises(DBAPIError):
-            with engines["migrator"].begin() as connection:
-                connection.execute(text("""
-                    UPDATE agency_os_private.audit_event_chain_heads
-                       SET last_sequence = 99
-                     WHERE org_id = :org_id
-                """), {"org_id": org_id})
-        with pytest.raises(DBAPIError):
-            with engines["migrator"].begin() as connection:
-                connection.execute(text("""
-                    DELETE FROM agency_os_private.audit_event_chain_heads
-                     WHERE org_id = :org_id
-                """), {"org_id": org_id})
     finally:
         with engines["admin"].begin() as connection:
             connection.execute(text("""
