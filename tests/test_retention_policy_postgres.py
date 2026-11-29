@@ -15,27 +15,12 @@ from app.db import scoped_worker_workspace_session_factory
 from app.worker_service import claim_worker_maintenance_scope
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+SUPERUSER_URL = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
 WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
 
 
-def _next_workspace_id(after_workspace_id: str | None) -> str:
-    """Return a 36-character ID guaranteed to sort after the current maximum."""
-    if after_workspace_id is None:
-        return f"z{uuid.uuid4().hex[:35]}"
-    chars = list(after_workspace_id.ljust(36, "0"))
-    for index in range(35, -1, -1):
-        if chars[index] < "z":
-            chars[index] = chr(ord(chars[index]) + 1)
-            for suffix_index in range(index + 1, 36):
-                chars[suffix_index] = "0"
-            candidate = "".join(chars)
-            if candidate > after_workspace_id:
-                return candidate
-    raise RuntimeError("could not allocate a workspace ID after the current maximum")
-
-
 pytestmark = pytest.mark.skipif(
-    not (ADMIN_URL and WORKER_URL),
+    not (ADMIN_URL and SUPERUSER_URL and WORKER_URL),
     reason="Set admin and worker PostgreSQL URLs for retention capability tests",
 )
 
@@ -64,16 +49,13 @@ def test_retention_scrubbing_runs_only_with_exact_workspace_capability():
         with Admin() as db:
             db.add_all([user, org])
             db.flush()
-            # Maintenance claims are global and ordered by workspace ID. Start
-            # after the pre-existing maximum and give this fixture a sortable
-            # high ID so unrelated workspaces cannot steal this test's claim.
-            after_workspace_id = db.execute(
-                text("SELECT max(id) FROM public.workspaces")
-            ).scalar_one_or_none()
-            # Use the lexicographic successor of the current maximum. A
-            # random z-prefix is not guaranteed to sort after older z-prefixed
-            # fixtures, which can make the maintenance claim correctly return None.
-            workspace_id = _next_workspace_id(after_workspace_id)
+            # Use adjacent canonical UUID strings: no existing workspace ID
+            # can sort between the cursor and this fixture.
+            workspace_uuid = uuid.uuid4()
+            if workspace_uuid.int == 0:
+                workspace_uuid = uuid.uuid4()
+            workspace_id = str(workspace_uuid)
+            after_workspace_id = str(uuid.UUID(int=workspace_uuid.int - 1))
             workspace = Workspace(
                 id=workspace_id,
                 org_id=org.id,
@@ -191,15 +173,45 @@ def test_retention_scrubbing_runs_only_with_exact_workspace_capability():
                     db.commit()
             except Exception:
                 pass
-        with Admin() as db:
-            if org_id is not None:
-                db.execute(text("DELETE FROM public.audit_events WHERE org_id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.tool_invocations WHERE org_id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.agent_sessions WHERE org_id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.machine_identities WHERE org_id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.workspaces WHERE org_id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.organizations WHERE id = :org"), {"org": org_id})
-                db.execute(text("DELETE FROM public.users WHERE id = :user"), {"user": user.id})
-                db.commit()
+        cleanup_engine = create_engine(SUPERUSER_URL, pool_pre_ping=True)
+        try:
+            with cleanup_engine.begin() as db:
+                if org_id is not None:
+                    db.execute(text("""
+                        DELETE FROM agency_os_private.worker_workspace_capabilities
+                        WHERE workspace_id = :workspace_id
+                    """), {"workspace_id": workspace_id})
+                    db.execute(text("""
+                        DELETE FROM agency_os_private.audit_event_chain_heads
+                        WHERE org_id = :org
+                    """), {"org": org_id})
+                    db.execute(text("""
+                        DELETE FROM agency_os_private.audit_event_chain
+                        WHERE org_id = :org
+                    """), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.audit_events WHERE org_id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.tool_invocations WHERE org_id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.agent_sessions WHERE org_id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.machine_identities WHERE org_id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.workspaces WHERE org_id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.organizations WHERE id = :org"
+                    ), {"org": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.users WHERE id = :user"
+                    ), {"user": user.id})
+        finally:
+            cleanup_engine.dispose()
+
         worker_engine.dispose()
         admin_engine.dispose()

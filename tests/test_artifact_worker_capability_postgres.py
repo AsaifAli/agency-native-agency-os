@@ -19,9 +19,10 @@ from app.worker_service import claim_worker_maintenance_scope
 
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
+SUPERUSER_URL = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
 WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
 pytestmark = pytest.mark.skipif(
-    not (ADMIN_URL and WORKER_URL),
+    not (ADMIN_URL and SUPERUSER_URL and WORKER_URL),
     reason="Requires the dedicated admin and agency_os_worker PostgreSQL roles",
 )
 
@@ -170,44 +171,44 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             except Exception:
                 pass
 
-        if event_id is not None or artifact_id is not None:
-            with Admin() as db:
+        # Audit rows and their hash-chain records are append-only for normal
+        # application/admin roles. This disposable CI database uses the
+        # dedicated superuser URL to remove only this synthetic fixture.
+        cleanup_engine = create_engine(SUPERUSER_URL, pool_pre_ping=True)
+        try:
+            with cleanup_engine.begin() as db:
                 if event_id is not None:
-                    db.query(OutboxEvent).filter_by(id=event_id).delete(
-                        synchronize_session=False,
-                    )
+                    db.execute(text(
+                        "DELETE FROM public.outbox_events WHERE id = :event_id"
+                    ), {"event_id": event_id})
                 if artifact_id is not None:
-                    db.query(Artifact).filter_by(id=artifact_id).delete(
-                        synchronize_session=False,
-                    )
-                db.commit()
-
-        # Remove append-only audit evidence and its private chain rows only
-        # in this disposable test database, then remove the high-water fixture.
-        with Admin() as db:
-            db.execute(text("""
-                DELETE FROM agency_os_private.worker_workspace_capabilities
-                WHERE workspace_id = :workspace_id AND worker_id = :worker_id
-            """), {"workspace_id": workspace_id, "worker_id": worker_id})
-            if org_id is not None:
+                    db.execute(text(
+                        "DELETE FROM public.artifacts WHERE id = :artifact_id"
+                    ), {"artifact_id": artifact_id})
                 db.execute(text("""
-                    DELETE FROM agency_os_private.audit_event_chain
-                    WHERE org_id = :org_id
-                """), {"org_id": org_id})
-                db.execute(text("""
-                    DELETE FROM agency_os_private.audit_event_chain_heads
-                    WHERE org_id = :org_id
-                """), {"org_id": org_id})
-                db.execute(text(
-                    "DELETE FROM public.audit_events WHERE org_id = :org_id"
-                ), {"org_id": org_id})
-                db.execute(text(
-                    "DELETE FROM public.workspaces WHERE id = :workspace_id"
-                ), {"workspace_id": workspace_id})
-                db.execute(text(
-                    "DELETE FROM public.organizations WHERE id = :org_id"
-                ), {"org_id": org_id})
-            db.commit()
+                    DELETE FROM agency_os_private.worker_workspace_capabilities
+                    WHERE workspace_id = :workspace_id AND worker_id = :worker_id
+                """), {"workspace_id": workspace_id, "worker_id": worker_id})
+                if org_id is not None:
+                    db.execute(text("""
+                        DELETE FROM agency_os_private.audit_event_chain_heads
+                        WHERE org_id = :org_id
+                    """), {"org_id": org_id})
+                    db.execute(text("""
+                        DELETE FROM agency_os_private.audit_event_chain
+                        WHERE org_id = :org_id
+                    """), {"org_id": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.audit_events WHERE org_id = :org_id"
+                    ), {"org_id": org_id})
+                    db.execute(text(
+                        "DELETE FROM public.workspaces WHERE id = :workspace_id"
+                    ), {"workspace_id": workspace_id})
+                    db.execute(text(
+                        "DELETE FROM public.organizations WHERE id = :org_id"
+                    ), {"org_id": org_id})
+        finally:
+            cleanup_engine.dispose()
 
         worker_engine.dispose()
         admin_engine.dispose()

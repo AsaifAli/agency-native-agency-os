@@ -155,6 +155,20 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     # The dispatcher has its own lease/ack/retry tests and needs a real DB session.
     monkeypatch.setattr(runner, "dispatch_outbox_batch", Mock(return_value=(0, 0, 0)))
     monkeypatch.setattr(runner, "_run_outbox_alert_reconciliation", Mock(return_value={}))
+    monkeypatch.setattr(runner, "is_runtime_available", lambda runtime_name: True)
+    monkeypatch.setattr(runner, "get_runtime", lambda runtime_name: object())
+
+    def reconcile_no_provider_usage(session_factory, runtime, limit):
+        # Preserve the committed usage session while making the idle result
+        # independent of any runtime credentials present in CI.
+        with session_factory() as db:
+            db.commit()
+        return {"reconciled": 0}
+
+    monkeypatch.setattr(
+        runner, "reconcile_abandoned_managed_agent_usage",
+        reconcile_no_provider_usage,
+    )
 
     red_team_processed = Mock(return_value=0)
     monkeypatch.setattr(runner, "_run_red_team_attempts", red_team_processed)
