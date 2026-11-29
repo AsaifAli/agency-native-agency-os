@@ -250,11 +250,21 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 org_id=org.id, workspace_id=workspace_a.id,
                 title="Claimable task", description="Synthetic", created_by=user.id,
             )
+            agent_a_other = Agent(
+                org_id=org.id, workspace_id=workspace_a.id,
+                name=f"Unrelated same-workspace agent {suffix}", runtime="mock",
+                data_class=DataClass.synthetic, enabled=True,
+            )
+            task_a_other = Task(
+                org_id=org.id, workspace_id=workspace_a.id,
+                title="Unrelated same-workspace task", description="Synthetic",
+                created_by=user.id,
+            )
             task_b = Task(
                 org_id=org.id, workspace_id=workspace_b.id,
                 title="Must remain hidden", description="Synthetic", created_by=user.id,
             )
-            db.add_all([agent, agent_b, task_a, task_b])
+            db.add_all([agent, agent_b, agent_a_other, task_a, task_a_other, task_b])
             db.flush()
             identity_a = MachineIdentity(
                 org_id=org.id, workspace_id=workspace_a.id,
@@ -300,7 +310,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             # reconciliation capability.
             execution_a_other = create_execution(
                 db, org_id=org.id, workspace_id=workspace_a.id,
-                task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
+                task_id=task_a_other.id, agent_id=agent_a_other.id, requested_by=user.id,
                 idempotency_key=f"worker-capability-same-workspace-{suffix}",
             )
             execution_a_other.runtime = "claude_managed_agents"
@@ -360,6 +370,7 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
                 observed_at=datetime.now(timezone.utc),
             ))
             execution_id, task_a_id, task_b_id = execution.id, task_a.id, task_b.id
+            task_a_other_id, agent_a_other_id = task_a_other.id, agent_a_other.id
             execution_a_other_id = execution_a_other.id
             execution_b_id = execution_b.id
             attempt_a_history_id = attempt_a_history.id
@@ -406,6 +417,16 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             assert visible_other_execution == []
             assert visible_task_a == [task_a_id]
             assert visible_task_b == []
+            visible_task_a_other = db.execute(
+                text("SELECT id FROM public.tasks WHERE id = :id"),
+                {"id": task_a_other_id},
+            ).scalars().all()
+            visible_agent_a_other = db.execute(
+                text("SELECT id FROM public.agents WHERE id = :id"),
+                {"id": agent_a_other_id},
+            ).scalars().all()
+            assert visible_task_a_other == []
+            assert visible_agent_a_other == []
             visible_identities = db.query(MachineIdentity.id).all()
             assert [row[0] for row in visible_identities] == [identity_a_id]
 
@@ -623,14 +644,23 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
             visible_fixture_tasks = db.execute(
                 text("""
                     SELECT id FROM public.tasks
-                    WHERE id IN (:task_a_id, :task_b_id)
+                    WHERE id IN (:task_a_id, :task_a_other_id, :task_b_id)
                     ORDER BY id
                 """),
-                {"task_a_id": task_a_id, "task_b_id": task_b_id},
+                {"task_a_id": task_a_id, "task_a_other_id": task_a_other_id, "task_b_id": task_b_id},
             ).scalars().all()
-            assert visible_fixture_tasks == [task_a_id]
+            assert set(visible_fixture_tasks) == {task_a_id, task_a_other_id}
 
-            # Workspace maintenance has its own exact workspace capability: it
+            visible_workspace_agents = set(db.execute(text("""
+                SELECT id FROM public.agents
+                WHERE id IN (:agent_id, :agent_a_other_id)
+            """), {
+                "agent_id": agent.id,
+                "agent_a_other_id": agent_a_other_id,
+            }).scalars().all())
+            assert visible_workspace_agents == {agent.id, agent_a_other_id}
+
+            # Workspace maintenance has its own exact workspace capability:
             # may reconcile executions/attempts in this workspace, but not the
             # neighboring workspace. An execution lease alone must remain narrower.
             visible_execution_ids = set(db.execute(text("""
