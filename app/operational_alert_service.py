@@ -32,9 +32,10 @@ def _alert_facts(summary: dict) -> dict:
     counts = summary.get("counts")
     if not isinstance(counts, dict):
         raise ValueError("summary counts must be an object")
+    oldest_age = summary.get("oldest_pending_age_seconds")
     return {
         "oldest_pending_age_seconds": _non_negative_int(
-            summary.get("oldest_pending_age_seconds") or 0,
+            0 if oldest_age is None else oldest_age,
             "oldest_pending_age_seconds",
         ),
         "expired_leases": _non_negative_int(
