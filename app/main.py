@@ -18,6 +18,7 @@ from app.oidc_auth import configure_oidc, link_provisioned_user, oidc_client, ve
 from app.config import settings
 from app.workforce_service import initialize_workforce
 from app.auth import (
+from app.user_identity import get_user_by_email
     get_principal,
     require_membership,
     require_workspace_access_from_context,
@@ -314,10 +315,9 @@ def create_dev_token(email: str, db: Session = Depends(get_db)):
     if not settings.dev_auth_enabled or settings.app_env == "production":
         raise HTTPException(404, "Not found")
 
-    user = db.query(User).filter_by(
-        email=email.lower(),
-        active=True,
-    ).first()
+    user = get_user_by_email(db, email)
+    if user is not None and not user.active:
+        user = None
 
     if not user:
         raise HTTPException(401, "Unknown or inactive user")
