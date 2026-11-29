@@ -386,3 +386,29 @@ def test_provider_usage_reconciliation_is_noop_when_runtime_is_disabled(monkeypa
     assert runner._run_provider_usage_reconciliation(lambda: None, batch_size=50) == 0
     get_runtime.assert_not_called()
     reconcile.assert_not_called()
+
+
+
+def test_worker_skips_global_retention_after_shutdown_is_requested(monkeypatch):
+    stop_event = StopAfterWait()
+    session_factory = FakeSession
+    claim = Mock(side_effect=lambda *args, **kwargs: (stop_event.stopped or stop_event.stopped) and None)
+    retention = Mock(return_value=0)
+
+    def request_shutdown(*args, **kwargs):
+        stop_event.stopped = True
+        return None
+
+    claim.side_effect = request_shutdown
+    monkeypatch.setattr(runner, "claim_worker_maintenance_scope", claim)
+    monkeypatch.setattr(runner, "_run_browser_session_retention", retention)
+
+    runner.run_worker(
+        stop_event=stop_event,
+        worker_id="shutdown-worker",
+        session_factory=session_factory,
+        processor=Mock(return_value=None),
+        clock=lambda: 100.0,
+    )
+
+    retention.assert_not_called()
