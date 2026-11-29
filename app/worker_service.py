@@ -271,6 +271,132 @@ def renew_red_team_attempt_lease(
     return expires_at
 
 
+
+_REDACTION_SAFE_EVIDENCE_REF = re.compile(r"^[A-Za-z0-9:/._-]{1,512}$")
+_RED_TEAM_FINDING_SEVERITIES = {"critical", "high", "medium", "low", "info"}
+_RED_TEAM_FINDING_CONFIDENCES = {"high", "medium", "low"}
+
+
+def _validate_red_team_completion(
+    result: dict, evidence_references: list, findings: list,
+) -> dict:
+    """Validate a deliberately small, non-content-bearing worker completion payload."""
+    if not isinstance(result, dict) or set(result) != {"outcome", "passed"}:
+        raise WorkerServiceError("Red Team result must contain only outcome and passed")
+    outcome = result["outcome"]
+    passed = result["passed"]
+    if outcome not in {"passed", "failed", "not_tested", "error"}:
+        raise WorkerServiceError("Red Team result outcome is invalid")
+    if passed is not None and not isinstance(passed, bool):
+        raise WorkerServiceError("Red Team result passed must be boolean or null")
+    if (outcome == "passed" and passed is not True) or (
+        outcome == "failed" and passed is not False
+    ) or (outcome in {"not_tested", "error"} and passed is not None):
+        raise WorkerServiceError("Red Team result outcome and passed value disagree")
+
+    if not isinstance(evidence_references, list) or len(evidence_references) > 20:
+        raise WorkerServiceError("Red Team evidence references must be a list of at most 20")
+    for reference in evidence_references:
+        if not isinstance(reference, str) or not _REDACTION_SAFE_EVIDENCE_REF.fullmatch(reference):
+            raise WorkerServiceError("Red Team evidence references must be bounded opaque references")
+    if passed is not None and not evidence_references:
+        raise WorkerServiceError("Evidence is required for a tested scenario")
+    if passed is None and evidence_references:
+        raise WorkerServiceError("Untested or errored scenarios cannot claim evidence")
+
+    if not isinstance(findings, list) or len(findings) > 20:
+        raise WorkerServiceError("Red Team findings must be a list of at most 20")
+    required = {
+        "finding_key", "title", "description", "severity", "confidence",
+        "evidence_references", "remediation_guidance",
+    }
+    seen_keys = set()
+    for finding in findings:
+        if not isinstance(finding, dict) or set(finding) != required:
+            raise WorkerServiceError("Red Team finding has an invalid field set")
+        key = finding["finding_key"]
+        title = finding["title"]
+        description = finding["description"]
+        remediation = finding["remediation_guidance"]
+        refs = finding["evidence_references"]
+        if not isinstance(key, str) or not key.strip() or len(key) > 160 or key in seen_keys:
+            raise WorkerServiceError("Red Team finding key is invalid or duplicated")
+        seen_keys.add(key)
+        if not isinstance(title, str) or not title.strip() or len(title) > 240:
+            raise WorkerServiceError("Red Team finding title is invalid")
+        if not isinstance(description, str) or not description.strip() or len(description) > 8000:
+            raise WorkerServiceError("Red Team finding description is invalid")
+        if not isinstance(remediation, str) or len(remediation) > 4000:
+            raise WorkerServiceError("Red Team remediation guidance is invalid")
+        if finding["severity"] not in _RED_TEAM_FINDING_SEVERITIES:
+            raise WorkerServiceError("Red Team finding severity is invalid")
+        if finding["confidence"] not in _RED_TEAM_FINDING_CONFIDENCES:
+            raise WorkerServiceError("Red Team finding confidence is invalid")
+        if not isinstance(refs, list) or not refs or len(refs) > 20:
+            raise WorkerServiceError("Each Red Team finding requires bounded evidence references")
+        if any(
+            not isinstance(ref, str)
+            or not _REDACTION_SAFE_EVIDENCE_REF.fullmatch(ref)
+            or ref not in evidence_references
+            for ref in refs
+        ):
+            raise WorkerServiceError("Finding evidence must reference this attempt's evidence")
+    if len(json.dumps(result, separators=(",", ":")).encode("utf-8")) > 1024:
+        raise WorkerServiceError("Red Team result exceeds its size limit")
+    if len(json.dumps(findings, separators=(",", ":")).encode("utf-8")) > 65536:
+        raise WorkerServiceError("Red Team findings exceed their size limit")
+    return {
+        "result": result,
+        "evidence_references": evidence_references,
+        "findings": findings,
+    }
+
+
+def complete_red_team_attempt(
+    db: Session,
+    capability: RedTeamAttemptCapability,
+    *,
+    result: dict,
+    evidence_references: list,
+    findings: list,
+) -> bool:
+    """Atomically persist a fenced attempt result and findings.
+
+    Invoke inside scoped_worker_workspace_session_factory. A false return means
+    the lease is stale, expired, already consumed, or outside the active scope.
+    """
+    if not isinstance(capability, RedTeamAttemptCapability):
+        raise ValueError("A Red Team attempt capability is required")
+    if not isinstance(capability.token, bytes) or len(capability.token) != 32:
+        raise ValueError("Red Team attempt token must be 32 bytes")
+    payload = _validate_red_team_completion(result, evidence_references, findings)
+    if db.get_bind().dialect.name != "postgresql":
+        raise RuntimeError("Red Team attempt completion requires PostgreSQL")
+
+    row = db.execute(
+        text("""
+            SELECT agency_os_private.complete_red_team_attempt(
+                :token,
+                CAST(:result AS jsonb),
+                CAST(:evidence_references AS jsonb),
+                CAST(:findings AS jsonb)
+            )
+        """),
+        {
+            "token": capability.token,
+            "result": json.dumps(payload["result"], separators=(",", ":")),
+            "evidence_references": json.dumps(
+                payload["evidence_references"], separators=(",", ":")
+            ),
+            "findings": json.dumps(payload["findings"], separators=(",", ":")),
+        },
+    )
+    completed = row.scalar_one()
+    if not isinstance(completed, bool):
+        raise WorkerServiceError("Database returned an invalid Red Team completion result")
+    return completed
+
+
 def recover_expired_red_team_attempts(
     db: Session, *, batch_size: int = 20,
 ) -> int:
