@@ -124,7 +124,8 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
             # Worker cannot forge acknowledgement during INSERT; the trigger
             # rejects this even though INSERT privilege includes nullable fields.
             with pytest.raises(DBAPIError):
-                db.execute(text("""
+                with db.begin_nested():
+                    db.execute(text("""
                     INSERT INTO public.operational_alerts (
                         id, org_id, workspace_id, source, alert_key, severity,
                         status, facts, occurrence_count, first_observed_at,
@@ -138,11 +139,10 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
                 """), {
                     "id": str(uuid.uuid4()), "org": org.id,
                     "workspace": workspace.id,
-                })
-                db.rollback()
+                    })
 
-            # The successful alert INSERT was rolled back above. Reinsert it
-            # and prove the event writer accepts only matching scoped state.
+            # The successful alert INSERT remains intact because the failed
+            # forged write was isolated to a savepoint.
             db.execute(text("""
                 INSERT INTO public.operational_alerts (
                     id, org_id, workspace_id, source, alert_key, severity,
@@ -180,21 +180,21 @@ def test_worker_alert_rls_guard_and_outbox_writer_are_workspace_bound():
             # Status is an allowed worker-maintained column, but the trigger
             # rejects the acknowledgement transition.
             with pytest.raises(DBAPIError):
-                db.execute(text("""
-                    UPDATE public.operational_alerts
-                    SET status = 'acknowledged'
-                    WHERE id = :alert
-                """), {"alert": alert_id})
-                db.rollback()
+                with db.begin_nested():
+                    db.execute(text("""
+                        UPDATE public.operational_alerts
+                        SET status = 'acknowledged'
+                        WHERE id = :alert
+                    """), {"alert": alert_id})
 
             # Direct acknowledgement columns are not update-granted at all.
             with pytest.raises(DBAPIError):
-                db.execute(text("""
-                    UPDATE public.operational_alerts
-                    SET acknowledged_at = now()
-                    WHERE id = :alert
-                """), {"alert": alert_id})
-                db.rollback()
+                with db.begin_nested():
+                    db.execute(text("""
+                        UPDATE public.operational_alerts
+                        SET acknowledged_at = now()
+                        WHERE id = :alert
+                    """), {"alert": alert_id})
 
             db.execute(text("""
                 UPDATE public.operational_alerts
