@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -118,6 +119,26 @@ def promote_lead_research_draft(
         return {"draft_id": draft.id, "lead_id": draft.promoted_lead_id, "status": "promoted", "replayed": True}
     if draft.status != "approved":
         raise HTTPException(409, "Research draft must be approved before CRM promotion")
+
+    # Serialize promotion against workspace CRM lead creation and require
+    # founder review when an exact normalized company-name match already exists.
+    db.query(Workspace).filter_by(id=workspace_id, org_id=org_id).with_for_update().first()
+    normalized_company_name = draft.company_name.strip().lower()
+    possible_duplicate = (
+        db.query(Lead)
+        .filter(
+            Lead.org_id == org_id,
+            Lead.workspace_id == workspace_id,
+            func.lower(func.trim(Lead.company_name)) == normalized_company_name,
+        )
+        .order_by(Lead.created_at.asc(), Lead.id.asc())
+        .first()
+    )
+    if possible_duplicate is not None:
+        raise HTTPException(
+            409,
+            "Potential duplicate company exists in this workspace; review the existing CRM lead before promotion.",
+        )
 
     lead = Lead(
         org_id=org_id,

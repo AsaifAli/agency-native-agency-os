@@ -1877,3 +1877,55 @@ def test_locked_agent_session_read_refreshes_cached_cancellation(security_client
         assert exc.value.status_code == 409
     finally:
         db.close()
+
+
+def test_research_promotion_blocks_possible_company_duplicate_without_merging(security_client):
+    from app.domain_models import Lead, LeadResearchDraft
+
+    db = security_client.factory()
+    try:
+        existing = Lead(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            company_name="Acme Robotics",
+            source="referral",
+            created_by=security_client.founder.id,
+        )
+        db.add(existing)
+        db.commit()
+        existing_id = existing.id
+    finally:
+        db.close()
+
+    issued, session_id, headers = _issue_research_session(security_client)
+    captured = security_client.post(
+        "/v1/machine/tools/revenue.lead.research.capture/invoke",
+        headers={**headers, "Idempotency-Key": "revenue-research-company-duplicate"},
+        json={"session_id": session_id, "input": _research_payload()},
+    )
+    assert captured.status_code == 200, captured.text
+    draft_id = captured.json()["result"]["draft_id"]
+    base = f"/v1/orgs/{security_client.org_id}/workspaces/{security_client.workspace_id}/lead-research-drafts"
+
+    reviewed = security_client.post(
+        f"{base}/{draft_id}/review",
+        json={"decision": "approve", "review_note": "Research is relevant; check CRM duplicate."},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+
+    promoted = security_client.post(f"{base}/{draft_id}/promote")
+    assert promoted.status_code == 409
+    assert "potential duplicate company" in promoted.json()["detail"].lower()
+
+    db = security_client.factory()
+    try:
+        draft = db.get(LeadResearchDraft, draft_id)
+        leads = db.query(Lead).filter_by(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+        ).all()
+        assert draft.status == "approved"
+        assert draft.promoted_lead_id is None
+        assert [lead.id for lead in leads] == [existing_id]
+    finally:
+        db.close()
