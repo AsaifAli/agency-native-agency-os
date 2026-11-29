@@ -399,7 +399,7 @@ def run_audit_checkpoint_worker(
     signature_algorithm: str,
     poll_interval_seconds: float = 5.0,
     lease_seconds: int = 120,
-    heartbeat_interval_seconds: float = 30.0,
+    heartbeat_interval_seconds: float | None = None,
     batch_size: int = 5,
 ) -> None:
     """Run the isolated consumer loop with injected, reviewed provider adapters.
@@ -413,6 +413,14 @@ def run_audit_checkpoint_worker(
         raise ValueError("poll_interval_seconds must be between 0.1 and 60")
     if not 1 <= batch_size <= 10:
         raise ValueError("batch_size must be between 1 and 10")
+    if not isinstance(worker_id, str) or not worker_id.strip() or len(worker_id) > 160:
+        raise ValueError("worker_id must contain 1 to 160 characters")
+    if not 15 <= lease_seconds <= 300:
+        raise ValueError("lease_seconds must be between 15 and 300")
+    if heartbeat_interval_seconds is None:
+        heartbeat_interval_seconds = min(30.0, lease_seconds / 3)
+    if not 1 <= heartbeat_interval_seconds <= lease_seconds / 2:
+        raise ValueError("heartbeat interval must be at least 1s and at most half the lease")
 
     while not stop_event.is_set():
         should_wait = False
