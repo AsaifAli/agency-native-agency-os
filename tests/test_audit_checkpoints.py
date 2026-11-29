@@ -319,3 +319,19 @@ def test_checkpoint_chain_verification_rejects_serialization_version_mismatch():
     )
     assert result.status == "serialization_version_mismatch"
     assert result.checkpoint_matches is False
+
+
+def test_store_rejects_invalid_signature_before_writing():
+    from app.audit_checkpoints import (
+        CheckpointSignatureInvalidError,
+        persist_checkpoint_idempotently,
+    )
+
+    store = MemoryCheckpointStore()
+    with pytest.raises(CheckpointSignatureInvalidError):
+        persist_checkpoint_idempotently(
+            store,
+            signed_record(secret=b"untrusted-signing-secret"),
+            FakeVerifier(b"unit-test-only-secret"),
+        )
+    assert store.records == {}
