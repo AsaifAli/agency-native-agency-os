@@ -181,6 +181,31 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
                  WHERE id = :event_id
             """), {"event_id": event_a})
 
+        with checkpoint.connect() as connection:
+            expired_material = connection.execute(text("""
+                SELECT count(*)
+                  FROM agency_os_checkpoint.read_audit_checkpoint_material(
+                      :event_id, :token_hash, :worker_id, :generation
+                  )
+            """), {
+                "event_id": event_a,
+                "token_hash": hashlib.sha256(token_a).digest(),
+                "worker_id": worker_id,
+                "generation": claim_a["lease_generation"],
+            }).scalar_one()
+            expired_renewal = connection.execute(text("""
+                SELECT agency_os_checkpoint.renew_audit_checkpoint(
+                    :event_id, :token_hash, :worker_id, :generation, 120
+                )
+            """), {
+                "event_id": event_a,
+                "token_hash": hashlib.sha256(token_a).digest(),
+                "worker_id": worker_id,
+                "generation": claim_a["lease_generation"],
+            }).scalar_one()
+        assert expired_material == 0
+        assert expired_renewal is False
+
         token_new, claim_new = _claim(checkpoint, worker_id=worker_id)
         assert claim_new is not None
         assert claim_new["event_id"] == event_a
