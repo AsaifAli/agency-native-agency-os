@@ -3,7 +3,6 @@
 from datetime import datetime, timezone
 import hashlib
 import hmac
-import base64
 
 import pytest
 
