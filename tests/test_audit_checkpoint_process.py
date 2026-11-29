@@ -186,6 +186,48 @@ def test_signal_registration_failure_restores_already_installed_handler():
     }
 
 
+def test_signal_restoration_attempts_all_handlers_when_one_restore_fails():
+    class RestoreFailingSignals(FakeSignals):
+        def __init__(self):
+            super().__init__()
+            self.restore_attempts = []
+
+        def signal(self, signum, handler):
+            if handler in ("old-int", "old-term"):
+                self.restore_attempts.append((signum, handler))
+            if signum == self.SIGTERM and handler == "old-term":
+                raise RuntimeError("SIGTERM restoration failed")
+            return super().signal(signum, handler)
+
+    signals = RestoreFailingSignals()
+
+    with pytest.raises(RuntimeError, match="SIGTERM restoration failed"):
+        with process_module.checkpoint_signal_handlers(
+            Event(), signal_module=signals
+        ):
+            pass
+
+    assert (signals.SIGTERM, "old-term") in signals.restore_attempts
+    assert (signals.SIGINT, "old-int") in signals.restore_attempts
+    assert signals.handlers[signals.SIGINT] == "old-int"
+
+
+def test_signal_restoration_failure_does_not_mask_worker_exception():
+    class RestoreFailingSignals(FakeSignals):
+        def signal(self, signum, handler):
+            if signum == self.SIGTERM and handler == "old-term":
+                raise RuntimeError("SIGTERM restoration failed")
+            return super().signal(signum, handler)
+
+    signals = RestoreFailingSignals()
+
+    with pytest.raises(ValueError, match="worker failed"):
+        with process_module.checkpoint_signal_handlers(
+            Event(), signal_module=signals
+        ):
+            raise ValueError("worker failed")
+
+
 def test_process_fails_closed_and_closes_database_for_incomplete_provider(monkeypatch):
     dependencies = process_dependencies(signer=object())
     database = dependencies["database"]

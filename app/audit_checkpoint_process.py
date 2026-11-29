@@ -7,12 +7,16 @@ once dependencies have been explicitly constructed by that entrypoint.
 
 from __future__ import annotations
 
+import logging
 import signal
+import sys
 from contextlib import contextmanager
 from threading import Event
 from typing import Any, Iterator
 
 from app.audit_checkpoint_worker import run_audit_checkpoint_worker
+
+logger = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -39,8 +43,30 @@ def checkpoint_signal_handlers(
             installed.append((signum, previous))
         yield
     finally:
+        active_exception = sys.exc_info()[1]
+        restore_errors: list[BaseException] = []
         for signum, previous in reversed(installed):
-            signal_module.signal(signum, previous)
+            try:
+                signal_module.signal(signum, previous)
+            except BaseException as exc:
+                # Attempt every restoration even if one signal registration
+                # cannot be restored. Preserve an active worker exception.
+                restore_errors.append(exc)
+
+        if restore_errors:
+            if active_exception is None:
+                raise restore_errors[0]
+            for error in restore_errors:
+                add_note = getattr(active_exception, "add_note", None)
+                if callable(add_note):
+                    add_note(
+                        "Checkpoint signal-handler restoration also failed "
+                        f"({type(error).__name__})."
+                    )
+                logger.error(
+                    "Could not restore checkpoint signal handler; error_type=%s",
+                    type(error).__name__,
+                )
 
 
 def _require_callable(value: Any, *, dependency: str, method: str) -> None:
