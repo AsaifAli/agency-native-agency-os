@@ -24,7 +24,16 @@ from app.provider_spend import (
 
 
 @pytest.fixture
-def spend_context(tmp_path):
+def spend_context(tmp_path, monkeypatch):
+    # This slice tests reservation accounting, not provider provisioning. Mark
+    # the Claude adapter as available without enabling live credentials or
+    # making any external provider call.
+    import app.execution_service as execution_service
+    monkeypatch.setattr(
+        execution_service, "is_runtime_available",
+        lambda runtime: runtime == "claude_managed_agents",
+    )
+
     engine = create_engine(
         f"sqlite:///{tmp_path / 'provider-spend.db'}",
         connect_args={"check_same_thread": False},
