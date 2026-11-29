@@ -1,8 +1,9 @@
 """Immutable, tenant-scoped evidence objects for governed Red Team attempts.
 
-This module writes only bounded synthetic evidence through the existing private
-object-storage protocol. It never selects a production provider and never falls
-back to local or in-memory storage. The in-memory implementation is test-only.
+This module writes only bounded synthetic/public evidence through the existing
+private object-storage protocol. It never selects a production provider and
+never falls back to local or in-memory storage. The in-memory implementation
+is test-only.
 """
 from __future__ import annotations
 
@@ -110,8 +111,10 @@ def write_red_team_evidence(
         org_id=org_id, workspace_id=workspace_id,
         assessment_id=assessment_id, attempt_id=attempt_id,
     )
-    if data_class not in {"synthetic", "public"}:
+    if not isinstance(data_class, str) or data_class not in {"synthetic", "public"}:
         raise RedTeamEvidenceError("evidence data class is not eligible")
+    if not isinstance(evidence, Mapping) or not evidence:
+        raise RedTeamEvidenceError("evidence must be a non-empty JSON object")
     try:
         protected_evidence, _report = protect_untrusted_payload(dict(evidence))
     except DataProtectionBlocked:
