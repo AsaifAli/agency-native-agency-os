@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
-    String, DateTime, Boolean, ForeignKey, ForeignKeyConstraint, Text, Enum, JSON,
+    String, DateTime, Boolean, BigInteger, ForeignKey, ForeignKeyConstraint, Text, Enum, JSON,
     UniqueConstraint, Index, CheckConstraint, func, true, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -142,6 +142,20 @@ class Artifact(Base):
             "AND scanner_version IS NOT NULL)",
             name="ck_artifacts_available_requires_clean_scan",
         ),
+        CheckConstraint(
+            "scanner_sha256 IS NULL OR length(scanner_sha256) = 64",
+            name="ck_artifacts_scanner_sha256_length",
+        ),
+        CheckConstraint(
+            "scanner_byte_size IS NULL OR scanner_byte_size >= 0",
+            name="ck_artifacts_scanner_byte_size_nonnegative",
+        ),
+        CheckConstraint("version > 0", name="ck_artifacts_version_positive"),
+        CheckConstraint(
+            "status != 'available' OR (object_version IS NOT NULL "
+            "AND scanner_sha256 = sha256 AND scanner_byte_size = byte_size)",
+            name="ck_artifacts_available_requires_exact_scan_evidence",
+        ),
         UniqueConstraint("storage_provider", "object_key", name="uq_artifacts_storage_object"),
         Index("ix_artifacts_org_workspace_scope", "org_id", "workspace_id", "scope_type", "scope_id"),
         Index("ix_artifacts_org_workspace_status", "org_id", "workspace_id", "status"),
@@ -159,10 +173,15 @@ class Artifact(Base):
     media_type: Mapped[str] = mapped_column(String(160), nullable=False)
     byte_size: Mapped[int] = mapped_column(nullable=False, default=0)
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    object_version: Mapped[str | None] = mapped_column(String(256), nullable=True)
     created_by_principal: Mapped[str] = mapped_column(String(200), nullable=False)
     scanner_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     scanner_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    scanner_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scanner_byte_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     scan_result: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    version: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
     retention_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
