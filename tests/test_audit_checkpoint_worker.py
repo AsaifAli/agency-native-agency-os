@@ -13,6 +13,7 @@ from app.audit_checkpoint_worker import (
     CheckpointLeaseHeartbeat,
     CheckpointLeaseLost,
     process_one_audit_checkpoint,
+    run_audit_checkpoint_worker,
 )
 
 
@@ -359,3 +360,36 @@ def test_checkpoint_worker_runtime_processes_only_bounded_batch_before_shutdown(
 
     assert processed == 2
     assert calls == ["checkpoint-worker-1", "checkpoint-worker-1"]
+
+
+
+def test_checkpoint_worker_loop_stops_cleanly_when_queue_is_idle():
+    class StopAfterWait:
+        def __init__(self):
+            self.stopped = False
+            self.waits = []
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, timeout):
+            self.waits.append(timeout)
+            self.stopped = True
+            return True
+
+    database = FakeDatabase(claim=False)
+    deps = dependencies(database)
+    stop_event = StopAfterWait()
+
+    run_audit_checkpoint_worker(
+        stop_event=stop_event,
+        worker_id="checkpoint-worker-1",
+        **deps,
+        poll_interval_seconds=0.25,
+    )
+
+    assert stop_event.stopped is True
+    assert stop_event.waits == [0.25]
+    assert len(database.claim_calls) == 1
+    assert deps["signer"].calls == 0
+    assert deps["store"].records == {}
