@@ -2114,3 +2114,84 @@ def test_scope_change_approval_hides_non_pending_resource_without_workspace_gran
     )
 
     assert response.status_code == 404
+
+def test_canonical_outbox_summary_is_founder_only_and_workspace_scoped(client):
+    db = client.session_factory()
+    try:
+        db.add_all([
+            OutboxEvent(
+                org_id=client.org_id,
+                workspace_id=client.ws_id,
+                event_type="test.canonical_pending",
+                schema_version=1,
+                aggregate_type="test",
+                aggregate_id="canonical-pending",
+                idempotency_key="canonical-health-pending",
+                payload={"private": "must-not-be-returned"},
+                status="pending",
+                attempts=0,
+            ),
+            OutboxEvent(
+                org_id=client.org_id,
+                workspace_id=client.other_ws_id,
+                event_type="test.other_workspace_dead",
+                schema_version=1,
+                aggregate_type="test",
+                aggregate_id="other-dead",
+                idempotency_key="canonical-health-other-dead",
+                payload={},
+                status="dead_letter",
+                attempts=8,
+            ),
+        ])
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/outbox/summary",
+        headers=headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["counts"]["pending"] == 1
+    assert data["counts"]["dead_letter"] == 0
+    assert data["total"] == 1
+    assert "payload" not in data
+    assert "idempotency_key" not in data
+    assert "private" not in response.text
+
+
+def test_canonical_outbox_summary_denies_member_without_founder_authority(client):
+    db = client.session_factory()
+    try:
+        member = User(
+            email="canonical-outbox-member@example.test",
+            display_name="Canonical Outbox Member",
+        )
+        db.add(member)
+        db.flush()
+        db.add(Membership(
+            org_id=client.org_id,
+            user_id=member.id,
+            role=Role.operator,
+        ))
+        db.commit()
+        db.add(WorkspaceGrant(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            user_id=member.id,
+            granted_by=client.user_id,
+        ))
+        db.commit()
+        client.set_principal(member)
+
+        response = client.get(
+            f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/outbox/summary",
+            headers=headers(),
+        )
+        assert response.status_code == 403
+    finally:
+        db.close()
+
