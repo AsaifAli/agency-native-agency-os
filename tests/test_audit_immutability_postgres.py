@@ -196,5 +196,14 @@ def test_provider_usage_ledger_rejects_mutation_by_table_owner():
         # Fixtures are synthetic and this database is disposable CI state.
         # Keep the evidence row: this test's purpose includes verifying that it
         # remains unchanged after rejected owner-level mutation attempts.
+        with admin_engine.begin() as connection:
+            connection.execute(
+                text("DELETE FROM public.provider_usage_observations WHERE id = :id"),
+                {"id": observation_id},
+            )
+            connection.execute(
+                text("DELETE FROM public.organizations WHERE id = :id"),
+                {"id": org.id},
+            )
         admin_engine.dispose()
         migrator_engine.dispose()
