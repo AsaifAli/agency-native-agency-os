@@ -2,9 +2,6 @@
 
 import os
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
-
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -97,6 +94,10 @@ def test_audit_chain_assigns_contiguous_per_org_sequence_and_hash_links():
                 DELETE FROM agency_os_private.audit_event_chain
                  WHERE org_id = :org_id
             """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
             connection.execute(text("DELETE FROM public.audit_events WHERE org_id = :org_id"), {"org_id": org_id})
             connection.execute(text("DELETE FROM public.organizations WHERE id = :org_id"), {"org_id": org_id})
         for engine in engines.values():
@@ -177,6 +178,10 @@ def test_audit_chain_verifier_detects_payload_rewrite_by_database_superuser():
         with engines["admin"].begin() as connection:
             connection.execute(text("""
                 DELETE FROM agency_os_private.audit_event_chain
+                 WHERE org_id = :org_id
+            """), {"org_id": org_id})
+            connection.execute(text("""
+                DELETE FROM agency_os_private.audit_event_chain_heads
                  WHERE org_id = :org_id
             """), {"org_id": org_id})
             connection.execute(text("DELETE FROM public.audit_events WHERE org_id = :org_id"), {"org_id": org_id})
