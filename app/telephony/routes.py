@@ -1,7 +1,7 @@
 """Authenticated, workspace-scoped telephony record APIs.
 
-These endpoints record call intent and provider results. They do not place calls;
-a provider adapter and approval/consent enforcement must be configured separately.
+These endpoints record call intent and provider results; they do not place calls.
+Outbound queueing requires explicit channel-specific contact consent and an unsuppressed lead. A provider adapter and call-specific founder approval workflow are not implemented.
 """
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
