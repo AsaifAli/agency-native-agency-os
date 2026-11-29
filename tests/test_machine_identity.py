@@ -1805,6 +1805,8 @@ def test_authoritative_agent_lock_refreshes_cached_enabled_state(security_client
 
 
 def test_locked_machine_identity_read_refreshes_cached_revocation(security_client):
+    from fastapi import HTTPException
+
     issued = _create_identity(security_client, subject_type="worker")
     db = security_client.factory()
     try:
@@ -1825,6 +1827,8 @@ def test_locked_machine_identity_read_refreshes_cached_revocation(security_clien
 
 
 def test_locked_agent_session_read_refreshes_cached_cancellation(security_client):
+    from fastapi import HTTPException
+
     issued = _create_identity(security_client, subject_type="worker")
     db = security_client.factory()
     try:
