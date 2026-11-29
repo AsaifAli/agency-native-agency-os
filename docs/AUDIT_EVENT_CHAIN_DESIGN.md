@@ -1,0 +1,92 @@
+# Audit event chain design (ADR)
+
+**Status:** Proposed design; implementation and independent checkpointing are not yet present.
+**Scope:** Issue #77 — cryptographic tamper-evident audit event chaining and verification.
+
+## Existing boundary
+
+`audit_events` is append-only for ordinary application and worker roles. The current trigger rejects UPDATE and DELETE for non-superuser sessions. `AuditEvent` currently stores the event identity, organization/workspace, actor, event/resource types, resource ID, sanitized JSON payload, and creation timestamp. It does not store a sequence, previous hash, or event hash. A database superuser can therefore rewrite history without an independently verifiable signal.
+
+## Security goals and threat model
+
+The chain must detect accidental or privileged modification of retained audit history when a trusted checkpoint created before the modification is available outside the database.
+
+The database is not its own trust anchor. A database superuser may rewrite rows, private chain metadata, triggers, and local verifier output. Consequently, a hash chain or a chain-head row stored only in the same database is insufficient evidence against a database-superuser attacker.
+
+The design does not claim to prevent a superuser from changing the live database. It aims to make such rewriting detectable against independently retained checkpoints.
+
+## Proposed event-chain format
+
+Maintain one independent monotonically increasing sequence per organization. Each event stores:
+
+- `chain_sequence BIGINT NOT NULL`
+- `previous_hash BYTEA NOT NULL` (32 bytes; genesis uses a fixed all-zero value)
+- `event_hash BYTEA NOT NULL` (32 bytes)
+
+The hash input is a versioned canonical serialization of the immutable event fields, sequence, and previous hash:
+
+`SHA256(UTF8(canonical_json_v1([version, org_id, sequence, previous_hash_hex, id, workspace_id, actor_user_id, event_type, resource_type, resource_id, payload, created_at_utc])))`
+
+Canonicalization must be specified in code and migration tests, including UTC timestamp precision, null handling, Unicode, JSON object ordering, numeric representation, and escaping. The serialization version is part of the hashed input so a future format change cannot silently reinterpret historical events.
+
+## Database write boundary
+
+Use a private schema owned by the migration/security owner for per-organization chain heads and SECURITY DEFINER trigger functions. The event INSERT trigger must:
+
+1. Ensure a head row exists for the event organization.
+2. Lock that organization’s head row with `SELECT ... FOR UPDATE`.
+3. Allocate the next sequence and read the previous hash.
+4. Compute the event hash inside the database boundary.
+5. Overwrite caller-supplied chain metadata rather than trusting it.
+6. Insert/update the chain head in the same transaction as the event row.
+
+The application and worker roles must not have direct privileges on private chain tables or functions that mutate them. The trigger function must use a fixed safe `search_path`, be owned by the trusted migration role, and have EXECUTE revoked from PUBLIC where appropriate. Existing row-level security remains responsible for tenant authorization; the trigger is not a substitute for RLS.
+
+Do not assume `pgcrypto` is installed or that the migration role can install it. Before selecting the digest implementation, verify the supported PostgreSQL versions, extension availability/ownership in CI and deployment environments, and the actual migration role privileges. If a trusted database hash primitive is unavailable, stop the migration rather than silently falling back to application-supplied hashes.
+
+## Verification
+
+Provide a read-only verifier that recomputes each organization’s chain in sequence order and reports structured failures for:
+
+- sequence gaps, duplicates, or reordering;
+- previous-hash mismatch;
+- event-hash mismatch after payload or immutable-field mutation;
+- missing events or a chain head that does not match the final event;
+- events whose organization or workspace binding is inconsistent with the authorized scope.
+
+The verifier must distinguish a valid chain from a verified checkpoint. A chain that recomputes successfully without a previously trusted checkpoint proves only internal consistency of the current database contents.
+
+## Independent checkpoints
+
+Export signed checkpoint records containing at minimum organization ID, highest committed sequence, head hash, serialization version, checkpoint timestamp, and signing-key identifier. Sign them using a key held outside PostgreSQL and outside application/worker database credentials. Retain checkpoints in an independently administered immutable or append-only destination.
+
+Checkpoint verification must compare the stored checkpoint with the database chain at the exact sequence. A rewritten database whose history no longer matches a retained checkpoint must fail verification. Checkpoint creation must be idempotent and monotonic; an older or conflicting checkpoint must never replace a newer trusted checkpoint.
+
+No cloud storage provider, KMS, key, or immutable-retention capability is assumed in this repository. The external checkpoint adapter must remain unconfigured and report that checkpoint verification is unavailable until an operator supplies and tests a concrete destination and signing-key integration. Never store signing keys in prompts, source control, ordinary application settings, or the same database being verified.
+
+## Migration and operational safety
+
+- Use a forward-only migration; do not drop or rewrite existing audit events without a reviewed backfill.
+- Backfill historical events in deterministic per-organization order, with a documented tie-breaker for equal timestamps (event ID), and record the backfill boundary.
+- Preserve the current append-only trigger and strengthen it; do not create an UPDATE/DELETE path for application or worker roles.
+- Ensure chain metadata cannot be modified by app/worker roles, including direct SQL attempts.
+- Test upgrade from the current schema, restore from backup, interrupted backfill recovery, and serialization-version compatibility.
+- Key rotation must support multiple active/retired verification keys and must not invalidate already signed checkpoints. Rotation and recovery procedures must be tested before release.
+- Do not apply migrations to production or enable claims of cryptographic tamper evidence until all required tests and independent checkpoint operations pass.
+
+## Required test matrix
+
+1. Concurrent inserts into one organization produce a contiguous sequence and a valid chain.
+2. Concurrent inserts into different organizations do not serialize unnecessarily or cross-contaminate chains.
+3. A caller cannot choose sequence, previous hash, or event hash.
+4. Application, worker, and table-owner UPDATE/DELETE attempts remain denied.
+5. Payload, immutable-column, hash, previous-hash, sequence, deletion, and reorder tampering are detected by the verifier.
+6. A database-superuser rewrite that recomputes the local chain is still detected against a retained external checkpoint.
+7. Checkpoint rollback, replacement, wrong organization, wrong sequence, wrong serialization version, and invalid signature are rejected.
+8. RLS/workspace isolation remains intact for event writes and verification reads.
+9. Existing audit payload sanitization and size bounds remain enforced.
+10. Migration upgrade, backfill resume, backup restore, and key rotation are covered by PostgreSQL integration tests.
+
+## Release gate
+
+Until the database-enforced chain, verifier, independent signed checkpoint adapter, and adversarial PostgreSQL tests are implemented and operationally verified, describe audit logging as append-only with partial tamper resistance—not cryptographically tamper-evident. Production readiness remains NO-GO for this control.
