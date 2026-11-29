@@ -1,6 +1,6 @@
 # Audit checkpoint operations runbook
 
-**Status:** Provider-neutral snapshot-building and sign/persist orchestration helpers are implemented, but no production signer/store adapters, transactional outbox request producer, checkpoint worker, or provider-backed restore/key-rotation drill is implemented.
+**Status:** Provider-neutral snapshot-building and sign/persist helpers plus a PostgreSQL trigger that enqueues organization-scoped checkpoint requests every 100 chain events are implemented. The migration also enqueues one baseline request for each existing non-empty chain. The ordinary workspace dispatcher intentionally cannot consume these null-workspace events. No organization-scoped checkpoint capability, checkpoint worker/handler, production signer/store adapters, or provider-backed restore/key-rotation drill is implemented.
 **Scope:** Issue #77. This runbook is provider-neutral. It does not configure a signer, key registry, immutable store, scheduler, or production checkpoint worker.
 
 ## Security invariants
@@ -39,13 +39,13 @@ A forward-only migration, `ab1c2d3e4f56`, now restores the separate workspace ca
 
 The restoration migration `ab1c2d3e4f56` now descends from the complete application schema head `c1d2e3f4a5b6`, so its referenced tables exist before its policies are created. The no-op successor `ab2c3d4e5f67` preserves an explicit release boundary without creating another migration head. PostgreSQL tests now assert workspace maintenance visibility, sibling-workspace denial, exact execution visibility, exact agent-session and machine-identity access, tool-scoped public knowledge reads, identity-bound lead research drafts, and the alert lifecycle writer's scoped outbox behavior. These tests must pass against the complete Alembic head before this restoration is considered PostgreSQL-verified; until then it is implemented, with database verification pending.
 
-Before adding organization-level checkpoint authorization, continue to treat it as a separate capability. Do not attach an organization-wide checkpoint to an arbitrary workspace, duplicate it per workspace, or broaden the workspace-maintenance policy. The checkpoint capability must authorize only checkpoint work for the exact organization, expose no general tenant inventory, and remain unavailable to ordinary worker sessions.
+Organization-level checkpoint authorization remains a separate, unimplemented capability. Do not attach an organization-wide checkpoint to an arbitrary workspace, duplicate it per workspace, or broaden the workspace-maintenance policy. The new producer intentionally writes null-workspace requests; they remain invisible to ordinary workspace workers. A dedicated checkpoint capability must authorize only checkpoint work for the exact organization, expose no general tenant inventory, and remain unavailable to ordinary worker sessions.
 
 ## Existing OS outbox boundary and checkpoint-specific gap
 
 The OS already has a generic durable outbox implementation: `public.outbox_events`, the lease/retry/dead-letter dispatcher in `app/outbox_service.py`, the worker maintenance loop in `app/worker/runner.py`, and the explicit handler registry in `app/outbox_handlers.py`. Reuse this platform capability; do not introduce a second queue or scheduler for audit checkpoints.
 
-This does **not** mean checkpoint delivery is wired. The repository now has provider-neutral helpers to build checkpoint material from a verified stable database snapshot and to sign/persist that material after the database transaction closes. There is still no transactional outbox request producer, checkpoint handler, concrete signer/store adapter, or scheduled checkpoint reconciliation path in the current registry.
+The producer side is now wired: migration `a2c4e6f8b0d2` backfills one request per existing non-empty organization chain and installs an `AFTER INSERT` trigger that enqueues a versioned request at each 100-event boundary in the same transaction as the chain append. The payload contains only organization ID and sequence; the idempotency key includes organization, sequence and checkpoint format version. PostgreSQL integration tests specify cadence, payload shape, rollback atomicity and ordinary-worker isolation. This is durable request production, **not checkpoint delivery**: no organization-scoped claim/renew/complete capability, checkpoint handler, production signer/store adapter, or reconciliation worker is registered yet.
 
 There is also a material authorization boundary to solve before wiring an organization-level checkpoint event:
 
