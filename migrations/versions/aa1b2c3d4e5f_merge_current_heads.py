@@ -1,15 +1,13 @@
 """Merge the current worker/security and application migration heads.
 
-This no-op revision gives new application schema changes one linear parent
-without rewriting previously released migration history.
+The application lineage already descends from the worker/security lineage
+through z6f1b3d8a2c5. Declaring that ancestor alongside its descendant creates
+redundant merge ancestry and prevents Alembic from traversing the graph.
+This no-op revision preserves the complete schema history with one parent.
 """
-from typing import Sequence, Union
 
 revision: str = "aa1b2c3d4e5f"
-down_revision: Union[str, Sequence[str], None] = (
-    "m4c8e2a6f913",
-    "z6f1b3d8a2c5",
-)
+down_revision = "m4c8e2a6f913"
 branch_labels = None
 depends_on = None
 
