@@ -31,7 +31,7 @@ This increment adds durable dispatch mechanics to the existing PostgreSQL transa
 
 A handler receives an immutable `OutboxMessage` containing the event ID, schema version, payload, and idempotency key. Handlers MUST use the idempotency key to deduplicate side effects. A process can crash after a side effect but before the outbox acknowledgement commits; redelivery is therefore expected and exactly-once delivery is not claimed.
 
-Only explicitly registered event types are claimed. Unknown event types remain pending; they are never silently marked published. The initial registry is intentionally empty. No external side-effect handlers are enabled by this change. Register a handler only after its authorization, data classification, idempotency, timeout, and failure behavior have been reviewed.
+Only explicitly registered event types are claimed. Unknown event types remain pending; they are never silently marked published. The registry includes only an internal alert lifecycle sink that acknowledges already-committed alert/audit records; provider-facing side-effect handlers remain disabled unless explicitly configured. Register a handler only after its authorization, data classification, idempotency, timeout, and failure behavior have been reviewed.
 
 ## Migration
 
@@ -66,7 +66,7 @@ They do not establish production readiness or compliance.
 
 ## Delivery limitations
 
-- The outbox handler registry is intentionally empty.
+- The outbox handler registry includes an internal alert lifecycle sink; no provider-facing alert handler is enabled.
 - No external event side effects are enabled.
 - PostgreSQL integration tests kill a dispatcher/worker subprocess after a synthetic consumer effect commits but before acknowledgement, then verify lease recovery and one durable effect after idempotent redelivery. This is not a live external-provider delivery test.
 - Every claimed event has a heartbeat while it waits in the batch and while its handler runs. Renewal, acknowledgement and failure updates remain fenced by worker ID, active lease and claim generation.
