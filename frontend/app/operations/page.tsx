@@ -25,6 +25,20 @@ type AgentMetric = {
   agent_id: string; name: string; department: string;
   executions: number; succeeded: number; failed: number; active: number; attempts: number;
 };
+type OperationalAlert = {
+  id: string;
+  source: string;
+  alert_key: string;
+  severity: "warning" | "critical";
+  status: "active" | "acknowledged" | "resolved";
+  facts: Record<string, number>;
+  occurrence_count: number;
+  first_observed_at: string;
+  last_observed_at: string;
+  acknowledged_by_user_id: string | null;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+};
 type OutboxHealth = {
   health: "healthy" | "warning";
   alerts: string[];
@@ -50,6 +64,9 @@ export default function OperationsPage() {
   const [agents, setAgents] = useState<AgentMetric[]>([]);
   const [outbox, setOutbox] = useState<OutboxHealth | null>(null);
   const [deadLetters, setDeadLetters] = useState<DeadLetterItem[]>([]);
+  const [operationalAlerts, setOperationalAlerts] = useState<OperationalAlert[]>([]);
+  const [alertError, setAlertError] = useState("");
+  const [acknowledgingAlertId, setAcknowledgingAlertId] = useState("");
   const [deadLetterError, setDeadLetterError] = useState("");
   const [outboxError, setOutboxError] = useState("");
   const [outboxLoading, setOutboxLoading] = useState(false);
@@ -101,23 +118,30 @@ export default function OperationsPage() {
       setOutboxLoading(true);
       setOutboxError("");
       try {
-        const [summary, deadLetterRows] = await Promise.all([
+        const [summary, deadLetterRows, alertRows] = await Promise.all([
           api<OutboxHealth>(
             `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/outbox/summary`,
           ),
           api<DeadLetterItem[]>(
             `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/outbox/dead-letters?limit=50`,
           ),
+          api<{items: OperationalAlert[]}>(
+            `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/operational-alerts?limit=50`,
+          ),
         ]);
         if (!cancelled) {
           setOutbox(summary);
           setDeadLetters(deadLetterRows);
+          setOperationalAlerts(alertRows.items);
+          setAlertError("");
           setDeadLetterError("");
         }
       } catch (e) {
         if (!cancelled) {
           setOutbox(null);
           setDeadLetters([]);
+          setOperationalAlerts([]);
+          setAlertError((e as Error).message);
           setDeadLetterError((e as Error).message);
           setOutboxError((e as Error).message);
         }
@@ -128,6 +152,22 @@ export default function OperationsPage() {
     void loadOutbox();
     return () => { cancelled = true; };
   }, [workspace, outboxRefresh]);
+
+  async function acknowledgeAlert(alertId: string) {
+    setAcknowledgingAlertId(alertId);
+    setAlertError("");
+    try {
+      const updated = await api<OperationalAlert>(
+        `/v1/orgs/${orgId()}/workspaces/${encodeURIComponent(workspace)}/operational-alerts/${encodeURIComponent(alertId)}/acknowledge`,
+        { method: "POST" },
+      );
+      setOperationalAlerts(current => current.map(item => item.id === alertId ? updated : item));
+    } catch (e) {
+      setAlertError((e as Error).message);
+    } finally {
+      setAcknowledgingAlertId("");
+    }
+  }
 
   const oldestPendingAge = outbox?.oldest_pending_age_seconds;
   const oldestPendingLabel = oldestPendingAge == null ? "—" : oldestPendingAge >= 3600
@@ -170,6 +210,45 @@ export default function OperationsPage() {
             </div>
           </div>
         )}</div> : <div className="empty">No execution history is available for this workspace yet.</div>}
+      </section>
+      <div style={{height:16}}/>
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <section className="panel">
+        <div className="panel-head">
+          <div>
+            <div className="panel-title">Operational alerts</div>
+            <div className="activity-meta">Durable, workspace-scoped incidents · Acknowledgement is audited</div>
+          </div>
+          <span className="panel-note">{operationalAlerts.filter(item => item.status !== "resolved").length} open</span>
+        </div>
+        {alertError ? <div className="error">{alertError}</div> : operationalAlerts.length ? (
+          <div className="activity">
+            {operationalAlerts.map(alert => (
+              <div className="activity-row" key={alert.id}>
+                <span className="activity-dot"/>
+                <div style={{flex:1,minWidth:0}}>
+                  <div className="activity-title">{alert.alert_key.replaceAll("_", " ")}</div>
+                  <div className="activity-meta">
+                    {alert.severity} · {alert.status} · {alert.occurrence_count} occurrences · Last observed {new Date(alert.last_observed_at).toLocaleString()}
+                  </div>
+                  <div className="activity-meta">
+                    Pending age {alert.facts.oldest_pending_age_seconds ?? 0}s · Expired leases {alert.facts.expired_leases ?? 0} · Dead letters {alert.facts.dead_letter_count ?? 0} · Exhausted pending {alert.facts.exhausted_pending ?? 0}
+                  </div>
+                  {alert.acknowledged_at && <div className="activity-meta">Acknowledged {new Date(alert.acknowledged_at).toLocaleString()}</div>}
+                </div>
+                <span className={`status ${alert.status === "resolved" ? "active" : alert.status === "acknowledged" ? "pending" : "blocked"}`}>{alert.status}</span>
+                {alert.status === "active" && <button
+                  className="button secondary"
+                  type="button"
+                  disabled={acknowledgingAlertId === alert.id}
+                  onClick={() => void acknowledgeAlert(alert.id)}
+                >{acknowledgingAlertId === alert.id ? "Saving…" : "Acknowledge"}</button>}
+              </div>
+            ))}
+          </div>
+        ) : <div className="empty">No durable operational alerts are recorded for this workspace.</div>}
       </section>
       <div style={{height:16}}/>
       <section className="panel">
