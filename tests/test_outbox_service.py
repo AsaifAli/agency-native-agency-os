@@ -1,3 +1,5 @@
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -414,3 +416,109 @@ def test_redelivery_after_consumer_commit_before_outbox_ack_is_idempotent(
     assert observed_keys == [row.idempotency_key, row.idempotency_key]
     assert receipt_count == 1
     assert receipt.side_effect == f"created:{row.aggregate_id}"
+
+
+def test_dispatch_rejects_invalid_heartbeat_interval_before_claiming(outbox_context):
+    ctx = outbox_context
+    event_id = add_event(ctx)
+    with pytest.raises(ValueError, match="heartbeat_interval_seconds"):
+        dispatch_outbox_batch(
+            ctx["Session"], worker_id="worker-invalid-heartbeat",
+            handlers={"test.event": lambda _message: None}, lease_seconds=15,
+            heartbeat_interval_seconds=15,
+        )
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    assert row.status == "pending"
+    assert row.attempts == 0
+
+
+def test_expired_owner_cannot_acknowledge_delivery(outbox_context):
+    from app.outbox_service import OutboxOwnershipError, _acknowledge, _message
+
+    ctx = outbox_context
+    event_id = add_event(ctx)
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    row.status = "processing"
+    row.claimed_by = "expired-worker"
+    row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    message = _message(row)
+    ctx["db"].commit()
+
+    with pytest.raises(OutboxOwnershipError):
+        _acknowledge(ctx["Session"], message=message, worker_id="expired-worker")
+
+    ctx["db"].expire_all()
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    assert row.status == "processing"
+    assert row.claimed_by == "expired-worker"
+
+
+def test_expired_handler_failure_is_not_counted_as_a_retry(outbox_context):
+    ctx = outbox_context
+    event_id = add_event(ctx)
+
+    def expire_then_fail(_message):
+        with ctx["Session"]() as db:
+            row = db.query(OutboxEvent).filter_by(id=event_id).one()
+            row.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            db.commit()
+        raise RuntimeError("late handler failure")
+
+    result = dispatch_outbox_batch(
+        ctx["Session"], worker_id="expired-handler",
+        handlers={"test.event": expire_then_fail}, lease_seconds=15,
+        heartbeat_interval_seconds=4,
+    )
+    ctx["db"].expire_all()
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    assert result == (0, 0, 0)
+    assert row.status == "processing"
+    assert row.claimed_by == "expired-handler"
+    lease_expiry = row.lease_expires_at
+    if lease_expiry.tzinfo is None:
+        lease_expiry = lease_expiry.replace(tzinfo=timezone.utc)
+    assert lease_expiry <= datetime.now(timezone.utc)
+
+
+def test_dispatch_renews_leases_for_events_waiting_in_claimed_batch(outbox_context):
+    ctx = outbox_context
+    batch_created_at = datetime.now(timezone.utc)
+    first_id = add_event(ctx, available_at=batch_created_at, created_at=batch_created_at)
+    second_id = add_event(
+        ctx, available_at=batch_created_at,
+        created_at=batch_created_at + timedelta(microseconds=1),
+    )
+    first_started = threading.Event()
+    release_first = threading.Event()
+    delivered = []
+
+    def handler(message):
+        delivered.append(message.id)
+        if message.id == first_id:
+            first_started.set()
+            assert release_first.wait(timeout=3)
+
+    dispatch_thread = threading.Thread(
+        target=lambda: dispatch_outbox_batch(
+            ctx["Session"], worker_id="batch-heartbeat-worker",
+            handlers={"test.event": handler}, limit=2, lease_seconds=15,
+            heartbeat_interval_seconds=0.02,
+        ),
+        daemon=True,
+    )
+    dispatch_thread.start()
+    try:
+        assert first_started.wait(timeout=2)
+        with ctx["Session"]() as db:
+            second = db.query(OutboxEvent).filter_by(id=second_id).one()
+            initial_expiry = second.lease_expires_at
+        time.sleep(0.08)
+        with ctx["Session"]() as db:
+            second = db.query(OutboxEvent).filter_by(id=second_id).one()
+            renewed_expiry = second.lease_expires_at
+        assert renewed_expiry > initial_expiry
+    finally:
+        release_first.set()
+        dispatch_thread.join(timeout=3)
+    assert not dispatch_thread.is_alive()
+    assert set(delivered) == {first_id, second_id}
