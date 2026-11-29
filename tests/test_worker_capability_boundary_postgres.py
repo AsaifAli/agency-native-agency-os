@@ -516,13 +516,14 @@ def test_worker_public_table_grants_are_least_privilege():
     """Worker role has only the table operations required by its runtime paths."""
     expected_select = {
         "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
+        "provider_usage_observations",
         "executions", "lead_research_drafts", "machine_identities",
         "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
         "workspaces",
     }
     expected_insert = {
-        "audit_events", "executions",
+        "audit_events", "executions", "provider_usage_observations",
         "lead_research_drafts", "machine_session_credentials", "tool_invocations",
     }
     expected_update = {
