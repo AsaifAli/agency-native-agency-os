@@ -21,9 +21,9 @@ def upgrade() -> None:
     # erase recovery evidence when ordinary assessment/attempt retention runs.
     # Keep the UUID/string identifiers as historical references, not FKs.
     for constraint_name in (
-        "red_team_worker_recovery_events_org_id_workspace_id_assessment_id_fkey",
-        "red_team_worker_recovery_events_org_id_workspace_id_attempt_id_fkey",
-        "red_team_worker_recovery_events_org_id_workspace_id_next_attempt_id_fkey",
+        "red_team_worker_recovery_events_org_id_workspace_id_assessment_",
+        "red_team_worker_recovery_events_org_id_workspace_id_attempt_id_",
+        "red_team_worker_recovery_events_org_id_workspace_id_next_attemp",
     ):
         op.drop_constraint(
             constraint_name,
