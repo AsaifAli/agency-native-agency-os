@@ -14,6 +14,7 @@ from app.models import (
     ProviderUsageObservation, Task, User, Workspace,
 )
 from app.execution_service import create_execution
+from app.config import settings
 
 
 def test_audit_events_are_append_only_for_application_and_worker_roles():
@@ -101,8 +102,11 @@ def test_audit_events_are_append_only_for_application_and_worker_roles():
 
 
 
-def test_provider_usage_ledger_rejects_mutation_by_table_owner():
+def test_provider_usage_ledger_rejects_mutation_by_table_owner(monkeypatch):
     """The append-only trigger must protect evidence even from its table owner."""
+    # This integration fixture uses only synthetic mock-runtime data.
+    monkeypatch.setattr(settings, "app_env", "test")
+    monkeypatch.setattr(settings, "mock_runtime_enabled", True)
     admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
     migrator_url = os.getenv("AGENCY_OS_TEST_MIGRATOR_DATABASE_URL")
     if not all((admin_url, migrator_url)):
