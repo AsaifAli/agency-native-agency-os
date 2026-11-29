@@ -1,0 +1,64 @@
+import importlib.util
+from pathlib import Path
+
+import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+
+
+MIGRATION_PATH = (
+    Path(__file__).parents[1]
+    / "migrations/versions/a1b2c3d4e5f6_operational_alerts.py"
+)
+SPEC = importlib.util.spec_from_file_location("operational_alerts_migration", MIGRATION_PATH)
+MIGRATION = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MIGRATION)
+
+
+def test_operational_alert_migration_creates_scoped_deduplicated_table_on_sqlite():
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(sa.text("PRAGMA foreign_keys=ON"))
+        connection.execute(sa.text(
+            "CREATE TABLE users (id VARCHAR(36) PRIMARY KEY)"
+        ))
+        connection.execute(sa.text(
+            "CREATE TABLE workspaces ("
+            "id VARCHAR(36) PRIMARY KEY, org_id VARCHAR(36) NOT NULL, "
+            "UNIQUE(org_id, id))"
+        ))
+        connection.execute(sa.text("INSERT INTO users (id) VALUES ('u1')"))
+        connection.execute(sa.text(
+            "INSERT INTO workspaces (id, org_id) VALUES ('w1', 'o1'), ('w2', 'o1')"
+        ))
+        operations = Operations(MigrationContext.configure(connection))
+        original_op = MIGRATION.op
+        try:
+            MIGRATION.op = operations
+            MIGRATION.upgrade()
+        finally:
+            MIGRATION.op = original_op
+
+        columns = {column["name"] for column in sa.inspect(connection).get_columns("operational_alerts")}
+        assert {
+            "org_id", "workspace_id", "source", "alert_key", "status",
+            "occurrence_count", "first_observed_at", "last_observed_at",
+        } <= columns
+
+        insert = sa.text(
+            "INSERT INTO operational_alerts "
+            "(id, org_id, workspace_id, source, alert_key, first_observed_at, last_observed_at) "
+            "VALUES (:id, :org, :workspace, 'outbox', 'dead_letter_threshold_exceeded', "
+            "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        )
+        connection.execute(insert, {"id": "a1", "org": "o1", "workspace": "w1"})
+        try:
+            connection.execute(insert, {"id": "a2", "org": "o1", "workspace": "w1"})
+            raise AssertionError("duplicate workspace alert identity was accepted")
+        except sa.exc.IntegrityError:
+            pass
+
+        connection.execute(insert, {"id": "a3", "org": "o1", "workspace": "w2"})
+        assert connection.execute(
+            sa.text("SELECT count(*) FROM operational_alerts")
+        ).scalar_one() == 2
