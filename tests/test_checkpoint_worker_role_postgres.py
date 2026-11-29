@@ -59,6 +59,28 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                 "SELECT has_schema_privilege(session_user, 'agency_os_checkpoint', 'USAGE')"
             )).scalar_one() is True
 
+            assert connection.execute(text(
+                "SELECT has_schema_privilege(session_user, 'agency_os_checkpoint', 'CREATE')"
+            )).scalar_one() is False
+
+            checkpoint_object_privileges = connection.execute(text("""
+                SELECT COALESCE(bool_or(
+                    pg_catalog.has_table_privilege(
+                        session_user, relation.oid, requested.privilege_name
+                    )
+                ), false)
+                  FROM pg_catalog.pg_class AS relation
+                  JOIN pg_catalog.pg_namespace AS schema
+                    ON schema.oid = relation.relnamespace
+                  CROSS JOIN (
+                      VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'),
+                             ('TRUNCATE'), ('REFERENCES'), ('TRIGGER')
+                  ) AS requested(privilege_name)
+                 WHERE schema.nspname = 'agency_os_checkpoint'
+                   AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
+            """)).scalar_one()
+            assert checkpoint_object_privileges is False
+
             allowed_functions = connection.execute(text("""
                 SELECT procedure.proname
                   FROM pg_catalog.pg_proc AS procedure
