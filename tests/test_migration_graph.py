@@ -124,22 +124,23 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
 
 
-def test_agent_session_security_fix_follows_current_release_head():
+def test_agent_session_security_fix_precedes_worker_runtime_grants():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("s5e7a9c1d3f6")
+    revision = script.get_revision("s1a2b3c4d5e6")
     assert revision.down_revision == "r3d7e9a1c5f2"
+    assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert script.get_heads() == ["s5e7a9c1d3f6"]
 
 
-
-def test_security_runtime_merge_preserves_both_forward_fixes():
+def test_worker_runtime_grants_follow_agent_session_security_fix():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    merge = script.get_revision("s5e7a9c1d3f6")
-    assert set(_revision_parents(merge)) == {
-        "s1a2b3c4d5e6", "s4e6f8a0b2c4",
-    }
+    revision = script.get_revision("s4e6f8a0b2c4")
+    final_release = script.get_revision("s5e7a9c1d3f6")
+    assert revision.down_revision == "s1a2b3c4d5e6"
+    assert final_release.down_revision == "s4e6f8a0b2c4"
+    assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert script.get_heads() == ["s5e7a9c1d3f6"]
