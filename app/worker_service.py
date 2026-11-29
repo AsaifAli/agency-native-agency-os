@@ -273,7 +273,17 @@ def renew_red_team_attempt_lease(
 
 
 
-_REDACTION_SAFE_EVIDENCE_REF = re.compile(r"^[A-Za-z0-9:/._-]{1,512}$")
+_REDACTION_SAFE_EVIDENCE_REF = re.compile(r"^evidence://[A-Za-z0-9._/-]{1,503}$")
+_RED_TEAM_FINDING_KEY = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,159}$")
+
+
+def _is_safe_red_team_evidence_reference(value: str) -> bool:
+    """Accept only opaque evidence handles, never URLs, local paths, or traversal."""
+    if not isinstance(value, str) or not _REDACTION_SAFE_EVIDENCE_REF.fullmatch(value):
+        return False
+    return not any(segment in {".", ".."} for segment in value[len("evidence://"):].split("/"))
+
+
 _RED_TEAM_FINDING_SEVERITIES = {"critical", "high", "medium", "low", "info"}
 _RED_TEAM_FINDING_CONFIDENCES = {"high", "medium", "low"}
 
@@ -298,8 +308,8 @@ def _validate_red_team_completion(
     if not isinstance(evidence_references, list) or len(evidence_references) > 20:
         raise WorkerServiceError("Red Team evidence references must be a list of at most 20")
     for reference in evidence_references:
-        if not isinstance(reference, str) or not _REDACTION_SAFE_EVIDENCE_REF.fullmatch(reference):
-            raise WorkerServiceError("Red Team evidence references must be bounded opaque references")
+        if not _is_safe_red_team_evidence_reference(reference):
+            raise WorkerServiceError("Red Team evidence references must be bounded opaque evidence handles")
     if passed is not None and not evidence_references:
         raise WorkerServiceError("Evidence is required for a tested scenario")
     if passed is None and evidence_references:
@@ -321,7 +331,7 @@ def _validate_red_team_completion(
         description = finding["description"]
         remediation = finding["remediation_guidance"]
         refs = finding["evidence_references"]
-        if not isinstance(key, str) or not key.strip() or len(key) > 160 or key in seen_keys:
+        if not isinstance(key, str) or not _RED_TEAM_FINDING_KEY.fullmatch(key) or key in seen_keys:
             raise WorkerServiceError("Red Team finding key is invalid or duplicated")
         seen_keys.add(key)
         if not isinstance(title, str) or not title.strip() or len(title) > 240:
@@ -351,8 +361,7 @@ def _validate_red_team_completion(
         if not isinstance(refs, list) or not refs or len(refs) > 20:
             raise WorkerServiceError("Each Red Team finding requires bounded evidence references")
         if any(
-            not isinstance(ref, str)
-            or not _REDACTION_SAFE_EVIDENCE_REF.fullmatch(ref)
+            not _is_safe_red_team_evidence_reference(ref)
             or ref not in evidence_references
             for ref in refs
         ):
