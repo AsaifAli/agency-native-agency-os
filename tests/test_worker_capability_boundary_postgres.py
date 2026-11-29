@@ -7,6 +7,8 @@ role/table grants are PostgreSQL authorization properties.
 import os
 import hashlib
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import datetime, timezone
 
 import pytest
@@ -530,14 +532,70 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability():
 
         # Maintenance gets a separate, bounded workspace capability. It can
         # access only the database-selected workspace and is explicitly released.
-        with Worker() as scope_claim_db:
-            workspace_capability = claim_worker_maintenance_scope(
-                scope_claim_db, worker_id=worker_id,
-                after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
+        claim_barrier = Barrier(2)
+
+        def claim_maintenance_concurrently():
+            with Worker() as claim_db:
+                claim_barrier.wait(timeout=10)
+                capability = claim_worker_maintenance_scope(
+                    claim_db, worker_id=worker_id,
+                    after_workspace_id=workspace_a_id[:-1], lease_seconds=120,
+                )
+                claim_db.commit()
+                return capability
+
+        # Without the worker-keyed advisory lock, SELECT ... SKIP LOCKED lets
+        # the second transaction skip workspace A and claim workspace B.
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            claim_results = list(executor.map(
+                lambda _index: claim_maintenance_concurrently(), range(2),
+            ))
+        claimed_capabilities = [item for item in claim_results if item is not None]
+        assert len(claimed_capabilities) == 1, (
+            "Concurrent claims with one worker identity acquired multiple "
+            "workspace maintenance capabilities"
+        )
+        workspace_capability = claimed_capabilities[0]
+        assert workspace_capability.workspace_id == workspace_a_id
+
+        # The same worker identity must not hold a second active workspace
+        # capability, even if another runner process uses the same worker_id.
+        with Worker() as duplicate_claim_db:
+            duplicate_capability = claim_worker_maintenance_scope(
+                duplicate_claim_db,
+                worker_id=worker_id,
+                after_workspace_id=workspace_a_id[:-1],
+                lease_seconds=120,
             )
-            assert workspace_capability is not None
-            assert workspace_capability.workspace_id == workspace_a_id
-            scope_claim_db.commit()
+            assert duplicate_capability is None, (
+                "One worker identity acquired active maintenance capabilities "
+                "for multiple workspaces"
+            )
+            duplicate_claim_db.commit()
+
+        # A distinct worker identity can still claim a different workspace.
+        with Worker() as independent_claim_db:
+            independent_capability = claim_worker_maintenance_scope(
+                independent_claim_db,
+                worker_id=f"{worker_id}-independent",
+                after_workspace_id=workspace_a_id,
+                lease_seconds=120,
+            )
+            assert independent_capability is not None
+            assert independent_capability.workspace_id == workspace_b_id
+            independent_claim_db.commit()
+
+        independent_factory = scoped_worker_workspace_session_factory(
+            independent_capability, Worker,
+        )
+        with independent_factory() as db:
+            assert db.execute(
+                text("SELECT id FROM public.workspaces")
+            ).scalars().all() == [workspace_b_id]
+            assert db.execute(
+                text("SELECT agency_os_private.release_worker_maintenance_scope()")
+            ).scalar_one() is True
+            db.commit()
 
         workspace_factory = scoped_worker_workspace_session_factory(
             workspace_capability, Worker,
