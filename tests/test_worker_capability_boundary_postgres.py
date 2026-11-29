@@ -56,7 +56,9 @@ def _next_workspace_fixture_ids(db):
     Workspace IDs are varchar(36), not UUID-typed: other tests intentionally
     use readable IDs such as cap-ws-*. The maintenance allocator scans the
     global lexical ID order, so these fixtures reserve the next two adjacent
-    fixed-width values after the current maximum.
+    fixed-width values after the current maximum. Use the lowercase base-36
+    alphabet: incrementing arbitrary printable ASCII can move backwards under
+    the database's en_US collation (for example, ':' sorts before '9').
     """
     db.execute(text("LOCK TABLE public.workspaces IN SHARE ROW EXCLUSIVE MODE"))
     last_id = db.execute(
@@ -74,16 +76,26 @@ def _next_workspace_fixture_ids(db):
         )
         first, second = prefix + "0", prefix + "1"
     else:
+        alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+
         def successor(value):
             chars = list(value)
             for index in range(len(chars) - 1, -1, -1):
-                codepoint = ord(chars[index])
-                if 33 <= codepoint < 126:
-                    chars[index] = chr(codepoint + 1)
+                current = chars[index]
+                if current not in alphabet:
+                    raise AssertionError(
+                        "Maximum workspace ID contains a character outside "
+                        "the lowercase base-36 fixture alphabet"
+                    )
+                digit = alphabet.index(current)
+                if digit < len(alphabet) - 1:
+                    chars[index] = alphabet[digit + 1]
                     for reset_index in range(index + 1, len(chars)):
-                        chars[reset_index] = "!"
+                        chars[reset_index] = "0"
                     return "".join(chars)
-            raise AssertionError("No printable workspace ID remains after the current maximum")
+            raise AssertionError(
+                "No lowercase base-36 workspace ID remains after the current maximum"
+            )
 
         first = successor(previous)
         second = successor(first)
