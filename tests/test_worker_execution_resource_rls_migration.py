@@ -109,6 +109,17 @@ def test_machine_identity_and_session_policies_use_the_authenticated_identity():
     assert "s.machine_identity_id = nullif(" in source
 
 
+def test_tool_invocations_require_matching_execution_identity_and_session():
+    migration = _migration()
+    predicate = migration.worker_workspace_predicate("tool_invocations")
+    assert "e.machine_session_id = tool_invocations.session_id" in predicate
+    assert "mi.id = tool_invocations.machine_identity_id" in predicate
+    assert "mi.subject_id = e.agent_id" in predicate
+    source = MIGRATION_PATH.read_text()
+    assert "tool_invocations.machine_identity_id = nullif(" in source
+    assert "s.machine_identity_id = nullif(" in source
+
+
 def test_execution_only_outbox_and_workspace_capabilities_stay_separate():
     migration = _migration()
     outbox = migration.worker_workspace_predicate("outbox_events")
