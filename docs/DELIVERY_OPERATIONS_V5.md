@@ -43,6 +43,15 @@ The read-only operations inbox aggregates:
 
 It does not approve requests, retry work or reassign tasks. Those actions remain explicit operations with their own authorization and audit path.
 
+### Contract-backed onboarding and delivery activation
+- Onboarding can be created only from a recorded executed contract; duplicate onboarding for the same contract/workspace is rejected.
+- The initial checklist records client contacts, discovery acceptance, security/privacy, access prerequisites, delivery planning and kickoff.
+- Checklist completion evidence is sanitized before persistence; high-confidence PII is redacted and detected secrets are rejected. Waivers require active Founder Authority and a reason.
+- Submission requires all required checklist items completed or explicitly waived and creates a single-use Founder approval request for delivery activation.
+- Activation consumes the approved action in the same transaction that creates the initial planned project and marks onboarding active. Rejection returns onboarding to preparation.
+- Checklist changes, submission, rejection and activation persist audit/outbox events transactionally. The events do not send client notifications; no onboarding-specific notification handler is registered.
+- This is an internal contract-to-project handoff. Post-activation client lifecycle, formal handover to support and client-facing communications remain incomplete.
+
 ### Client support and manual escalation
 - Support cases are workspace-scoped and require a recorded executed contract; optional project/task links are validated against the same workspace and client.
 - Response deadlines are snapshotted from the executed contract's `support_response_hours` term and calculated in elapsed hours. No business-hours calendar or resolution-time SLA is inferred.
@@ -107,7 +116,7 @@ Mutations write an outbox record in the same transaction as the business change.
 - Full frontend workflows for playbooks, time entry, costs and scope-change authoring; this release adds the exception/performance overview page and APIs.
 - Support business-hours calendars, automated SLA escalation, approved notification delivery and provider-verified first-response evidence.
 - Live email/telephony integrations, consent enforcement, webhook verification and provider reconciliation.
-- QA acceptance metrics, client lifecycle/handover workflow and complete finance ledger.
+- QA acceptance metrics, post-activation client lifecycle and formal handover to support, plus complete finance ledger.
 - Production monitoring, backup/restore drills and security review.
 
 The bundle is a stronger development foundation, not a production-ready autonomous business OS.
