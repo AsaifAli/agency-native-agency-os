@@ -1,6 +1,6 @@
 """Lifecycle tests for the isolated audit-checkpoint process wrapper."""
 
-import signal
+from threading import Event
 
 import pytest
 
@@ -32,7 +32,7 @@ class FakeSignals:
 
 def test_process_runs_checkpoint_consumer_and_closes_database(monkeypatch):
     database = FakeDatabase()
-    stop_event = object()
+    stop_event = Event()
     calls = []
 
     def run_worker(**kwargs):
@@ -69,7 +69,7 @@ def test_process_closes_database_when_consumer_raises(monkeypatch):
 
     with pytest.raises(RuntimeError, match="synthetic worker failure"):
         process_module.run_checkpoint_process(
-            stop_event=object(),
+            stop_event=Event(),
             worker_id="checkpoint-worker-test",
             database=database,
             signer=object(),
@@ -96,7 +96,7 @@ def test_process_refuses_database_without_close_lifecycle(monkeypatch):
 
     with pytest.raises(TypeError, match="close"):
         process_module.run_checkpoint_process(
-            stop_event=object(),
+            stop_event=Event(),
             worker_id="checkpoint-worker-test",
             database=UnmanagedDatabase(),
             signer=object(),
@@ -146,7 +146,7 @@ def test_signal_registration_failure_restores_already_installed_handler():
 
     with pytest.raises(RuntimeError, match="signal registration failed"):
         with process_module.checkpoint_signal_handlers(
-            object(), signal_module=signals
+            Event(), signal_module=signals
         ):
             pytest.fail("worker must not start after partial signal registration")
 
