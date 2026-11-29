@@ -164,6 +164,11 @@ def upgrade() -> None:
         DECLARE
             actor_id text;
         BEGIN
+            IF TG_OP = 'DELETE' THEN
+                RAISE EXCEPTION 'qualification assessments are append-only'
+                    USING ERRCODE = '23514';
+            END IF;
+
             IF ROW(
                 NEW.org_id, NEW.workspace_id, NEW.lead_id, NEW.score,
                 NEW.confidence_score, NEW.recommendation, NEW.score_components,
