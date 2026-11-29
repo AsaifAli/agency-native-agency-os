@@ -107,13 +107,13 @@ def test_checkpoint_login_has_no_direct_table_privileges():
 
                 privileges = connection.execute(text("""
                     SELECT
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'SELECT') AS can_select,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'INSERT') AS can_insert,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'UPDATE') AS can_update,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'DELETE') AS can_delete,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'TRUNCATE') AS can_truncate,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'REFERENCES') AS can_reference,
-                        pg_catalog.has_table_privilege(current_user, :table_oid, 'TRIGGER') AS can_trigger
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'SELECT') AS can_select,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'INSERT') AS can_insert,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'UPDATE') AS can_update,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'DELETE') AS can_delete,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'TRUNCATE') AS can_truncate,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'REFERENCES') AS can_reference,
+                        pg_catalog.has_table_privilege(current_user, :table_name, 'TRIGGER') AS can_trigger
                 """), {"table_oid": table}).mappings().one()
 
                 assert not any(privileges.values()), (
