@@ -1,43 +1,57 @@
 # Shared user identity directory — privacy and access review
 
 **Review date:** 2026-11-29  
-**Scope:** PostgreSQL `public.users`, API and worker database roles, OIDC account linking, authenticated identity response, and founder-controlled workspace grants.  
-**Status:** Reviewed; defense-in-depth improvement remains open. This is not a compliance assessment.
+**Status:** Implemented and CI-verified on `main`; residual targeted-probing risk remains. This is not a compliance assessment.
 
-## Data and access boundary
+## Scope and data classification
 
-The shared `users` table contains the internal identity fields `id`, `email`, `display_name`, `active`, `oidc_issuer`, and `oidc_subject`. It is intentionally not a client/workspace-owned business table: a single provisioned user may hold memberships in more than one organization.
+The shared PostgreSQL `public.users` table contains internal identity fields: `id`, `email`, `display_name`, `active`, `oidc_issuer`, and `oidc_subject`. It is intentionally not a client/workspace-owned business table because one provisioned person may hold memberships in more than one organization. Authentication must resolve the human identity before human RLS context can be established.
 
-The migration `b2c3d4e5f6a7_restrict_user_identity_mutations` establishes the following PostgreSQL privileges:
+## Database privilege boundary
 
-| Principal | SELECT | INSERT | UPDATE | DELETE |
-|---|---:|---:|---:|---:|
-| `agency_os_app` | Yes, table-wide | No | Only `oidc_issuer`, `oidc_subject` | No |
-| `agency_os_worker` | No | No | No | No |
-| `PUBLIC` | No | No | No | No |
+The migration `b2c3d4e5f6a7_restrict_user_identity_mutations` originally allowed API SELECT and column-level OIDC binding updates. The follow-up migration `a7d9c2e4f610_restrict_user_identity_reads` removes those broad privileges and exposes only narrow database functions.
 
-PostgreSQL CI tests verify these grants and verify that the API cannot change email, display name, activation state, or identity primary key. The downgrade deliberately refuses to restore broader mutation privileges.
+| Principal | Direct SELECT | INSERT | UPDATE | DELETE | Identity functions |
+|---|---:|---:|---:|---:|---|
+| `agency_os_app` | No | No | No | No | EXECUTE on five exact functions |
+| `agency_os_worker` | No | No | No | No | No EXECUTE |
+| `PUBLIC` | No | No | No | No | No EXECUTE |
 
-## Application access paths reviewed
+The five API functions are:
 
-- OIDC linking resolves a pre-provisioned identity by exact issuer/subject or exact verified email. It does not create users or memberships automatically. It establishes the human RLS context before querying memberships.
-- `GET /v1/auth/me` returns only the authenticated user's own identity fields and their organization membership IDs/roles. It does not return a global user directory.
-- The development token endpoint is disabled when `APP_ENV=production` or development auth is disabled.
-- Workspace-grant creation requires explicit Founder Authority, a single-use approved permission-change action, an active target user, and an active membership in the same organization. A non-member target receives a uniform not-found response.
-- The worker database role cannot read the shared identity directory.
+1. `lookup_user_by_email(text)` — exact normalized email match, one row maximum.
+2. `lookup_active_user_by_id(text)` — exact active-user ID match, one row maximum.
+3. `lookup_user_by_oidc_subject(text, text)` — exact issuer/subject match, one row maximum.
+4. `lock_user_by_email(text)` — exact email match with a row lock for safe OIDC linking.
+5. `bind_user_oidc_identity(text, text, text)` — atomic update of an active, currently unbound identity; returns a boolean and cannot change email, display name, activation state or primary key.
 
-## Residual risk
+All five are `SECURITY DEFINER`, owned by `agency_os_migrator`, pin `pg_catalog` first in `search_path`, and schema-qualify the `public.users` relation. The migration revokes table privileges from the API, worker and PUBLIC, and revokes the historical OIDC column-update grants. The downgrade refuses to restore broad identity reads.
 
-The API role still has table-wide `SELECT` on `public.users`. The reviewed application routes use exact identity lookups and do not expose a user-list endpoint, but the database privilege itself does not prevent a compromised API credential, SQL injection, or a future unsafe query from enumerating the shared identity directory. The table is not protected by tenant RLS because authentication must resolve a user before a human RLS identity exists.
+## Application access paths
 
-This is a defense-in-depth gap, not evidence of a currently observed unauthenticated user-enumeration route.
+- API authentication resolves the caller through the exact email or active-ID functions. Browser-session and development-token paths preserve active-user checks.
+- OIDC linking resolves by exact issuer/subject or locks the exact pre-provisioned email match. Binding is performed by the database function; the API role has no direct UPDATE privilege.
+- Workspace-grant creation resolves the active target by exact ID and still relies on the protected grant operation's authorization checks.
+- `GET /v1/auth/me` returns only the authenticated user's own identity fields and membership IDs/roles. There is no global user-list endpoint.
+- The development token endpoint remains disabled in production.
+- The worker database role cannot read `public.users` or execute any of the identity functions.
 
-## Recommended hardening
+## Verification evidence
 
-1. Replace API table-wide `SELECT` with narrowly scoped, audited identity lookup functions (for example, exact OIDC subject lookup, exact verified-email linking lookup, current-user lookup, and active same-org member existence check).
-2. Implement each function as a carefully reviewed `SECURITY DEFINER` routine with `pg_catalog` first in a pinned `search_path`, strict input validation, narrow returned columns, and no wildcard/list operation.
-3. Revoke table-wide API `SELECT`; grant only `EXECUTE` on the required functions. Keep user creation, deactivation, and primary identity changes on the trusted provisioning path.
-4. Add PostgreSQL integration tests proving each lookup returns only the exact requested identity, cross-org/non-member checks disclose no identity details, the API cannot run arbitrary `SELECT` on `users`, and the worker remains unable to access the table.
-5. Verify SQLAlchemy identity loading and OIDC concurrency behavior against PostgreSQL before release.
+GitHub Actions run [46250384521](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/46250384521) completed successfully on commit `10891a0ace6ac664e14a98f2ed99e30da07718f6`:
 
-Do not apply this privilege cutover until all call sites have been migrated and the complete PostgreSQL test suite passes. No database privileges or production data were changed as part of this review.
+- 740 backend and PostgreSQL integration tests passed.
+- PostgreSQL 16 disposable-database migration graph validation and full upgrade passed.
+- PostgreSQL privilege tests verify direct API SELECT/UPDATE denial, exact lookup function execution, worker denial, successful OIDC binding, refusal to rebind, and preservation of primary identity fields.
+- OIDC integration tests exercise the function-backed lookup and binding path with human RLS context.
+- Frontend type-check/production build, Python compilation and hardened API/worker image verification passed.
+
+This evidence is CI-only. No production database privileges or user records were changed.
+
+## Residual risk and next controls
+
+The API role can call the exact email lookup function with a candidate address. This is substantially narrower than table-wide SELECT and does not permit bulk directory queries, but a compromised API process could still probe candidate email addresses. The function is not a per-human tenant boundary; it is a pre-authentication identity resolver.
+
+Further defense-in-depth work may include stronger per-source rate limiting and audit for identity resolution, generic external error behavior, and review of every future pre-auth identity path. Do not add a global user-list function or grant table-wide SELECT to simplify application queries.
+
+The shared identity table remains outside tenant RLS by design. This review does not establish compliance, live identity-provider security, or production readiness.
