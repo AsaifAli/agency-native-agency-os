@@ -573,3 +573,30 @@ def test_signature_verification_distinguishes_key_registry_outage():
             signed_record(), FakeVerifier(b"unit-test-only-secret"),
             key_registry=UnavailableRegistry(),
         )
+
+
+def test_signature_verifier_is_bound_to_registry_public_key_fingerprint():
+    from app.audit_checkpoints import TrustedCheckpointKey, verify_checkpoint_signature
+
+    record = signed_record()
+
+    class Registry:
+        def __init__(self, fingerprint):
+            self.fingerprint = fingerprint
+
+        def resolve(self, key_id):
+            return TrustedCheckpointKey(
+                key_id=key_id,
+                signature_algorithm="test-hmac-sha256",
+                public_key_fingerprint=self.fingerprint,
+                status="active",
+                valid_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            )
+
+    verifier = FakeVerifier(b"unit-test-only-secret")
+    assert verify_checkpoint_signature(
+        record, verifier, key_registry=Registry("b" * 64)
+    ) is True
+    assert verify_checkpoint_signature(
+        record, verifier, key_registry=Registry("c" * 64)
+    ) is False
