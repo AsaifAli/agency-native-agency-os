@@ -36,17 +36,27 @@ def issue_machine_credential() -> tuple[str, str, str]:
     secret = secrets.token_urlsafe(32)
     return secret, _token_digest(secret), TOKEN_PREFIX + secret[:8]
 
-def _require_enabled_agent_subject(db: Session, identity: MachineIdentity) -> None:
-    """Reject credentials whose bound Agent definition has been disabled."""
+def _require_enabled_agent_subject(
+    db: Session, identity: MachineIdentity, *, lock: bool = False
+) -> None:
+    """Reject credentials bound to a disabled Agent.
+
+    Initial bearer authentication performs a read-only check. Authoritative
+    session/tool transactions request the row lock after locking the identity,
+    preserving the lifecycle lock order.
+    """
     if identity.subject_type != "agent":
         return
     from app.models import Agent
 
-    agent = db.query(Agent).filter_by(
+    query = db.query(Agent).filter_by(
         id=identity.subject_id,
         org_id=identity.org_id,
         workspace_id=identity.workspace_id,
-    ).with_for_update().first()
+    )
+    if lock:
+        query = query.with_for_update()
+    agent = query.first()
     if agent is None or not agent.enabled:
         raise HTTPException(401, "Agent machine identity is no longer active")
 
@@ -103,7 +113,7 @@ def _lock_active_identity(db: Session, principal: MachinePrincipal) -> MachineId
     ).with_for_update().first()
     if identity is None or identity.revoked_at is not None or _as_utc(identity.expires_at) <= _utcnow():
         raise HTTPException(401, "Machine credential is no longer active")
-    _require_enabled_agent_subject(db, identity)
+    _require_enabled_agent_subject(db, identity, lock=True)
     return identity
 
 def create_agent_session(db: Session, principal: MachinePrincipal, *, purpose: str, data_class: str, ttl_seconds: int) -> AgentSession:
