@@ -7,3 +7,21 @@ def test_alembic_migration_graph_has_one_head():
     script = ScriptDirectory.from_config(config)
 
     assert len(script.get_heads()) == 1
+
+
+def test_workspace_rls_release_runs_after_merged_application_schema():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    # The RLS restoration creates policies referencing tables contributed by
+    # the artifact, workspace-learning, and audit-chain branches. It must run
+    # after their merge, not on the earlier artifact-only ancestry.
+    rls_release = script.get_revision("ab1c2d3e4f56")
+    release_boundary = script.get_revision("ab2c3d4e5f67")
+    schema_merge = script.get_revision("c1d2e3f4a5b6")
+
+    assert rls_release.down_revision == "c1d2e3f4a5b6"
+    assert release_boundary.down_revision == "ab1c2d3e4f56"
+    assert set(schema_merge.down_revision) == {
+        "b0c1d2e3f4a5", "b1c2d3e4f5a6", "d0a1b2c3d4e5",
+    }
