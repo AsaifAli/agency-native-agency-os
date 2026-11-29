@@ -22,6 +22,19 @@ class CallSession(Base):
         CheckConstraint("direction IN ('inbound','outbound')", name="ck_call_direction"),
         CheckConstraint("status IN ('planned','queued','ringing','in_progress','completed','failed','cancelled')", name="ck_call_status"),
         CheckConstraint("duration_seconds IS NULL OR duration_seconds >= 0", name="ck_call_duration_nonnegative"),
+        CheckConstraint(
+            "recording_consent IN ('not_requested','granted','declined','withdrawn')",
+            name="ck_call_recording_consent_status",
+        ),
+        CheckConstraint(
+            "(recording_consent = 'not_requested' AND recording_consent_source IS NULL "
+            "AND recording_consent_evidence_reference IS NULL AND recording_consent_recorded_at IS NULL "
+            "AND recording_consent_recorded_by IS NULL) OR "
+            "(recording_consent IN ('granted','declined','withdrawn') AND recording_consent_source IS NOT NULL "
+            "AND recording_consent_evidence_reference IS NOT NULL AND recording_consent_recorded_at IS NOT NULL "
+            "AND recording_consent_recorded_by IS NOT NULL)",
+            name="ck_call_recording_consent_evidence",
+        ),
         UniqueConstraint("provider", "provider_call_id", name="uq_call_provider_call_id"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
@@ -38,6 +51,10 @@ class CallSession(Base):
     outcome: Mapped[str] = mapped_column(String(80), nullable=False, default="", server_default="")
     summary: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     recording_consent: Mapped[str] = mapped_column(String(20), nullable=False, default="not_requested", server_default="not_requested")
+    recording_consent_source: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    recording_consent_evidence_reference: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    recording_consent_recorded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recording_consent_recorded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     recording_object_key: Mapped[str | None] = mapped_column(String(500))
     duration_seconds: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
