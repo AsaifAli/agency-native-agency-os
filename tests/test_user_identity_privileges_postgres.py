@@ -125,6 +125,11 @@ def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
             assert connection.execute(text("""
                 SELECT id FROM agency_os_private.lookup_user_by_oidc_subject(:issuer, :subject)
             """), {"issuer": "https://auth.example.test", "subject": "synthetic-subject"}).scalar_one() == user_id
+            assert connection.execute(text("""
+                SELECT agency_os_private.bind_user_oidc_identity(
+                    :id, 'https://replacement.example.test', 'replacement-subject'
+                )
+            """), {"id": user_id}).scalar_one() is False
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT * FROM public.users WHERE id = :id"), {"id": user_id})
 
