@@ -30,6 +30,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("project_outcomes", None)
     expected.pop("outcome_measurements", None)
     expected.pop("qa_issues", None)
+    expected.pop("support_cases", None)
+    expected.pop("support_case_messages", None)
     expected.pop("orchestration_plan_delegations", None)
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
@@ -104,7 +106,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations", "qa_issues",
+        "provider_usage_observations", "qa_issues", "support_cases", "support_case_messages",
     }
     assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
 
@@ -396,3 +398,17 @@ def test_qa_issue_additive_migration_enforces_workspace_rls_and_lifecycle_guard(
     assert "enforce_qa_issue_transition" in source
     assert "passing task-linked post-fix evaluation" in source
     assert "REVOKE ALL ON TABLE public.qa_issues FROM agency_os_worker" in source
+
+
+def test_support_case_additive_migration_enforces_workspace_rls_and_restricted_writes():
+    path = PATH.with_name("f2a8c6d9e410_support_case_lifecycle.py")
+    source = path.read_text()
+    from app.db import REQUIRED_RLS_TABLES
+
+    assert {"support_cases", "support_case_messages"} <= REQUIRED_RLS_TABLES
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "REVOKE ALL ON TABLE public.support_cases FROM agency_os_worker" in source
+    assert "REVOKE UPDATE, DELETE ON TABLE public.support_case_messages FROM agency_os_app" in source
+    assert "enforce_support_case_transition" in source

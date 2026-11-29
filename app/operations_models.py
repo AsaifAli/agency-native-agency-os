@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON,
+    Boolean, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON,
     String, Text, UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -129,6 +129,13 @@ class ContractRecord(Base):
         UniqueConstraint("org_id", "workspace_id", "contract_number", name="uq_contract_number_workspace"),
         Index("ix_contract_records_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('draft','pending_approval','executed','rejected','terminated')", name="ck_contract_record_status"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_contract_records_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "id", "client_id", name="uq_contract_records_scope_client"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_contract_records_client_scope",
+        ),
         CheckConstraint("amount_minor >= 0", name="ck_contract_record_amount_nonnegative"),
     )
 
@@ -152,12 +159,32 @@ class ContractRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
-
 class ClientOnboarding(Base):
     """Internal client handoff, gated by an executed contract and delivery approval."""
     __tablename__ = "client_onboardings"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "contract_id", name="uq_onboarding_contract"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_client_onboardings_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_onboardings_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "contract_id", "client_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"],
+            ondelete="RESTRICT", name="fk_onboardings_contract_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "client_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"],
+            ondelete="RESTRICT", name="fk_onboardings_project_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "approval_id"],
+            ["approvals.org_id", "approvals.workspace_id", "approvals.id"],
+            ondelete="RESTRICT", name="fk_onboardings_approval_scope",
+        ),
         Index("ix_client_onboardings_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('preparing','pending_approval','active','paused','completed','cancelled')", name="ck_client_onboarding_status"),
         CheckConstraint("budget_minor >= 0 AND estimated_hours >= 0", name="ck_onboarding_project_plan_nonnegative"),
@@ -182,11 +209,16 @@ class ClientOnboarding(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
-
 class OnboardingChecklistItem(Base):
     __tablename__ = "onboarding_checklist_items"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "onboarding_id", "code", name="uq_onboarding_item_code"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_onboarding_checklist_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "onboarding_id"],
+            ["client_onboardings.org_id", "client_onboardings.workspace_id", "client_onboardings.id"],
+            ondelete="CASCADE", name="fk_onboarding_checklist_parent_scope",
+        ),
         Index("ix_onboarding_items_scope_status", "org_id", "workspace_id", "onboarding_id", "status"),
         CheckConstraint("status IN ('open','completed','waived')", name="ck_onboarding_item_status"),
     )
@@ -207,7 +239,6 @@ class OnboardingChecklistItem(Base):
     waived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
-
 class InvoiceRecord(Base):
     """Founder-governed invoice register; this model never issues a payment or sends an invoice."""
     __tablename__ = "invoice_records"
@@ -215,6 +246,16 @@ class InvoiceRecord(Base):
         UniqueConstraint("org_id", "workspace_id", "invoice_number", name="uq_invoice_number_workspace"),
         UniqueConstraint("org_id", "workspace_id", "external_reference", name="uq_invoice_external_reference"),
         UniqueConstraint("org_id", "workspace_id", "retainer_period_id", name="uq_invoice_retainer_period"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "contract_id", "client_id"],
+            ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"],
+            ondelete="RESTRICT", name="fk_invoice_records_contract_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id", "client_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"],
+            ondelete="RESTRICT", name="fk_invoice_records_project_client_scope",
+        ),
         Index("ix_invoice_records_scope_status", "org_id", "workspace_id", "status"),
         CheckConstraint("status IN ('draft','pending_approval','issued','partially_paid','paid','rejected','cancelled')", name="ck_invoice_record_status"),
         CheckConstraint("amount_minor > 0 AND paid_minor >= 0 AND paid_minor <= amount_minor", name="ck_invoice_amount_paid_range"),
@@ -247,7 +288,6 @@ class InvoiceRecord(Base):
     @property
     def outstanding_minor(self) -> int:
         return self.amount_minor - self.paid_minor
-
 
 class PaymentReceipt(Base):
     """Append-only evidence of funds received; it does not initiate or move money."""
@@ -370,4 +410,76 @@ class ProjectCost(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     incurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     recorded_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class SupportCase(Base):
+    """Workspace-scoped client support case; SLA response time is snapshotted from its executed contract."""
+    __tablename__ = "support_cases"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_support_cases_scope_id"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "client_id"], ["clients.org_id", "clients.workspace_id", "clients.id"], ondelete="RESTRICT", name="fk_support_cases_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "contract_id", "client_id"], ["contract_records.org_id", "contract_records.workspace_id", "contract_records.id", "contract_records.client_id"], ondelete="RESTRICT", name="fk_support_cases_contract_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "project_id", "client_id"], ["projects.org_id", "projects.workspace_id", "projects.id", "projects.client_id"], ondelete="RESTRICT", name="fk_support_cases_project_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "task_id"], ["tasks.org_id", "tasks.workspace_id", "tasks.id"], ondelete="RESTRICT", name="fk_support_cases_task_scope"),
+        Index("ix_support_cases_scope_status_priority", "org_id", "workspace_id", "status", "priority"),
+        Index("ix_support_cases_scope_response_due", "org_id", "workspace_id", "response_due_at"),
+        CheckConstraint("status IN ('open','in_progress','waiting_on_client','resolved','closed')", name="ck_support_case_status"),
+        CheckConstraint("priority IN ('low','normal','high','urgent')", name="ck_support_case_priority"),
+        CheckConstraint("response_sla_hours IS NULL OR response_sla_hours BETWEEN 1 AND 720", name="ck_support_case_sla_hours"),
+        CheckConstraint("escalation_level BETWEEN 0 AND 3", name="ck_support_case_escalation_level"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    contract_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    project_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    task_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    priority: Mapped[str] = mapped_column(String(16), default="normal", server_default="normal", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="open", server_default="open", nullable=False)
+    assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    escalation_level: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    escalation_reason: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    response_sla_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_response_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
+
+
+class SupportCaseMessage(Base):
+    """Internal note or recorded/draft client communication; never sends externally."""
+    __tablename__ = "support_case_messages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "case_id"],
+            ["support_cases.org_id", "support_cases.workspace_id", "support_cases.id"],
+            ondelete="CASCADE", name="fk_support_case_messages_case_scope",
+        ),
+        Index("ix_support_case_messages_scope_case_created", "org_id", "workspace_id", "case_id", "created_at"),
+        CheckConstraint("kind IN ('internal_note','client_inbound','outbound_draft','outbound_sent')", name="ck_support_case_message_kind"),
+        CheckConstraint("delivery_status IN ('recorded','draft')", name="ck_support_case_message_delivery_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    case_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    delivery_status: Mapped[str] = mapped_column(String(16), default="recorded", server_default="recorded", nullable=False)
+    external_reference: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)

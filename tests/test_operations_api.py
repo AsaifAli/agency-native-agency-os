@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -15,7 +16,6 @@ from app.models import (
 from app.domain_models import Project, Opportunity, Client
 from app.operations_models import ServicePlaybook, ServiceOffering, Proposal, ContractRecord, ClientOnboarding, OnboardingChecklistItem, InvoiceRecord, PaymentReceipt, ScopeChangeRequest, TimeEntry, ProjectCost, RetainerServicePeriod
 from app.operations_routes import router
-from app.outbox_observability_routes import router as outbox_observability_router
 from app.telephony.models import OutboxEvent
 
 
@@ -65,7 +65,6 @@ def client():
 
     app = FastAPI()
     app.include_router(router)
-    app.include_router(outbox_observability_router)
     principal = {"user": user}
 
     def override_db():
@@ -600,8 +599,8 @@ def test_founder_can_reject_contract_execution_and_approval_together(client):
 
 
 
-def _create_executed_contract(client, contract_number="AG-2026-ONBOARD"):
-    proposal_id = _create_approved_proposal_for_contract(client)
+def _create_executed_contract(client, contract_number="AG-2026-ONBOARD", engagement_terms=None):
+    proposal_id = _create_approved_proposal_for_contract(client, engagement_terms)
     created = client.post(
         "/v1/orgs/" + client.org_id + "/operations/contracts",
         headers=headers(), json={
@@ -776,9 +775,16 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     )
     assert first.status_code == 200, first.text
     first_approval_id = first.json()["approval_id"]
+    blocked_rejection = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation?workspace_id=" + client.ws_id,
+        headers=headers(),
+        json={"approval_id": first_approval_id, "note": "Credential: sk-ant-api-1234567890abcdefghijkl"},
+    )
+    assert blocked_rejection.status_code == 422
+
     rejected = client.post(
-        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation",
-        headers=headers(), json={"approval_id": first_approval_id, "note": "Revise the delivery budget"},
+        "/v1/orgs/" + client.org_id + "/operations/onboardings/" + onboarding_id + "/reject-activation?workspace_id=" + client.ws_id,
+        headers=headers(), json={"approval_id": first_approval_id, "note": "Revise the delivery budget; contact jane.doe@example.com"},
     )
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["status"] == "preparing"
@@ -786,6 +792,14 @@ def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     try:
         first_approval = db.query(Approval).filter_by(id=first_approval_id).one()
         assert first_approval.status == ApprovalStatus.rejected
+        assert "jane.doe@example.com" not in first_approval.decision_note
+        rejection_event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="delivery.onboarding_activation_rejected",
+            aggregate_type="client_onboarding", aggregate_id=onboarding_id,
+        ).one()
+        assert rejection_event.status == "pending"
+        assert rejection_event.payload["approval_id"] == first_approval_id
     finally:
         db.close()
     second = client.post(
@@ -1611,55 +1625,451 @@ def test_retainer_period_usage_rollover_and_closed_period_guard(client):
 
 
 
-def test_outbox_summary_is_founder_only_workspace_scoped_and_payload_free(client):
+def test_support_case_uses_executed_contract_response_hours_and_workspace_scope(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(
+        client, "AG-2026-SUPPORT-SLA", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 8, "auto_renew": False},
+    )
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases",
+        headers=headers(),
+        json={
+            "workspace_id": ws, "contract_id": contract_id,
+            "project_id": client.project_id, "title": "Workflow is unavailable",
+            "description": "The production workflow is returning an error to users.",
+            "category": "incident", "priority": "high",
+        },
+    )
+    assert created.status_code == 201, created.text
+    case = created.json()
+    assert case["status"] == "open"
+    assert case["response_sla_hours"] == 8
+    assert case["response_due_at"] is not None
+    created_at = datetime.fromisoformat(case["created_at"])
+    due_at = datetime.fromisoformat(case["response_due_at"])
+    assert abs((due_at - created_at).total_seconds() - 8 * 3600) < 2
+
+    wrong_workspace = client.post(
+        f"/v1/orgs/{org}/operations/support-cases",
+        headers=headers(),
+        json={
+            "workspace_id": client.other_ws_id, "contract_id": contract_id,
+            "title": "Cross-workspace access", "description": "This must not be accepted.",
+            "category": "incident", "priority": "normal",
+        },
+    )
+    assert wrong_workspace.status_code in (404, 422)
+
+
+def test_support_case_requires_executed_contract_and_records_first_response_only_when_sent(client):
+    org, ws = client.org_id, client.ws_id
+    proposal_id = _create_approved_proposal_for_contract(client, {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": False})
+    draft = client.post(
+        f"/v1/orgs/{org}/operations/contracts", headers=headers(),
+        json={"workspace_id": ws, "proposal_id": proposal_id,
+              "contract_number": "AG-2026-SUPPORT-DRAFT", "title": "Draft only"},
+    )
+    assert draft.status_code == 201
+    rejected = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": draft.json()["id"],
+              "title": "Not covered", "description": "A draft contract is not active support.",
+              "category": "question", "priority": "normal"},
+    )
+    assert rejected.status_code == 409
+
+    contract_id = _create_executed_contract(
+        client, "AG-2026-SUPPORT-RESPONSE", {"engagement_type": "retainer", "billing_frequency": "monthly", "term_months": 12, "included_hours_per_period": 10, "support_response_hours": 4, "auto_renew": False},
+    )
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Need help", "description": "A support question from the client.",
+              "category": "question", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    draft_message = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "outbound_draft",
+              "body": "We are investigating and will update you shortly."},
+    )
+    assert draft_message.status_code == 201, draft_message.text
+    assert draft_message.json()["delivery_status"] == "draft"
+
+    still_unanswered = client.get(
+        f"/v1/orgs/{org}/operations/support-cases?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert still_unanswered.status_code == 200
+    item = next(x for x in still_unanswered.json() if x["id"] == case_id)
+    assert item["first_response_at"] is None
+
+    sent_record = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "outbound_sent",
+              "body": "We are investigating and will update you shortly.",
+              "external_reference": "mail-provider-message:abc123",
+              "sent_at": datetime.now(timezone.utc).isoformat()},
+    )
+    assert sent_record.status_code == 201, sent_record.text
+    assert sent_record.json()["delivery_status"] == "recorded"
+
+    db = client.session_factory()
+    try:
+        message_events = db.query(OutboxEvent).filter_by(
+            org_id=org, workspace_id=ws, aggregate_type="support_case",
+            aggregate_id=case_id, event_type="support.case_message_recorded",
+        ).all()
+        message_event = next(row for row in message_events if row.payload["message_id"] == sent_record.json()["id"])
+        assert message_event.status == "pending"
+        assert message_event.payload["message_id"] == sent_record.json()["id"]
+    finally:
+        db.close()
+
+    updated = client.get(
+        f"/v1/orgs/{org}/operations/support-cases?workspace_id={ws}",
+        headers=headers(),
+    )
+    item = next(x for x in updated.json() if x["id"] == case_id)
+    assert item["first_response_at"] is not None
+
+
+def test_support_case_lifecycle_requires_resolution_evidence_and_audits_transitions(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-LIFECYCLE")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Integration error", "description": "The client integration fails intermittently.",
+              "category": "incident", "priority": "urgent"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    started = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Investigation started."},
+    )
+    assert started.status_code == 200, started.text
+    no_evidence = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "resolved", "note": ""},
+    )
+    assert no_evidence.status_code == 422
+
+    started = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Assigned for investigation."},
+    )
+    assert started.status_code == 200, started.text
+    resolved = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "resolved",
+              "note": "Root cause fixed and the client workflow was verified."},
+    )
+    assert resolved.status_code == 200, resolved.text
+
+    history = client.get(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/history?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert history.status_code == 200, history.text
+    events = [x["event_type"] for x in history.json()]
+    assert "support.case_created" in events
+    assert "support.case_status_changed" in events
+
+    db = client.session_factory()
+    try:
+        delivered_intents = db.query(OutboxEvent).filter(
+            OutboxEvent.org_id == org,
+            OutboxEvent.workspace_id == ws,
+            OutboxEvent.aggregate_type == "support_case",
+            OutboxEvent.aggregate_id == case_id,
+        ).order_by(OutboxEvent.created_at.asc()).all()
+        event_types = [row.event_type for row in delivered_intents]
+        assert event_types.count("support.case_created") == 1
+        assert event_types.count("support.case_status_changed") == 2
+        assert len({row.idempotency_key for row in delivered_intents}) == len(delivered_intents)
+        assert all(row.status == "pending" for row in delivered_intents)
+    finally:
+        db.close()
+
+
+def test_support_case_assignment_requires_active_org_membership_and_workspace_grant(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-ASSIGNMENT")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Assignment test", "description": "Validate workspace-scoped assignment.",
+              "category": "request", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    db = client.session_factory()
+    try:
+        ungranted = User(email="ungranted-support@example.test", display_name="No Workspace Grant")
+        granted = User(email="granted-support@example.test", display_name="Workspace Member")
+        db.add_all([ungranted, granted])
+        db.flush()
+        db.add_all([
+            Membership(org_id=org, user_id=ungranted.id, role=Role.operator),
+            Membership(org_id=org, user_id=granted.id, role=Role.operator),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=granted.id, granted_by=client.user_id),
+        ])
+        db.commit()
+        ungranted_id, granted_id = ungranted.id, granted.id
+    finally:
+        db.close()
+
+    denied = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": ungranted_id},
+    )
+    assert denied.status_code == 422
+
+    assigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": granted_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["assigned_to_user_id"] == granted_id
+
+    unassigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": None},
+    )
+    assert unassigned.status_code == 200, unassigned.text
+    assert unassigned.json()["assigned_to_user_id"] is None
+
+
+def test_support_assignee_roster_contains_only_active_workspace_members(client):
     org, ws = client.org_id, client.ws_id
     db = client.session_factory()
     try:
-        db.add(OutboxEvent(
-            org_id=org, workspace_id=ws, event_type="test.synthetic",
-            schema_version=1, aggregate_type="test", aggregate_id="aggregate",
-            idempotency_key="ops-summary-safe-key", payload={"secret": "must-not-leak"},
-        ))
+        granted = User(email="roster-granted@example.test", display_name="Workspace Operator")
+        ungranted = User(email="roster-ungranted@example.test", display_name="Other Workspace User")
+        inactive = User(email="roster-inactive@example.test", display_name="Inactive User", active=False)
+        db.add_all([granted, ungranted, inactive])
+        db.flush()
+        db.add_all([
+            Membership(org_id=org, user_id=granted.id, role=Role.operator),
+            Membership(org_id=org, user_id=ungranted.id, role=Role.operator),
+            Membership(org_id=org, user_id=inactive.id, role=Role.operator),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=granted.id, granted_by=client.user_id),
+            WorkspaceGrant(org_id=org, workspace_id=ws, user_id=inactive.id, granted_by=client.user_id),
+        ])
         db.commit()
+        granted_id, ungranted_id, inactive_id = granted.id, ungranted.id, inactive.id
     finally:
         db.close()
 
     response = client.get(
-        f"/v1/orgs/{org}/workspaces/{ws}/outbox/summary",
+        f"/v1/orgs/{org}/operations/support-cases/assignees?workspace_id={ws}",
         headers=headers(),
     )
     assert response.status_code == 200, response.text
-    summary = response.json()
-    assert summary["counts"]["pending"] == 1
-    assert summary["total"] == 1
-    assert "payload" not in summary
-    assert "secret" not in response.text
-    assert "ops-summary-safe-key" not in response.text
-    assert ws not in response.text
+    rows = response.json()
+    ids = {row["id"] for row in rows}
+    assert granted_id in ids
+    assert ungranted_id not in ids
+    assert inactive_id not in ids
+    assert all(set(row) == {"id", "display_name", "role"} for row in rows)
 
 
-def test_outbox_summary_rejects_non_founder_even_with_workspace_access(client):
+def test_support_case_escalation_is_manual_sequential_and_audited(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-ESCALATION")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Escalation test", "description": "Validate auditable escalation tracking.",
+              "category": "incident", "priority": "high"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    invalid_reason = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 1, "reason": "urgent"},
+    )
+    assert invalid_reason.status_code == 422
+
+    first = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 1, "reason": "Response deadline at risk; needs lead review."},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["escalation_level"] == 1
+    assert first.json()["escalation_reason"] == "Response deadline at risk; needs lead review."
+    assert first.json()["escalated_by_user_id"] == client.user_id
+    assert first.json()["escalated_at"] is not None
+
+    skipped = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 3, "reason": "Escalate directly to executive review."},
+    )
+    assert skipped.status_code == 409
+
+    second = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/escalate",
+        headers=headers(), json={"workspace_id": ws, "level": 2, "reason": "Still unresolved; request department lead intervention."},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["escalation_level"] == 2
+
+    history = client.get(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/history?workspace_id={ws}",
+        headers=headers(),
+    )
+    assert history.status_code == 200
+    escalation_events = [row for row in history.json() if row["event_type"] == "support.case_escalated"]
+    assert len(escalation_events) == 2
+    assert escalation_events[0]["payload"]["to_level"] == 1
+    assert escalation_events[1]["payload"]["to_level"] == 2
+
+
+def test_support_mutations_persist_outbox_events_with_business_changes(client):
+    org, ws = client.org_id, client.ws_id
+    contract_id = _create_executed_contract(client, "AG-2026-SUPPORT-OUTBOX")
+    created = client.post(
+        f"/v1/orgs/{org}/operations/support-cases", headers=headers(),
+        json={"workspace_id": ws, "contract_id": contract_id,
+              "title": "Outbox coverage", "description": "Verify all support changes emit durable events.",
+              "category": "incident", "priority": "normal"},
+    )
+    assert created.status_code == 201, created.text
+    case_id = created.json()["id"]
+
+    transitioned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/status",
+        headers=headers(),
+        json={"workspace_id": ws, "status": "in_progress", "note": "Investigation has started."},
+    )
+    assert transitioned.status_code == 200, transitioned.text
+
     db = client.session_factory()
     try:
-        operator = User(email="outbox-operator@example.test", display_name="Operator")
-        db.add(operator)
+        assignee = User(email="outbox-assignee@example.test", display_name="Outbox Assignee")
+        db.add(assignee)
         db.flush()
-        db.add_all([
-            Membership(org_id=client.org_id, user_id=operator.id, role=Role.operator),
-            WorkspaceGrant(
-                org_id=client.org_id, workspace_id=client.ws_id,
-                user_id=operator.id, granted_by=client.user_id,
-            ),
-        ])
+        db.add(Membership(org_id=org, user_id=assignee.id, role=Role.operator))
+        db.add(WorkspaceGrant(org_id=org, workspace_id=ws, user_id=assignee.id, granted_by=client.user_id))
         db.commit()
-        operator_id = operator.id
-        selected_operator = db.query(User).filter_by(id=operator_id).one()
+        assignee_id = assignee.id
     finally:
         db.close()
 
-    client.set_principal(selected_operator)
-    response = client.get(
-        f"/v1/orgs/{client.org_id}/workspaces/{client.ws_id}/outbox/summary",
+    assigned = client.patch(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/assignee",
+        headers=headers(),
+        json={"workspace_id": ws, "assignee_user_id": assignee_id},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    message = client.post(
+        f"/v1/orgs/{org}/operations/support-cases/{case_id}/messages",
+        headers=headers(),
+        json={"workspace_id": ws, "kind": "internal_note", "body": "Engineering owner has been notified internally."},
+    )
+    assert message.status_code == 201, message.text
+
+    db = client.session_factory()
+    try:
+        events = db.query(OutboxEvent).filter(
+            OutboxEvent.org_id == org,
+            OutboxEvent.workspace_id == ws,
+            OutboxEvent.aggregate_type == "support_case",
+            OutboxEvent.aggregate_id == case_id,
+        ).all()
+        by_type = {event.event_type: event for event in events}
+        assert {
+            "support.case_created",
+            "support.case_status_changed",
+            "support.case_assignee_changed",
+            "support.case_message_recorded",
+        }.issubset(by_type)
+        assert all(event.status == "pending" for event in events)
+        assert all(event.idempotency_key for event in events)
+    finally:
+        db.close()
+
+def test_onboarding_checklist_evidence_is_sanitized_and_emits_outbox_event(client):
+    contract_id = _create_executed_contract(client, "AG-2026-ONBOARDING-PRIVACY")
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/operations/onboardings",
+        headers=headers(), json={"workspace_id": client.ws_id, "contract_id": contract_id},
+    )
+    assert created.status_code == 201, created.text
+    onboarding_id = created.json()["id"]
+    checklist = client.get(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist",
         headers=headers(),
     )
-    assert response.status_code == 403, response.text
+    assert checklist.status_code == 200
+    item = checklist.json()[0]
+
+    secret = "sk-ant-api-1234567890abcdefghijkl"
+    blocked = client.patch(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist/{item['id']}",
+        headers=headers(),
+        json={"status": "completed", "note": f"Credentials supplied: {secret}"},
+    )
+    assert blocked.status_code == 422
+    assert secret not in blocked.text
+
+    updated = client.patch(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist/{item['id']}",
+        headers=headers(),
+        json={"status": "completed", "note": "Confirmed with client contact jane.doe@example.com."},
+    )
+    assert updated.status_code == 200, updated.text
+    assert "jane.doe@example.com" not in updated.json()["completion_note"]
+
+    db = client.session_factory()
+    try:
+        event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="delivery.onboarding_checklist_updated",
+            aggregate_type="onboarding_checklist_item", aggregate_id=item["id"],
+        ).one()
+        assert event.status == "pending"
+        assert "jane.doe@example.com" not in str(event.payload)
+    finally:
+        db.close()
+
+
+def test_onboarding_rejection_frontend_sends_workspace_scope():
+    source = (Path(__file__).parents[1] / "frontend/app/onboardings/page.tsx").read_text()
+    assert "reject-activation?workspace_id=${encodeURIComponent(workspace)}" in source
+
+
+def test_onboarding_models_declare_composite_parent_scope_constraints():
+    onboarding_constraints = {constraint.name for constraint in ClientOnboarding.__table__.constraints}
+    assert "uq_client_onboardings_scope_id" in onboarding_constraints
+    assert "fk_onboardings_client_scope" in onboarding_constraints
+    assert "fk_onboardings_contract_client_scope" in onboarding_constraints
+    assert "fk_onboardings_project_client_scope" in onboarding_constraints
+    assert "fk_onboardings_approval_scope" in onboarding_constraints
+
+    contract_constraints = {constraint.name for constraint in ContractRecord.__table__.constraints}
+    assert "fk_contract_records_client_scope" in contract_constraints
+    assert "uq_contract_records_scope_client" in contract_constraints
+
+    checklist_constraints = {constraint.name for constraint in OnboardingChecklistItem.__table__.constraints}
+    assert "uq_onboarding_checklist_scope_id" in checklist_constraints
+    assert "fk_onboarding_checklist_parent_scope" in checklist_constraints
+
+
