@@ -1251,7 +1251,12 @@ def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_st
         return httpx.Response(404)
 
     runtime = ManagedAgentsRuntime(
-        config(),
+        config(
+            claude_managed_mcp_enabled=True,
+            claude_managed_mcp_public_base_url="https://studio.example.test",
+            claude_managed_mcp_vault_id="vault_test",
+            claude_managed_mcp_enabled_tool_keys="system.health.read",
+        ),
         client_factory=lambda: httpx.Client(
             base_url="https://api.anthropic.com",
             transport=httpx.MockTransport(handler),
@@ -1262,5 +1267,6 @@ def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_st
     with pytest.raises(RuntimeNotConfiguredError, match="limited networking"):
         runtime.start(request())
 
+    assert ("GET", "/v1/agents/agent_test") in calls
     assert ("GET", "/v1/environments/env_test") in calls
     assert ("POST", "/v1/sessions") not in calls
