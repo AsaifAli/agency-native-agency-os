@@ -21,6 +21,7 @@ from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
     reserve_claude_provider_session,
+    mark_claude_provider_session_unknown,
     _provider_usage_snapshot_sha256,
 )
 
@@ -307,6 +308,52 @@ def test_successful_claude_completion_settles_linked_session_cost_from_usage_sna
 
 
 
+
+
+def test_successful_claude_completion_settles_previously_unknown_session(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-unknown-settle",
+    )
+    ctx["db"].commit()
+    mark_claude_provider_session_unknown(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        reason="Provider session outcome temporarily uncertain",
+    )
+    ctx["db"].commit()
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-unknown-settle",
+            "status": "succeeded",
+            "detail": "reconciled completion",
+            "usage": {"input_tokens": 1200, "output_tokens": 300,
+                      "list_cost_minor": 90, "currency": "USD"},
+        },
+    )
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    settlement = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).one()
+    assert reservation.status == "settled"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 90
+    assert settlement.amount_minor == 90
 
 def test_provider_usage_snapshot_hash_is_canonical():
     assert _provider_usage_snapshot_sha256({
