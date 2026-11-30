@@ -1418,16 +1418,21 @@ def test_worker_public_table_grants_are_least_privilege():
         "operational_alerts", "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
         "workspaces", "provider_usage_observations",
+        "provider_spend_policies", "provider_spend_accounts",
+        "provider_spend_reservations", "provider_spend_ledger_entries",
     }
     expected_insert = {
         "agent_sessions", "audit_events", "executions",
         "provider_usage_observations", "lead_research_drafts",
         "machine_session_credentials", "tool_invocations",
+        "provider_spend_accounts", "provider_spend_reservations",
+        "provider_spend_ledger_entries",
     }
     expected_update = {
         "agent_sessions", "delegations", "execution_attempts",
         "executions", "orchestration_plan_drafts", "outbox_events",
         "tasks", "tool_invocations",
+        "provider_spend_accounts", "provider_spend_reservations",
     }
 
     worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
