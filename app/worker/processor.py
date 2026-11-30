@@ -335,7 +335,7 @@ def process_one_execution(
             persist_external_run_id=persist_provider_run,
             request_metadata=execution.request_metadata or {},
         )
-        if runtime_name == "claude_managed_agents":
+        if execution.runtime == "claude_managed_agents":
             def reserve_claude_session_spend() -> None:
                 from app.provider_spend import reserve_claude_provider_session
 
