@@ -1,7 +1,7 @@
 # Phase 1 — Failure-Injection Acceptance Plan
 
 **Reviewed source baseline:** `main` at `0a8b8d66d1edf1aacc08bee453af5f69e5a2e642` (2026-11-30). The latest documentation-only commit is not yet backed by a reported CI check.
-**Current posture:** the synthetic PostgreSQL failure-injection cases for claim recovery, redelivery, lease fencing, concurrent claims, retry exhaustion and error sanitization are present in the current test suite. The exact current `main` CI run passed. Phase 1 remains **in progress** because operational/staging validation and the strict handler-duration/cancellation contract are not complete.
+**Current posture:** the synthetic PostgreSQL failure-injection cases for claim recovery, redelivery, lease fencing, concurrent claims, retry exhaustion and error sanitization are present in the test suite. The last verified full backend/frontend/runtime-image CI run passed on `e3e7e73e45d3c15ec4b6e198942264f115ea31d8`; documentation commit `2eecf87398ddb740b6132506ba2652122c3b3a6f` also completed its workflow successfully. No status checks are currently reported for the reviewed source baseline `0a8b8d66d1edf1aacc08bee453af5f69e5a2e642` or this document update. Phase 1 remains **in progress** because operational/staging validation and the strict handler-duration/cancellation contract are not complete.
 **Safety:** use synthetic events and the disposable PostgreSQL test database only. Never point failure-injection tests at a development, staging, or production database containing business data.
 
 ## Current CI evidence
@@ -13,7 +13,7 @@ GitHub Actions run [46305283754](https://github.com/AsaifAli/agency-native-agenc
 - Hardened API/worker runtime image verification passed.
 - Isolated PostgreSQL test-role bootstrap, Alembic graph validation, migration application to the disposable PostgreSQL database, and Python compilation passed.
 
-This is current CI evidence for the listed commit. It is not a staging/production recovery drill, a production migration rehearsal, or production-readiness approval.
+This is the last verified full-suite CI evidence for the listed commit, not a claim that the latest `main` commit has passed CI. It is not a staging/production recovery drill, a production migration rehearsal, or production-readiness approval.
 
 ## Failure-injection matrix
 
