@@ -14,12 +14,14 @@ from app.models import (
     Agent, DataClass, Organization, ProviderSpendAccount,
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
     ProviderUsageObservation, Task, User, Workspace,
+    ExecutionStatus, ExecutionAttemptStatus,
 )
-from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, recover_expired_execution_leases, start_execution
+from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, fail_execution, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
     reserve_claude_provider_session,
+    _provider_usage_snapshot_sha256,
 )
 
 
@@ -303,3 +305,75 @@ def test_successful_claude_completion_settles_linked_session_cost_from_usage_sna
     assert settlement.observation_id == observation.id
     assert settlement.source == "provider_reconciliation"
 
+
+
+
+def test_provider_usage_snapshot_hash_is_canonical():
+    assert _provider_usage_snapshot_sha256({
+        "output_tokens": 300,
+        "input_tokens": 1200,
+        "currency": "USD",
+        "list_cost_minor": 90,
+    }) == _provider_usage_snapshot_sha256({
+        "list_cost_minor": 90,
+        "currency": "USD",
+        "input_tokens": 1200,
+        "output_tokens": 300,
+    })
+
+
+def test_complete_execution_records_usage_while_worker_attempt_is_live(spend_context, monkeypatch):
+    import app.worker_service as worker_service
+
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    original = worker_service._record_provider_usage_observation
+    observed = {"called": False}
+
+    def assert_live_attempt(db, current_execution, current_attempt, usage, *, source):
+        assert current_execution.status == ExecutionStatus.running
+        assert current_attempt.status == ExecutionAttemptStatus.running
+        observed["called"] = True
+        return original(db, current_execution, current_attempt, usage, source=source)
+
+    monkeypatch.setattr(worker_service, "_record_provider_usage_observation", assert_live_attempt)
+    complete_execution(
+        ctx["db"],
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "status": "succeeded",
+            "detail": "synthetic completion",
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        },
+    )
+    assert observed["called"] is True
+
+
+def test_failed_execution_records_usage_while_worker_attempt_is_live(spend_context, monkeypatch):
+    import app.worker_service as worker_service
+
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    original = worker_service._record_provider_usage_observation
+    observed = {"called": False}
+
+    def assert_live_attempt(db, current_execution, current_attempt, usage, *, source):
+        assert current_execution.status == ExecutionStatus.running
+        assert current_attempt.status == ExecutionAttemptStatus.running
+        observed["called"] = True
+        return original(db, current_execution, current_attempt, usage, source=source)
+
+    monkeypatch.setattr(worker_service, "_record_provider_usage_observation", assert_live_attempt)
+    fail_execution(
+        ctx["db"],
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        worker_id="spend-worker",
+        error_code="SYNTHETIC_FAILURE",
+        error_message="synthetic provider failure",
+        provider_usage={"input_tokens": 10, "output_tokens": 5},
+    )
+    assert observed["called"] is True
