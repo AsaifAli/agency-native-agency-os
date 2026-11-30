@@ -1,6 +1,6 @@
 # Phase 1 — Failure-Injection Acceptance Plan
 
-**Current code baseline:** `main` at `2eecf87398ddb740b6132506ba2652122c3b3a6f` (2026-11-30).
+**Reviewed source baseline:** `main` at `0a8b8d66d1edf1aacc08bee453af5f69e5a2e642` (2026-11-30). The latest documentation-only commit is not yet backed by a reported CI check.
 **Current posture:** the synthetic PostgreSQL failure-injection cases for claim recovery, redelivery, lease fencing, concurrent claims, retry exhaustion and error sanitization are present in the current test suite. The exact current `main` CI run passed. Phase 1 remains **in progress** because operational/staging validation and the strict handler-duration/cancellation contract are not complete.
 **Safety:** use synthetic events and the disposable PostgreSQL test database only. Never point failure-injection tests at a development, staging, or production database containing business data.
 
@@ -46,12 +46,27 @@ The current suite also covers long-handler heartbeat renewal, queued-batch heart
 
 ## Remaining acceptance work
 
-1. **Duration and cancellation boundaries:** existing configured adapters have local bounds: Claude Managed Agents enforces a configured session deadline (30–3,600 seconds) and bounded HTTP request timeouts; the optional n8n webhook uses a fixed per-request timeout (1–30 seconds). The dispatcher renews leases and fences stale acknowledgements, but it does not impose a universal deadline or forcibly interrupt an arbitrary synchronous Python handler/runtime. A Python thread timeout would not safely stop provider work. Before adding adapters, define a cooperative cancellation/deadline contract, provider-side request timeouts, and behavior for ambiguous completion. Add adapter-specific timeout/late-completion tests.
+1. **Duration and cancellation boundaries:** existing configured adapters have local bounds: Claude Managed Agents enforces a configured session deadline (30–3,600 seconds) and bounded HTTP request timeouts; the optional n8n webhook uses a fixed per-request timeout (1–30 seconds). The dispatcher renews leases and fences stale acknowledgements, but it does not impose a universal deadline or forcibly interrupt an arbitrary synchronous Python handler/runtime. `ExecutionRequest` exposes a cooperative `control_check`, but no common deadline value/check; `execute_custom_tool` is a synchronous callback without a deadline/cancellation argument. The worker's independent heartbeat protects lease ownership, not execution duration. A Python thread timeout would not safely stop provider or tool work. Before adding adapters, define a cooperative cancellation/deadline contract, provider-side request timeouts, and behavior for ambiguous completion. Add adapter-specific timeout/late-completion tests.
 2. **Staging recovery drill:** exercise worker process crash/restart and expired outbox lease recovery in a controlled staging environment with synthetic data. Current evidence is disposable PostgreSQL CI, not deployed-worker evidence.
 3. **Operational visibility:** metrics exposition and internal alert reconciliation exist in code and have tests. Verify a real deployed Prometheus scrape, alert thresholds, dashboards and operational ownership. External paging/email/chat delivery is not implemented.
 4. **Dead-letter operations:** complete bounded, redacted dead-letter detail inspection and documented replay/reconciliation procedures. Do not replay by directly editing database rows.
 5. **Migration/recovery operations:** rehearse the additive migration and worker recovery against a production-like disposable copy after a verified backup; measure and document recovery objectives. No production database operation is authorized by this plan.
 6. **Handler/runtime registration gate:** keep new provider-facing handlers disabled until authorization, data classification, idempotency, bounded request/session duration, cancellation or interruption semantics, retry and ambiguous-failure behavior have been reviewed and tested. Existing opt-in n8n delivery remains limited to a minimized event envelope, fixed HTTPS destination, HMAC signature, idempotency key and bounded HTTP timeout.
+
+## Deadline/cancellation contract decision required before implementation
+
+The current runtime boundary in `app/integrations/runtime.py` is `AgentRuntime.start(ExecutionRequest)`. `ExecutionRequest.control_check` supports pause/cancel polling, but there is no shared execution deadline or deadline-check callback. The Claude adapter owns its own monotonic session deadline. The worker in `app/worker/processor.py` runs the adapter synchronously while a separate heartbeat renews the lease; it cannot safely kill a blocking adapter or custom-tool callback.
+
+The next implementation must preserve these distinctions:
+
+- Persist one OS-owned absolute UTC execution deadline (or derive it from a persisted policy and start timestamp); pass the same deadline to every attempt and adapter. Use a monotonic clock only for local elapsed-time calculations.
+- Provide a cooperative execution context/check that reports both deadline expiry and durable pause/cancel requests. Check before provider calls, before/after tool callbacks, between polling iterations, and before accepting a result.
+- Keep transport-level connect/read/write/pool timeouts bounded and no greater than the remaining execution budget. A request that outlives the overall deadline is still an ambiguous external operation until reconciled.
+- Do not convert deadline expiry into `cancelled` unless the provider confirms interruption and the session/workflow work has drained. If the deadline expires while provider state is uncertain, persist a manual-reconciliation state rather than retrying a potentially billable duplicate.
+- A synchronous tool handler must either implement a bounded provider/database call and cooperative checks, or be moved to a separately durable child execution. Do not wrap it in a thread and claim that a timeout terminated it.
+- Preserve worker lease-generation fencing. A late completion from an expired attempt must not write a result, acknowledge an outbox item, or override a newer attempt.
+
+Required tests before enabling the common contract: deadline already expired before adapter start; deadline reached between polls; transport timeout before overall deadline; provider interrupt accepted but not drained before deadline; late provider completion after lease reclaim; custom-tool callback crosses deadline; stale attempt cannot persist success; and retry/resume reconciles the same provider session without duplicate creation. Tests must assert durable execution/attempt states and audit events, not only raised exceptions.
 
 ## Release gate
 
