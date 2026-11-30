@@ -18,6 +18,7 @@ from app.models import (
     ExecutionAttempt,
     ExecutionAttemptStatus,
     ProviderUsageObservation,
+    ProviderSpendReservation,
     ExecutionStatus,
     Task,
 )
@@ -880,6 +881,36 @@ def attach_external_run_id(
         raise InvalidExecutionState("Attempt is already linked to another provider run")
 
     attempt.external_run_id = external_run_id
+
+    # Keep the OS-owned spend reservation correlated with the provider session
+    # in the same transaction as the execution-attempt link. A resumed attempt
+    # may have no reservation of its own; in that case the original session's
+    # reservation remains linked to the earlier attempt.
+    spend_reservation = None
+    if attempt.runtime == "claude_managed_agents":
+        spend_reservation = (
+            db.query(ProviderSpendReservation)
+            .filter_by(
+                org_id=execution.org_id,
+                workspace_id=execution.workspace_id,
+                execution_id=execution.id,
+                attempt_id=attempt.id,
+                provider=attempt.runtime,
+            )
+            .with_for_update()
+            .one_or_none()
+        )
+        if spend_reservation is not None:
+            if (
+                spend_reservation.provider_session_id
+                and spend_reservation.provider_session_id != external_run_id
+            ):
+                raise InvalidExecutionState(
+                    "Spend reservation is already linked to another provider session"
+                )
+            spend_reservation.provider_session_id = external_run_id
+            spend_reservation.updated_at = datetime.now(timezone.utc)
+
     record_event(
         db,
         execution.org_id,
@@ -894,6 +925,22 @@ def attach_external_run_id(
             "external_run_id": external_run_id,
         },
     )
+    if spend_reservation is not None:
+        record_event(
+            db,
+            execution.org_id,
+            None,
+            "provider_spend.session_linked",
+            "provider_spend_reservation",
+            spend_reservation.id,
+            execution.workspace_id,
+            {
+                "execution_id": execution.id,
+                "attempt_id": attempt.id,
+                "provider": attempt.runtime,
+                "provider_session_id": external_run_id,
+            },
+        )
     db.flush()
     return execution, attempt
 
