@@ -72,6 +72,7 @@ def test_requirement_traceability_uses_workspace_grants_not_org_membership():
             )
             db.add_all([requirement_a, requirement_b])
             db.commit()
+            workspace_a_id = workspace_a.id
             workspace_b_id = workspace_b.id
             project_b_id = project_b.id
 
@@ -81,6 +82,22 @@ def test_requirement_traceability_uses_workspace_grants_not_org_membership():
             db.add(ProjectRequirement(
                 org_id=org.id, workspace_id=workspace_b_id, project_id=project_b_id,
                 requirement_key="UNAUTHORIZED-WRITE", created_by_user_id=user.id,
+            ))
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+
+        # Machine principals may access their exact workspace without inheriting
+        # a human workspace grant, but must not cross into a sibling workspace.
+        with App() as db:
+            set_rls_context(
+                db, machine_org_id=org.id, machine_workspace_id=workspace_a_id,
+            )
+            assert db.query(ProjectRequirement).count() == 1
+            db.add(ProjectRequirement(
+                org_id=org.id, workspace_id=workspace_b_id, project_id=project_b_id,
+                requirement_key="MACHINE-CROSS-WORKSPACE-WRITE",
+                created_by_user_id=user.id,
             ))
             with pytest.raises(DBAPIError):
                 db.flush()
@@ -153,3 +170,49 @@ def test_forward_migration_replaces_org_policy_with_workspace_policy():
     assert "agency_os.machine_workspace_id" in source
     assert "DROP POLICY IF EXISTS tenant_isolation" in source
     assert "FORCE ROW LEVEL SECURITY" not in source
+
+
+
+def test_requirement_traceability_has_one_workspace_scoped_permissive_policy_per_table():
+    """Prevent a second permissive policy from OR-bypassing workspace isolation."""
+    from sqlalchemy import text
+
+    engine = create_engine(APP_URL, pool_pre_ping=True)
+    expected_tables = {
+        "project_requirements",
+        "project_requirement_revisions",
+        "requirement_task_links",
+        "requirement_qa_issue_links",
+        "requirement_evaluation_links",
+    }
+    try:
+        with engine.connect() as connection:
+            rows = connection.execute(text("""
+                SELECT tablename, policyname, permissive, qual, with_check
+                FROM pg_catalog.pg_policies
+                WHERE schemaname = 'public'
+                  AND tablename IN (
+                    'project_requirements',
+                    'project_requirement_revisions',
+                    'requirement_task_links',
+                    'requirement_qa_issue_links',
+                    'requirement_evaluation_links'
+                  )
+                ORDER BY tablename, policyname
+            """)).mappings().all()
+
+        assert len(rows) == len(expected_tables), (
+            "Each requirement-traceability table must have exactly one policy; "
+            f"found {[(row['tablename'], row['policyname']) for row in rows]}"
+        )
+        assert {row["tablename"] for row in rows} == expected_tables
+        for row in rows:
+            assert row["policyname"] == "tenant_isolation"
+            assert row["permissive"] == "PERMISSIVE"
+            for expression in (row["qual"], row["with_check"]):
+                assert "user_has_workspace_access" in expression
+                assert "user_has_org_access" not in expression
+                assert "agency_os.machine_org_id" in expression
+                assert "agency_os.machine_workspace_id" in expression
+    finally:
+        engine.dispose()
