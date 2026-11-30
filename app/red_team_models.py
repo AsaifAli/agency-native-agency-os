@@ -23,6 +23,7 @@ class RedTeamAssessment(Base):
     __tablename__ = "red_team_assessments"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_assessments_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "approval_id", name="uq_red_team_assessment_approval"),
         ForeignKeyConstraint(
             ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
             ondelete="CASCADE", name="fk_red_team_assessments_workspace_scope",

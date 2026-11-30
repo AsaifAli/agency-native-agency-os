@@ -213,6 +213,7 @@ def _authorize(org_id: str, workspace_id: str, principal: Principal, db: Session
 def authorize_red_team_assessment(
     org_id: str,
     body: RedTeamAssessmentCreate,
+    response: Response,
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
@@ -253,8 +254,43 @@ def authorize_red_team_assessment(
     )
     if approval is None:
         raise HTTPException(403, "Approval does not authorize this assessment")
+    if approval.status != ApprovalStatus.approved:
+        raise HTTPException(409, "Approval has not been approved")
     if approval.decided_by is None or approval.decided_at is None:
         raise HTTPException(403, "A founder decision is required")
+
+    # A successful commit can outlive a failed response/refresh. Resolve the
+    # committed assessment before checking approval consumption or TTL so an
+    # exact retry returns the original result without executing the action again.
+    existing = db.query(RedTeamAssessment).filter_by(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        approval_id=approval.id,
+    ).one_or_none()
+    if existing is not None:
+        matches_request = (
+            approval.request_payload == _request_payload(body)
+            and existing.project_id == body.project_id
+            and existing.authorization_ref == approval.id
+            and existing.authorized_by_user_id == approval.decided_by
+            and existing.target_asset_ref == body.target_asset_ref
+            and existing.commit_sha == body.commit_sha
+            and existing.environment == body.environment
+            and existing.data_class == body.data_class
+            and existing.pack_version == body.pack_version
+            and sorted(existing.scenario_ids) == sorted(body.scenario_ids)
+            and existing.created_by_user_id == principal.user.id
+        )
+        if not matches_request:
+            raise HTTPException(403, "Approval does not authorize this assessment retry")
+        response.status_code = 200
+        return existing
+
+    # A consumed approval without its assessment indicates inconsistent state;
+    # fail closed rather than trying to recreate partial work.
+    if approval.consumed_at is not None or approval.consumed_by is not None:
+        raise HTTPException(409, "Approval was consumed but its assessment is missing")
+
     authorized_at = approval.decided_at
     if authorized_at.tzinfo is None or authorized_at.utcoffset() is None:
         authorized_at = authorized_at.replace(tzinfo=timezone.utc)

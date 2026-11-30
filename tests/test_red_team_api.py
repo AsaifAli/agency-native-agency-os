@@ -170,16 +170,91 @@ def test_red_team_assessment_consumes_founder_approval_and_persists_audit_atomic
         db.close()
 
 
-def test_red_team_assessment_approval_cannot_be_replayed(red_team_client):
+def test_red_team_assessment_approval_retry_returns_existing_assessment(red_team_client):
     first = _create(red_team_client)
     assert first.status_code == 201, first.text
     second = _create(red_team_client)
-    assert second.status_code == 409, second.text
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
 
     db = red_team_client.session_factory()
     try:
         assert db.query(RedTeamAssessment).count() == 1
         assert db.query(RedTeamScenarioAttempt).count() == len(red_team_client.body["scenario_ids"])
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_retry_after_post_commit_refresh_failure_recovers(red_team_client, monkeypatch):
+    from sqlalchemy.orm import Session
+
+    original_refresh = Session.refresh
+    failed = {"value": False}
+
+    def fail_first_assessment_refresh(self, instance, *args, **kwargs):
+        if isinstance(instance, RedTeamAssessment) and not failed["value"]:
+            failed["value"] = True
+            raise RuntimeError("simulated response preparation failure after commit")
+        return original_refresh(self, instance, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "refresh", fail_first_assessment_refresh)
+    with pytest.raises(RuntimeError, match="simulated response preparation failure"):
+        _create(red_team_client)
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamAssessment).count() == 1
+        assert db.query(RedTeamScenarioAttempt).count() == len(red_team_client.body["scenario_ids"])
+    finally:
+        db.close()
+
+    retry = _create(red_team_client)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["approval_id"] == red_team_client.approval_id
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamAssessment).count() == 1
+        assert db.query(RedTeamScenarioAttempt).count() == len(red_team_client.body["scenario_ids"])
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_retry_rejects_changed_manifest(red_team_client):
+    first = _create(red_team_client)
+    assert first.status_code == 201, first.text
+
+    altered = dict(red_team_client.body)
+    altered["target_asset_ref"] = "asset:changed-after-approval"
+    retry = _create(red_team_client, altered)
+    assert retry.status_code == 403, retry.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamAssessment).count() == 1
+        assert db.query(RedTeamScenarioAttempt).count() == len(red_team_client.body["scenario_ids"])
+    finally:
+        db.close()
+
+
+def test_red_team_assessment_fails_closed_when_approval_consumed_without_assessment(red_team_client):
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=red_team_client.approval_id).one()
+        approval.consumed_at = datetime.now(timezone.utc)
+        approval.consumed_by = red_team_client.user_id
+        db.commit()
+    finally:
+        db.close()
+
+    response = _create(red_team_client)
+    assert response.status_code == 409, response.text
+    assert "assessment is missing" in response.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamAssessment).count() == 0
+        assert db.query(RedTeamScenarioAttempt).count() == 0
     finally:
         db.close()
 

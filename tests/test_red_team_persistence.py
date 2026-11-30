@@ -43,3 +43,14 @@ def test_red_team_findings_link_to_same_workspace_qa_issue():
     }
     assert ("org_id", "workspace_id", "qa_issue_id") in foreign_keys
     assert ("org_id", "workspace_id", "scenario_attempt_id") in foreign_keys
+
+
+
+def test_red_team_assessment_is_unique_per_scoped_approval():
+    table = Base.metadata.tables["red_team_assessments"]
+    unique_columns = {
+        tuple(column.name for column in constraint.columns)
+        for constraint in table.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert ("org_id", "workspace_id", "approval_id") in unique_columns
