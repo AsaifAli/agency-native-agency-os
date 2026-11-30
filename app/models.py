@@ -811,4 +811,4 @@ class EvaluationRun(Base):
 # Register workforce tables before metadata creation so Execution's scoped
 # workforce-member foreign key is always resolvable, including test/bootstrap
 # processes that import app.models directly.
-import app.workforce_models  # noqa: E402,F401
+import app.domain_models  # noqa: E402,F401
