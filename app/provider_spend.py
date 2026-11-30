@@ -124,7 +124,12 @@ def reserve_claude_provider_session(
         .one_or_none()
     )
     if existing is not None:
-        if existing.amount_minor != amount_minor or existing.period_start != period_start:
+        existing_period_start = existing.period_start
+        if existing_period_start.tzinfo is None:
+            existing_period_start = existing_period_start.replace(tzinfo=timezone.utc)
+        else:
+            existing_period_start = existing_period_start.astimezone(timezone.utc)
+        if existing.amount_minor != amount_minor or existing_period_start != period_start:
             raise ProviderSpendReservationError(
                 "An idempotent reservation was retried with different terms"
             )
