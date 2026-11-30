@@ -247,3 +247,93 @@ def reserve_claude_provider_session(
     )
     db.flush()
     return reservation
+
+def mark_claude_provider_session_unknown(
+    db, *, execution_id: str, attempt_id: str,
+    reason: str, now: datetime | None = None,
+):
+    """Move an unresolved Claude session reservation into the held-unknown bucket.
+
+    Used after a worker lease expires: the provider create request may have
+    succeeded even when the worker never persisted the session ID. This never
+    releases budget and is idempotent for already-unknown or terminal rows.
+    The caller owns the transaction.
+    """
+    if not isinstance(execution_id, str) or not execution_id:
+        raise ProviderSpendReservationError("Execution ID is required")
+    if not isinstance(attempt_id, str) or not attempt_id:
+        raise ProviderSpendReservationError("Attempt ID is required")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ProviderSpendReservationError("A bounded uncertainty reason is required")
+
+    transition_time = now or datetime.now(timezone.utc)
+    if transition_time.tzinfo is None or transition_time.utcoffset() is None:
+        raise ProviderSpendReservationError("Transition time must be timezone-aware")
+
+    reservation = (
+        db.query(ProviderSpendReservation)
+        .filter_by(
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            provider="claude_managed_agents",
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if reservation is None or reservation.status != "reserved":
+        return reservation
+
+    account = (
+        db.query(ProviderSpendAccount)
+        .filter_by(
+            org_id=reservation.org_id,
+            workspace_id=reservation.workspace_id,
+            provider=reservation.provider,
+            currency=reservation.currency,
+            period_start=reservation.period_start,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if account is None or account.reserved_minor < reservation.amount_minor:
+        raise ProviderSpendReservationError(
+            "The reservation's monthly account bucket is missing or inconsistent"
+        )
+
+    account.reserved_minor -= reservation.amount_minor
+    account.unknown_minor += reservation.amount_minor
+    account.version += 1
+    account.updated_at = transition_time.astimezone(timezone.utc)
+    reservation.status = "unknown"
+    reservation.updated_at = transition_time.astimezone(timezone.utc)
+
+    db.add(ProviderSpendLedgerEntry(
+        org_id=reservation.org_id,
+        workspace_id=reservation.workspace_id,
+        reservation_id=reservation.id,
+        event_type="unknown",
+        amount_minor=reservation.amount_minor,
+        idempotency_key=f"provider-spend:unknown:{reservation.id}",
+        reason=reason,
+        source="worker",
+    ))
+    record_event(
+        db,
+        reservation.org_id,
+        None,
+        "provider_spend.reservation_unknown",
+        "provider_spend_reservation",
+        reservation.id,
+        reservation.workspace_id,
+        {
+            "execution_id": reservation.execution_id,
+            "attempt_id": reservation.attempt_id,
+            "provider": reservation.provider,
+            "amount_minor": reservation.amount_minor,
+            "reason": reason,
+            "provider_session_id": reservation.provider_session_id,
+        },
+    )
+    db.flush()
+    return reservation
+
