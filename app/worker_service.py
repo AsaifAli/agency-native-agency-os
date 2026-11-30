@@ -931,10 +931,11 @@ def attach_external_run_id(
             execution.org_id,
             None,
             "provider_spend.session_linked",
-            "provider_spend_reservation",
-            spend_reservation.id,
+            "execution",
+            execution.id,
             execution.workspace_id,
             {
+                "reservation_id": spend_reservation.id,
                 "execution_id": execution.id,
                 "attempt_id": attempt.id,
                 "provider": attempt.runtime,

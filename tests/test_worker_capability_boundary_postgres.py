@@ -1997,6 +1997,14 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
             ).one()
             assert settlement.amount_minor == 90
             assert settlement.observation_id == observation.id
+            session_link_event = db.query(AuditEvent).filter_by(
+                org_id=org_id,
+                workspace_id=workspace_id,
+                event_type="provider_spend.session_linked",
+            ).one()
+            assert session_link_event.resource_type == "execution"
+            assert session_link_event.resource_id == capability.execution_id
+            assert session_link_event.payload["reservation_id"] == reservation.id
     finally:
         # The CI PostgreSQL database is disposable. Spend ledger and audit
         # evidence are append-only, so this fixture intentionally retains its
