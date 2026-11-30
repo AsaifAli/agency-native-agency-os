@@ -1156,6 +1156,23 @@ def complete_execution(
     if attempt.status != ExecutionAttemptStatus.running:
         raise InvalidExecutionState("Attempt is not running")
 
+    # Usage evidence and any linked spend settlement must be written while the
+    # worker's attempt capability is still live. PostgreSQL RLS deliberately
+    # scopes runtime usage inserts to the claimed/running execution attempt.
+    _record_provider_usage_observation(
+        db, execution, attempt, result.get("usage"), source="runtime_result",
+    )
+    db.flush()
+    if attempt.runtime == "claude_managed_agents":
+        from app.provider_spend import settle_claude_provider_session_from_usage
+
+        settle_claude_provider_session_from_usage(
+            db,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            usage=result.get("usage"),
+        )
+
     now = datetime.now(timezone.utc)
 
     execution.status = ExecutionStatus.succeeded
@@ -1175,18 +1192,7 @@ def complete_execution(
     attempt.error_code = None
     attempt.error_message = None
     db.flush()
-    _record_provider_usage_observation(
-        db, execution, attempt, result.get("usage"), source="runtime_result",
-    )
-    if attempt.runtime == "claude_managed_agents":
-        from app.provider_spend import settle_claude_provider_session_from_usage
 
-        settle_claude_provider_session_from_usage(
-            db,
-            execution_id=execution.id,
-            attempt_id=attempt.id,
-            usage=result.get("usage"),
-        )
     aggregated_usage = _aggregate_provider_usage(db, execution.id)
     if aggregated_usage is not None:
         execution.result = dict(result)
@@ -1277,13 +1283,19 @@ def fail_execution(
 
     now = datetime.now(timezone.utc)
 
-    execution.error_code = error_code
-    execution.error_message = error_message
     if provider_usage is not None:
+        # The attempt-scoped RLS policy accepts failure evidence only while
+        # this exact worker attempt is live; persist it before terminalizing.
+        _record_provider_usage_observation(
+            db, execution, attempt, provider_usage, source="failure_result",
+        )
+        db.flush()
         usage_result = {"usage": provider_usage}
         execution.result = usage_result
         attempt.result = usage_result
 
+    execution.error_code = error_code
+    execution.error_message = error_message
     attempt.status = ExecutionAttemptStatus.failed
     attempt.finished_at = now
     attempt.lease_expires_at = None
@@ -1291,10 +1303,7 @@ def fail_execution(
     attempt.error_code = error_code
     attempt.error_message = error_message
     db.flush()
-    if provider_usage is not None:
-        _record_provider_usage_observation(
-            db, execution, attempt, provider_usage, source="failure_result",
-        )
+
     aggregated_usage = _aggregate_provider_usage(db, execution.id)
     if aggregated_usage is not None:
         execution.result = {"usage": aggregated_usage}

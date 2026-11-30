@@ -3,6 +3,8 @@
 Reservations are committed by the worker before a new billable Claude session
 is dispatched. Provider adapters never own accounting state.
 """
+import hashlib
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -26,6 +28,14 @@ class ProviderSpendReservationError(RuntimeError):
 
 class ProviderSpendLimitExceeded(ProviderSpendReservationError):
     """The configured USD calendar-month cap would be exceeded."""
+
+
+def _provider_usage_snapshot_sha256(usage: dict) -> str:
+    """Return the same canonical digest persisted with a normalized usage snapshot."""
+    canonical = json.dumps(
+        usage, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _utc_month_bounds(value: datetime) -> tuple[datetime, datetime]:
@@ -296,7 +306,7 @@ def settle_claude_provider_session_from_usage(
             attempt_id=attempt_id,
             provider="claude_managed_agents",
             provider_session_id=reservation.provider_session_id,
-            usage=usage,
+            snapshot_sha256=_provider_usage_snapshot_sha256(usage),
         )
         .order_by(ProviderUsageObservation.observed_at.desc(), ProviderUsageObservation.id.desc())
         .first()
