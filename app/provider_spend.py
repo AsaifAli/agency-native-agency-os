@@ -264,11 +264,12 @@ def settle_claude_provider_session_from_usage(
     db, *, execution_id: str, attempt_id: str, usage: dict,
     now: datetime | None = None,
 ):
-    """Settle one reserved Claude session from its exact persisted USD usage snapshot.
+    """Settle the exact Claude provider session represented by a usage snapshot.
 
-    The observation, accounting transition, append-only ledger row and audit
-    event share the caller's completion transaction. Missing cost data leaves
-    the reservation held for later reconciliation rather than releasing it.
+    A resumed attempt may report the final usage for a reservation created by
+    an earlier attempt. Resolve the observation first, then correlate the
+    reservation by its tenant-scoped provider session ID. Both reserved and
+    unknown holds can be settled; missing cost data leaves the hold intact.
     """
     if not isinstance(usage, dict):
         return None
@@ -281,38 +282,38 @@ def settle_claude_provider_session_from_usage(
     ):
         return None
 
-    reservation = (
-        db.query(ProviderSpendReservation)
-        .filter_by(
-            execution_id=execution_id,
-            attempt_id=attempt_id,
-            provider="claude_managed_agents",
-        )
-        .with_for_update()
-        .one_or_none()
-    )
-    if reservation is None or reservation.status != "reserved":
-        return reservation
-    if not reservation.provider_session_id:
-        return None
-
     db.flush()
     observation = (
         db.query(ProviderUsageObservation)
         .filter_by(
-            org_id=reservation.org_id,
-            workspace_id=reservation.workspace_id,
             execution_id=execution_id,
             attempt_id=attempt_id,
             provider="claude_managed_agents",
-            provider_session_id=reservation.provider_session_id,
             snapshot_sha256=_provider_usage_snapshot_sha256(usage),
         )
-        .order_by(ProviderUsageObservation.observed_at.desc(), ProviderUsageObservation.id.desc())
+        .order_by(
+            ProviderUsageObservation.observed_at.desc(),
+            ProviderUsageObservation.id.desc(),
+        )
         .first()
     )
-    if observation is None:
+    if observation is None or not observation.provider_session_id:
         return None
+
+    reservation = (
+        db.query(ProviderSpendReservation)
+        .filter_by(
+            org_id=observation.org_id,
+            workspace_id=observation.workspace_id,
+            execution_id=execution_id,
+            provider="claude_managed_agents",
+            provider_session_id=observation.provider_session_id,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if reservation is None or reservation.status not in {"reserved", "unknown"}:
+        return reservation
 
     account = (
         db.query(ProviderSpendAccount)
@@ -326,7 +327,10 @@ def settle_claude_provider_session_from_usage(
         .with_for_update()
         .one_or_none()
     )
-    if account is None or account.reserved_minor < reservation.amount_minor:
+    hold_bucket = (
+        "reserved_minor" if reservation.status == "reserved" else "unknown_minor"
+    )
+    if account is None or getattr(account, hold_bucket) < reservation.amount_minor:
         raise ProviderSpendReservationError(
             "The reservation's monthly account bucket is missing or inconsistent"
         )
@@ -335,7 +339,8 @@ def settle_claude_provider_session_from_usage(
     if settled_at.tzinfo is None or settled_at.utcoffset() is None:
         raise ProviderSpendReservationError("Settlement time must be timezone-aware")
 
-    account.reserved_minor -= reservation.amount_minor
+    prior_status = reservation.status
+    setattr(account, hold_bucket, getattr(account, hold_bucket) - reservation.amount_minor)
     account.settled_minor += amount_minor
     account.version += 1
     account.updated_at = settled_at.astimezone(timezone.utc)
@@ -364,10 +369,13 @@ def settle_claude_provider_session_from_usage(
         {
             "reservation_id": reservation.id,
             "attempt_id": attempt_id,
+            "reservation_prior_status": prior_status,
             "observation_id": observation.id,
             "provider_session_id": reservation.provider_session_id,
+            "reserved_amount_minor": reservation.amount_minor,
             "amount_minor": amount_minor,
-            "currency": "USD",
+            "variance_minor": amount_minor - reservation.amount_minor,
+            "currency": reservation.currency,
             "source": "provider_reconciliation",
         },
     )
