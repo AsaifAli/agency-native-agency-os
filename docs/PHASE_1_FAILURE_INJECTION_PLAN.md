@@ -1,6 +1,6 @@
 # Phase 1 — Failure-Injection Acceptance Plan
 
-**Current code baseline:** `main` at `e3e7e73e45d3c15ec4b6e198942264f115ea31d8` (2026-11-29).
+**Current code baseline:** `main` at `2eecf87398ddb740b6132506ba2652122c3b3a6f` (2026-11-30).
 **Current posture:** the synthetic PostgreSQL failure-injection cases for claim recovery, redelivery, lease fencing, concurrent claims, retry exhaustion and error sanitization are present in the current test suite. The exact current `main` CI run passed. Phase 1 remains **in progress** because operational/staging validation and the strict handler-duration/cancellation contract are not complete.
 **Safety:** use synthetic events and the disposable PostgreSQL test database only. Never point failure-injection tests at a development, staging, or production database containing business data.
 
@@ -46,12 +46,12 @@ The current suite also covers long-handler heartbeat renewal, queued-batch heart
 
 ## Remaining acceptance work
 
-1. **Handler duration and cancellation:** define and enforce a strict handler timeout and maximum execution duration. Lease loss fences database acknowledgement/failure, but Python handlers are not forcibly interrupted. Any future handler must define cancellation, idempotency and duplicate-side-effect behavior before registration.
+1. **Duration and cancellation boundaries:** existing configured adapters have local bounds: Claude Managed Agents enforces a configured session deadline (30–3,600 seconds) and bounded HTTP request timeouts; the optional n8n webhook uses a fixed per-request timeout (1–30 seconds). The dispatcher renews leases and fences stale acknowledgements, but it does not impose a universal deadline or forcibly interrupt an arbitrary synchronous Python handler/runtime. A Python thread timeout would not safely stop provider work. Before adding adapters, define a cooperative cancellation/deadline contract, provider-side request timeouts, and behavior for ambiguous completion. Add adapter-specific timeout/late-completion tests.
 2. **Staging recovery drill:** exercise worker process crash/restart and expired outbox lease recovery in a controlled staging environment with synthetic data. Current evidence is disposable PostgreSQL CI, not deployed-worker evidence.
 3. **Operational visibility:** metrics exposition and internal alert reconciliation exist in code and have tests. Verify a real deployed Prometheus scrape, alert thresholds, dashboards and operational ownership. External paging/email/chat delivery is not implemented.
 4. **Dead-letter operations:** complete bounded, redacted dead-letter detail inspection and documented replay/reconciliation procedures. Do not replay by directly editing database rows.
 5. **Migration/recovery operations:** rehearse the additive migration and worker recovery against a production-like disposable copy after a verified backup; measure and document recovery objectives. No production database operation is authorized by this plan.
-6. **Handler registration gate:** keep provider-facing handlers disabled until authorization, data classification, idempotency, timeout, cancellation, retry and failure behavior have been reviewed and tested.
+6. **Handler/runtime registration gate:** keep new provider-facing handlers disabled until authorization, data classification, idempotency, bounded request/session duration, cancellation or interruption semantics, retry and ambiguous-failure behavior have been reviewed and tested. Existing opt-in n8n delivery remains limited to a minimized event envelope, fixed HTTPS destination, HMAC signature, idempotency key and bounded HTTP timeout.
 
 ## Release gate
 
