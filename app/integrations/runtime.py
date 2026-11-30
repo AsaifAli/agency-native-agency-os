@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Callable
 
 from app.models import DataClass
@@ -13,6 +14,8 @@ class ExecutionRequest:
     agent_id: str
     data_class: DataClass
     execution_id: str | None = None
+    # Absolute OS-owned deadline persisted on the execution and shared across retries.
+    deadline_at: datetime | None = None
     client_authorized: bool = False
     agent_name: str = ""
     agent_department: str = ""

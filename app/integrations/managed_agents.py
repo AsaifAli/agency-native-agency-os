@@ -12,6 +12,7 @@ import json
 import math
 import re
 import time
+from datetime import datetime, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -808,6 +809,27 @@ class ManagedAgentsRuntime(AgentRuntime):
                 raise RuntimeCancelled("OS cancellation requested before provider session start.")
             raise RuntimePaused("OS pause requested before provider session start.")
 
+        shared_deadline: float | None = None
+        if request.deadline_at is not None:
+            if (
+                not isinstance(request.deadline_at, datetime)
+                or request.deadline_at.tzinfo is None
+                or request.deadline_at.utcoffset() is None
+            ):
+                raise RuntimeNotConfiguredError(
+                    "The OS-owned execution deadline must be a timezone-aware timestamp."
+                )
+            remaining_seconds = (
+                request.deadline_at - datetime.now(timezone.utc)
+            ).total_seconds()
+            if remaining_seconds <= 0:
+                raise RuntimeTransientError(
+                    "The OS-owned execution deadline has expired."
+                )
+            # Convert wall-clock UTC once to a monotonic deadline. Wall-clock
+            # adjustments during provider polling cannot extend this budget.
+            shared_deadline = self.clock() + remaining_seconds
+
         with self.client_factory() as client:
             # Validate the provider Agent on every attempt, including recovery of a
             # persisted session. Provider-side configuration can change between retries.
@@ -1078,6 +1100,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                     "The versioned Managed Agents timeout is outside the permitted range."
                 )
             deadline = self.clock() + timeout_seconds
+            if shared_deadline is not None:
+                deadline = min(deadline, shared_deadline)
             tool_calls_processed = 0
             persisted_control = (request.request_metadata or {}).get("control_request") or {}
             persisted_interrupt_id = persisted_control.get("interrupt_event_id")

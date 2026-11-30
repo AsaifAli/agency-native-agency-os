@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -1589,4 +1590,50 @@ def test_managed_agents_deadline_with_unprocessed_interrupt_requires_manual_revi
 
     assert persisted == [("cancel", interrupt_id)]
     assert calls.count(("POST", "/v1/sessions/sesn_interrupt_pending/events")) == 1
+
+def test_managed_agents_rejects_expired_os_deadline_before_provider_access():
+    client_factory_calls = []
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: client_factory_calls.append(True),
+    )
+
+    with pytest.raises(RuntimeTransientError, match="OS-owned execution deadline has expired"):
+        runtime.start(request(deadline_at=datetime.now(timezone.utc) - timedelta(seconds=1)))
+
+    assert client_factory_calls == []
+
+
+def test_managed_agents_bounds_polling_by_os_deadline():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_os_deadline"})
+        return httpx.Response(404)
+
+    ticks = iter([0.0, 0.0, 2.0])
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+        clock=lambda: next(ticks),
+    )
+
+    with pytest.raises(RuntimeTransientError, match="execution timeout"):
+        runtime.start(request(
+            deadline_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+        ))
+
+    assert ("POST", "/v1/sessions") in calls
+    assert ("GET", "/v1/sessions/sesn_os_deadline") not in calls
 
