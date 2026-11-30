@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import uuid
 
 import pytest
@@ -15,7 +15,7 @@ from app.models import (
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
     Task, User, Workspace,
 )
-from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, start_execution
+from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
@@ -222,3 +222,34 @@ def test_provider_session_link_rejects_a_conflicting_reservation_session_id(spen
             ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
             worker_id="spend-worker", external_run_id="claude-session-different",
         )
+
+def test_expired_claude_attempt_moves_reservation_to_unknown_without_releasing_it(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    # No provider session ID is persisted: the create request may have been
+    # accepted before the worker died, so this must remain a conservative hold.
+    attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+
+    assert recover_expired_execution_leases(ctx["db"]) == 1
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    ledger = ctx["db"].query(ProviderSpendLedgerEntry).order_by(
+        ProviderSpendLedgerEntry.created_at.asc()
+    ).all()
+    assert reservation.status == "unknown"
+    assert reservation.provider_session_id is None
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 250
+    assert account.settled_minor == 0
+    assert [entry.event_type for entry in ledger] == ["reserved", "unknown"]
+    assert ledger[-1].amount_minor == 250
+    assert ledger[-1].source == "worker"
+
