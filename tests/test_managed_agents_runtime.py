@@ -1580,9 +1580,10 @@ def test_managed_agents_deadline_with_unprocessed_interrupt_requires_manual_revi
         clock=lambda: next(ticks),
     )
 
+    controls = iter([None, "cancel"])
     with pytest.raises(RuntimeManualReviewRequired, match="did not drain"):
         runtime.start(request(
-            control_check=lambda: "cancel",
+            control_check=lambda: next(controls),
             persist_control_event=lambda action, event_id: persisted.append((action, event_id)),
         ))
 
