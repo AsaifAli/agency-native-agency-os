@@ -15,7 +15,7 @@ from app.models import (
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
     Task, User, Workspace,
 )
-from app.worker_service import attach_external_run_id, claim_next_execution, start_execution
+from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
@@ -217,7 +217,7 @@ def test_provider_session_link_rejects_a_conflicting_reservation_session_id(spen
     reservation.provider_session_id = "claude-session-original"
     ctx["db"].commit()
 
-    with pytest.raises(Exception, match="another provider session"):
+    with pytest.raises(InvalidExecutionState, match="another provider session"):
         attach_external_run_id(
             ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
             worker_id="spend-worker", external_run_id="claude-session-different",
