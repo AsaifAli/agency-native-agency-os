@@ -1644,6 +1644,20 @@ def recover_expired_execution_leases(
         attempt.error_code = error_code
         attempt.error_message = error_message
 
+        # A reserved Claude session may already have been created even if the
+        # worker died before persisting its provider session ID. Preserve the
+        # full hold in the unknown bucket; never release it on lease expiry.
+        if attempt.runtime == "claude_managed_agents":
+            from app.provider_spend import mark_claude_provider_session_unknown
+
+            mark_claude_provider_session_unknown(
+                db,
+                execution_id=execution.id,
+                attempt_id=attempt.id,
+                reason="Worker lease expired; provider session outcome requires reconciliation",
+                now=now,
+            )
+
         execution.error_code = error_code
         execution.error_message = error_message
 
