@@ -40,6 +40,7 @@ from app.db import (
 from app.worker_service import (
     claim_worker_execution_capability, claim_worker_maintenance_scope,
     heartbeat_execution, claim_red_team_attempt, start_execution,
+    attach_external_run_id, complete_execution,
 )
 from app.provider_spend import (
     ProviderSpendLimitExceeded, reserve_claude_provider_session,
@@ -1936,48 +1937,69 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
             outcomes = list(executor.map(reserve, capabilities))
 
         assert sorted(outcomes) == ["blocked", "reserved"]
+        reserved_index = outcomes.index("reserved")
+        capability, worker_id, scoped_factory = capabilities[reserved_index]
+        provider_session_id = f"claude-session-{suffix}"
+        with scoped_factory() as scoped_db:
+            attach_external_run_id(
+                scoped_db,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                worker_id=worker_id,
+                external_run_id=provider_session_id,
+            )
+            scoped_db.commit()
+        with scoped_factory() as scoped_db:
+            complete_execution(
+                scoped_db,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                worker_id=worker_id,
+                result={
+                    "provider": "claude_managed_agents",
+                    "external_run_id": provider_session_id,
+                    "status": "succeeded",
+                    "detail": "synthetic completion",
+                    "usage": {
+                        "input_tokens": 1200,
+                        "output_tokens": 300,
+                        "list_cost_minor": 90,
+                        "currency": "USD",
+                    },
+                },
+            )
+            scoped_db.commit()
+
         with Admin() as db:
             account = db.query(ProviderSpendAccount).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
                 provider="claude_managed_agents",
             ).one()
-            assert account.reserved_minor == 200
-            assert account.settled_minor == 0
+            assert account.reserved_minor == 0
+            assert account.settled_minor == 90
             assert account.unknown_minor == 0
-            assert db.query(ProviderSpendReservation).filter_by(
+            reservation = db.query(ProviderSpendReservation).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
-            ).count() == 1
-            assert db.query(ProviderSpendLedgerEntry).filter_by(
+            ).one()
+            assert reservation.status == "settled"
+            assert reservation.provider_session_id == provider_session_id
+            ledger = db.query(ProviderSpendLedgerEntry).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
-            ).count() == 1
+            ).order_by(ProviderSpendLedgerEntry.event_type).all()
+            assert len(ledger) == 2
+            settlement = next(entry for entry in ledger if entry.event_type == "settled")
+            observation = db.query(ProviderUsageObservation).filter_by(
+                org_id=org_id,
+                workspace_id=workspace_id,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                provider_session_id=provider_session_id,
+            ).one()
+            assert settlement.amount_minor == 90
+            assert settlement.observation_id == observation.id
     finally:
-        with Admin() as db:
-            if execution_ids:
-                db.execute(text("""
-                    DELETE FROM public.provider_spend_ledger_entries
-                    WHERE org_id = :org_id
-                """), {"org_id": org.id})
-                db.execute(text("""
-                    DELETE FROM public.provider_spend_reservations
-                    WHERE org_id = :org_id
-                """), {"org_id": org.id})
-                db.execute(text("""
-                    DELETE FROM public.provider_spend_accounts
-                    WHERE org_id = :org_id
-                """), {"org_id": org.id})
-                db.execute(text("""
-                    DELETE FROM public.provider_spend_policies
-                    WHERE org_id = :org_id
-                """), {"org_id": org.id})
-                db.execute(text("""
-                    DELETE FROM public.execution_attempts
-                    WHERE execution_id = ANY(:execution_ids)
-                """), {"execution_ids": execution_ids})
-                db.execute(text("""
-                    DELETE FROM public.executions WHERE org_id = :org_id
-                """), {"org_id": org.id})
-                db.execute(text("DELETE FROM public.tasks WHERE org_id = :org_id"),
-                           {"org_id": org.id})
-            db.commit()
+        # The CI PostgreSQL database is disposable. Spend ledger and audit
+        # evidence are append-only, so this fixture intentionally retains its
+        # synthetic tenant and linked rows instead of attempting forbidden deletes.
         worker_engine.dispose()
         admin_engine.dispose()
