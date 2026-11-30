@@ -13,9 +13,9 @@ import app.domain_models  # noqa: F401
 from app.models import (
     Agent, DataClass, Organization, ProviderSpendAccount,
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
-    Task, User, Workspace,
+    ProviderUsageObservation, Task, User, Workspace,
 )
-from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, recover_expired_execution_leases, start_execution
+from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
@@ -252,4 +252,54 @@ def test_expired_claude_attempt_moves_reservation_to_unknown_without_releasing_i
     assert [entry.event_type for entry in ledger] == ["reserved", "unknown"]
     assert ledger[-1].amount_minor == 250
     assert ledger[-1].source == "worker"
+
+def test_successful_claude_completion_settles_linked_session_cost_from_usage_snapshot(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-settle",
+    )
+    ctx["db"].commit()
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-settle",
+            "status": "succeeded",
+            "detail": "done",
+            "usage": {
+                "input_tokens": 1200,
+                "output_tokens": 300,
+                "list_cost_minor": 90,
+                "currency": "USD",
+            },
+        },
+    )
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    settlement = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).one()
+    observation = ctx["db"].query(ProviderUsageObservation).filter_by(
+        execution_id=execution.id,
+        provider_session_id="claude-session-settle",
+    ).one()
+    assert reservation.status == "settled"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 90
+    assert settlement.amount_minor == 90
+    assert settlement.observation_id == observation.id
+    assert settlement.source == "provider_reconciliation"
 
