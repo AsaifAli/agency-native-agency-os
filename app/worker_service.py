@@ -1178,6 +1178,15 @@ def complete_execution(
     _record_provider_usage_observation(
         db, execution, attempt, result.get("usage"), source="runtime_result",
     )
+    if attempt.runtime == "claude_managed_agents":
+        from app.provider_spend import settle_claude_provider_session_from_usage
+
+        settle_claude_provider_session_from_usage(
+            db,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            usage=result.get("usage"),
+        )
     aggregated_usage = _aggregate_provider_usage(db, execution.id)
     if aggregated_usage is not None:
         execution.result = dict(result)

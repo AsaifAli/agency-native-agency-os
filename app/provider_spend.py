@@ -15,6 +15,7 @@ from app.models import (
     ProviderSpendLedgerEntry,
     ProviderSpendPolicy,
     ProviderSpendReservation,
+    ProviderUsageObservation,
 )
 from app.worker_service import WorkerServiceError, _get_owned_execution_attempt
 
@@ -236,17 +237,133 @@ def reserve_claude_provider_session(
         source="worker",
     ))
     record_event(
-        db, execution.org_id, None, "provider_spend.reserved",
-        "provider_spend_reservation", reservation.id, execution.workspace_id,
+        db, execution.org_id, None, "execution.provider_spend_reserved",
+        "execution", execution.id, execution.workspace_id,
         {
+            "reservation_id": reservation.id,
             "provider": provider, "currency": "USD", "amount_minor": amount_minor,
             "period_start": period_start.isoformat(),
             "period_end": period_end.isoformat(),
-            "execution_id": execution.id, "attempt_id": attempt.id,
+            "attempt_id": attempt.id,
         },
     )
     db.flush()
     return reservation
+
+def settle_claude_provider_session_from_usage(
+    db, *, execution_id: str, attempt_id: str, usage: dict,
+    now: datetime | None = None,
+):
+    """Settle one reserved Claude session from its exact persisted USD usage snapshot.
+
+    The observation, accounting transition, append-only ledger row and audit
+    event share the caller's completion transaction. Missing cost data leaves
+    the reservation held for later reconciliation rather than releasing it.
+    """
+    if not isinstance(usage, dict):
+        return None
+    amount_minor = usage.get("list_cost_minor")
+    if (
+        isinstance(amount_minor, bool)
+        or not isinstance(amount_minor, int)
+        or amount_minor < 0
+        or usage.get("currency") != "USD"
+    ):
+        return None
+
+    reservation = (
+        db.query(ProviderSpendReservation)
+        .filter_by(
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            provider="claude_managed_agents",
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if reservation is None or reservation.status != "reserved":
+        return reservation
+    if not reservation.provider_session_id:
+        return None
+
+    db.flush()
+    observation = (
+        db.query(ProviderUsageObservation)
+        .filter_by(
+            org_id=reservation.org_id,
+            workspace_id=reservation.workspace_id,
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            provider="claude_managed_agents",
+            provider_session_id=reservation.provider_session_id,
+            usage=usage,
+        )
+        .order_by(ProviderUsageObservation.observed_at.desc(), ProviderUsageObservation.id.desc())
+        .first()
+    )
+    if observation is None:
+        return None
+
+    account = (
+        db.query(ProviderSpendAccount)
+        .filter_by(
+            org_id=reservation.org_id,
+            workspace_id=reservation.workspace_id,
+            provider=reservation.provider,
+            currency=reservation.currency,
+            period_start=reservation.period_start,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if account is None or account.reserved_minor < reservation.amount_minor:
+        raise ProviderSpendReservationError(
+            "The reservation's monthly account bucket is missing or inconsistent"
+        )
+
+    settled_at = now or datetime.now(timezone.utc)
+    if settled_at.tzinfo is None or settled_at.utcoffset() is None:
+        raise ProviderSpendReservationError("Settlement time must be timezone-aware")
+
+    account.reserved_minor -= reservation.amount_minor
+    account.settled_minor += amount_minor
+    account.version += 1
+    account.updated_at = settled_at.astimezone(timezone.utc)
+    reservation.status = "settled"
+    reservation.updated_at = settled_at.astimezone(timezone.utc)
+
+    db.add(ProviderSpendLedgerEntry(
+        org_id=reservation.org_id,
+        workspace_id=reservation.workspace_id,
+        reservation_id=reservation.id,
+        event_type="settled",
+        amount_minor=amount_minor,
+        idempotency_key=f"provider-spend:settled:{reservation.id}",
+        observation_id=observation.id,
+        reason="Settled from persisted provider-reported USD usage snapshot",
+        source="provider_reconciliation",
+    ))
+    record_event(
+        db,
+        reservation.org_id,
+        None,
+        "execution.provider_spend_settled",
+        "execution",
+        execution_id,
+        reservation.workspace_id,
+        {
+            "reservation_id": reservation.id,
+            "attempt_id": attempt_id,
+            "observation_id": observation.id,
+            "provider_session_id": reservation.provider_session_id,
+            "amount_minor": amount_minor,
+            "currency": "USD",
+            "source": "provider_reconciliation",
+        },
+    )
+    db.flush()
+    return reservation
+
 
 def mark_claude_provider_session_unknown(
     db, *, execution_id: str, attempt_id: str,
