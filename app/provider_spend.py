@@ -139,13 +139,18 @@ def reserve_claude_provider_session(
             )
         return existing
 
+    # Spend policies are founder-managed control-plane state. Workers may
+    # read them but deliberately have no UPDATE privilege, so do not request
+    # a row lock here (PostgreSQL SELECT FOR UPDATE requires UPDATE privilege).
+    # The monthly account row below is the serialization point for competing
+    # reservations. Any future policy mutation path must coordinate by locking
+    # that same account row before changing the policy.
     policy = (
         db.query(ProviderSpendPolicy)
         .filter_by(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             provider=provider, currency="USD", period_kind="calendar_month",
         )
-        .with_for_update()
         .one_or_none()
     )
 
