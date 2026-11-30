@@ -44,6 +44,11 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_scenario_attempts", None)
     expected.pop("red_team_findings", None)
     expected.pop("provider_usage_observations", None)
+    # Provider spend accounting has its own additive FORCE-RLS migration.
+    expected.pop("provider_spend_policies", None)
+    expected.pop("provider_spend_accounts", None)
+    expected.pop("provider_spend_reservations", None)
+    expected.pop("provider_spend_ledger_entries", None)
     # Operational alerts use their own additive workspace RLS migration.
     expected.pop("operational_alerts", None)
     # Session credentials are protected by a dedicated execution-bound insert policy
@@ -141,7 +146,9 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
+        "provider_usage_observations",
+        "provider_spend_policies", "provider_spend_accounts",
+        "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "project_requirements", "project_requirement_revisions",
@@ -181,7 +188,9 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
+        "provider_usage_observations",
+        "provider_spend_policies", "provider_spend_accounts",
+        "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "project_requirements", "project_requirement_revisions",

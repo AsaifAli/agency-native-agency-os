@@ -1387,3 +1387,118 @@ def test_managed_agents_rejects_unrestricted_cloud_environment_before_session_st
     assert ("GET", "/v1/agents/agent_test") in calls
     assert ("GET", "/v1/environments/env_test") in calls
     assert ("POST", "/v1/sessions") not in calls
+
+
+
+def test_managed_agents_reserves_before_creating_new_provider_session():
+    events = []
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            events.append("provider_create")
+            return httpx.Response(200, json={"id": "sesn_reserved"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_reserved":
+            return httpx.Response(200, json={"id": "sesn_reserved", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_reserved/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Done."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    req = request()
+    req.reserve_provider_session = lambda: events.append("reserved")
+
+    result = runtime.start(req)
+
+    assert result.external_run_id == "sesn_reserved"
+    assert events == ["reserved", "provider_create"]
+
+
+def test_managed_agents_reservation_failure_prevents_provider_create():
+    reservations, provider_creates = [], []
+
+    def reserve():
+        reservations.append("called")
+        raise RuntimeManualReviewRequired("Provider spend reservation was denied.")
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            provider_creates.append(req.url.path)
+            return httpx.Response(200, json={"id": "sesn_unexpected"})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    req = request()
+    req.reserve_provider_session = reserve
+
+    with pytest.raises(RuntimeManualReviewRequired, match="reservation was denied"):
+        runtime.start(req)
+
+    assert reservations == ["called"]
+    assert provider_creates == []
+
+
+def test_managed_agents_resume_does_not_reserve_a_second_provider_session():
+    reservations, calls = [], []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_existing":
+            return httpx.Response(200, json={"id": "sesn_existing", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_existing/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Recovered."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    req = request(external_run_id="sesn_existing")
+    req.reserve_provider_session = lambda: reservations.append("reserved")
+
+    result = runtime.start(req)
+
+    assert result.external_run_id == "sesn_existing"
+    assert reservations == []
+    assert ("POST", "/v1/sessions") not in calls

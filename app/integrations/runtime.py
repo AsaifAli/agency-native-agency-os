@@ -23,6 +23,10 @@ class ExecutionRequest:
     external_run_id: str | None = None
     attempt_number: int = 1
     persist_external_run_id: Callable[[str], None] | None = None
+    # Called immediately before creating a new billable Claude provider session.
+    # The worker implementation persists an OS-owned reservation in its own
+    # short transaction; the adapter never owns accounting state.
+    reserve_provider_session: Callable[[], None] | None = None
     persist_resume_event: Callable[[str, str], None] | None = None
     persist_control_event: Callable[[str, str], None] | None = None
     execute_custom_tool: Callable[[str, dict, str], dict] | None = None

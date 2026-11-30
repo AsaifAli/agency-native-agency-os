@@ -1,0 +1,184 @@
+from datetime import datetime, timezone
+import uuid
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.execution_service import create_execution
+# Register Delivery-domain tables (including milestones) before Base.metadata.create_all.
+import app.domain_models  # noqa: F401
+
+from app.models import (
+    Agent, DataClass, Organization, ProviderSpendAccount,
+    ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
+    Task, User, Workspace,
+)
+from app.worker_service import claim_next_execution, start_execution
+from app.provider_spend import (
+    ProviderSpendLimitExceeded,
+    ProviderSpendReservationError,
+    reserve_claude_provider_session,
+)
+
+
+@pytest.fixture
+def spend_context(tmp_path, monkeypatch):
+    # This slice tests reservation accounting, not provider provisioning. Mark
+    # the Claude adapter as available without enabling live credentials or
+    # making any external provider call.
+    import app.execution_service as execution_service
+    monkeypatch.setattr(
+        execution_service, "is_runtime_available",
+        lambda runtime: runtime == "claude_managed_agents",
+    )
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'provider-spend.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    db = Session()
+    suffix = uuid.uuid4().hex[:10]
+    user = User(email=f"spend-{suffix}@test.local")
+    org = Organization(name="Spend test")
+    db.add_all([user, org])
+    db.flush()
+    workspace = Workspace(id=f"spend-ws-{suffix}", org_id=org.id, name="Spend")
+    agent = Agent(
+        org_id=org.id, workspace_id=workspace.id, name="Claude test",
+        runtime="claude_managed_agents", data_class=DataClass.synthetic, enabled=True,
+    )
+    db.add_all([workspace, agent])
+    db.flush()
+    task = Task(
+        org_id=org.id, workspace_id=workspace.id, title="Spend test",
+        description="Synthetic test", created_by=user.id,
+    )
+    db.add(task)
+    db.commit()
+    ctx = {
+        "db": db, "Session": Session, "engine": engine, "org_id": org.id,
+        "workspace_id": workspace.id, "user_id": user.id, "agent_id": agent.id,
+        "task_id": task.id,
+    }
+    try:
+        yield ctx
+    finally:
+        db.rollback()
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+def _running_attempt(ctx, worker_id="spend-worker"):
+    db = ctx["db"]
+    execution = create_execution(
+        db, org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        task_id=ctx["task_id"], agent_id=ctx["agent_id"],
+        requested_by=ctx["user_id"], idempotency_key=f"spend-{uuid.uuid4().hex}",
+    )
+    db.commit()
+    claimed = claim_next_execution(db, worker_id=worker_id, lease_seconds=60)
+    assert claimed is not None
+    execution, attempt = claimed
+    start_execution(
+        db, execution_id=execution.id, attempt_id=attempt.id,
+        worker_id=worker_id, lease_seconds=60,
+    )
+    db.commit()
+    return execution, attempt
+
+
+def test_disabled_or_missing_policy_still_persists_reservation_and_ledger(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250, now=now,
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    ledger = ctx["db"].query(ProviderSpendLedgerEntry).one()
+    assert reservation.status == "reserved"
+    assert reservation.amount_minor == 250
+    assert account.reserved_minor == 250
+    assert account.settled_minor == account.unknown_minor == 0
+    assert ledger.event_type == "reserved"
+    assert ledger.amount_minor == 250
+    assert ledger.source == "worker"
+
+
+def test_reservation_is_idempotent_for_the_same_execution_attempt(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    kwargs = dict(
+        execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+
+    first = reserve_claude_provider_session(ctx["db"], **kwargs)
+    ctx["db"].commit()
+    second = reserve_claude_provider_session(ctx["db"], **kwargs)
+    ctx["db"].commit()
+
+    assert first.id == second.id
+    assert ctx["db"].query(ProviderSpendReservation).count() == 1
+    assert ctx["db"].query(ProviderSpendLedgerEntry).count() == 1
+    assert ctx["db"].query(ProviderSpendAccount).one().reserved_minor == 250
+
+
+def test_enabled_monthly_cap_blocks_reservation_before_ledger_or_provider_dispatch(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    ctx["db"].add(ProviderSpendPolicy(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        provider="claude_managed_agents", currency="USD",
+        period_kind="calendar_month", limit_minor=200, enabled=True,
+        created_by=ctx["user_id"],
+    ))
+    ctx["db"].commit()
+
+    with pytest.raises(ProviderSpendLimitExceeded):
+        reserve_claude_provider_session(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="spend-worker", amount_minor=250,
+            now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+        )
+
+    ctx["db"].rollback()
+    assert ctx["db"].query(ProviderSpendReservation).count() == 0
+    assert ctx["db"].query(ProviderSpendLedgerEntry).count() == 0
+
+
+def test_reservation_rejects_wrong_worker_or_non_running_attempt(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+
+    with pytest.raises(ProviderSpendReservationError):
+        reserve_claude_provider_session(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="different-worker", amount_minor=250,
+            now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+        )
+
+    assert ctx["db"].query(ProviderSpendReservation).count() == 0
+
+
+def test_reservation_rejects_invalid_or_float_amount(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+
+    for amount in (0, -1, 2.5, True, "250"):
+        with pytest.raises((ProviderSpendReservationError, ValueError)):
+            reserve_claude_provider_session(
+                ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+                worker_id="spend-worker", amount_minor=amount,
+                now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+            )

@@ -572,6 +572,10 @@ class ProviderUsageObservation(Base):
             "org_id", "workspace_id", "attempt_id", "snapshot_sha256",
             name="uq_provider_usage_observation_snapshot",
         ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_provider_usage_observation_scope_id",
+        ),
         CheckConstraint("length(snapshot_sha256) = 64", name="ck_provider_usage_snapshot_sha256_length"),
         CheckConstraint("length(provider) BETWEEN 1 AND 80", name="ck_provider_usage_provider_nonempty"),
         CheckConstraint(
@@ -617,6 +621,167 @@ class ProviderUsageObservation(Base):
     snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     usage: Mapped[dict] = mapped_column(JSON, nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+
+
+class ProviderSpendPolicy(Base):
+    """Founder-configured USD calendar-month cap for one workspace/provider."""
+
+    __tablename__ = "provider_spend_policies"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "provider", name="uq_provider_spend_policy_scope_provider"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_policy_workspace_scope",
+        ),
+        CheckConstraint("currency = 'USD'", name="ck_provider_spend_policy_currency_usd"),
+        CheckConstraint("period_kind = 'calendar_month'", name="ck_provider_spend_policy_period_kind"),
+        CheckConstraint("limit_minor IS NULL OR limit_minor > 0", name="ck_provider_spend_policy_limit_positive"),
+        CheckConstraint("length(provider) BETWEEN 1 AND 80", name="ck_provider_spend_policy_provider_nonempty"),
+        CheckConstraint("NOT enabled OR limit_minor IS NOT NULL", name="ck_provider_spend_policy_enabled_requires_limit"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider: Mapped[str] = mapped_column(String(80), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default="USD", nullable=False)
+    period_kind: Mapped[str] = mapped_column(String(32), default="calendar_month", server_default="calendar_month", nullable=False)
+    limit_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+
+class ProviderSpendAccount(Base):
+    """Serialized monthly spend buckets; all values are integer USD cents."""
+
+    __tablename__ = "provider_spend_accounts"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "provider", "period_start",
+            name="uq_provider_spend_account_period",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "provider", "currency", "period_start",
+            name="uq_provider_spend_account_reservation_fk",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_account_workspace_scope",
+        ),
+        CheckConstraint("currency = 'USD'", name="ck_provider_spend_account_currency_usd"),
+        CheckConstraint("period_end > period_start", name="ck_provider_spend_account_period_bounds"),
+        CheckConstraint("reserved_minor >= 0 AND settled_minor >= 0 AND unknown_minor >= 0", name="ck_provider_spend_account_buckets_nonnegative"),
+        CheckConstraint("version >= 1", name="ck_provider_spend_account_version_positive"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider: Mapped[str] = mapped_column(String(80), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default="USD", nullable=False)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reserved_minor: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    settled_minor: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    unknown_minor: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+
+class ProviderSpendReservation(Base):
+    """Mutable lifecycle projection for one billable provider session attempt."""
+
+    __tablename__ = "provider_spend_reservations"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "provider", "idempotency_key", name="uq_provider_spend_reservation_idempotency"),
+        UniqueConstraint("org_id", "workspace_id", "provider", "provider_session_id", name="uq_provider_spend_reservation_provider_session"),
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_provider_spend_reservation_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_reservation_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "execution_id"],
+            ["executions.org_id", "executions.workspace_id", "executions.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_reservation_execution_scope",
+        ),
+        ForeignKeyConstraint(
+            ["execution_id", "attempt_id"],
+            ["execution_attempts.execution_id", "execution_attempts.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_reservation_attempt_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "provider", "currency", "period_start"],
+            ["provider_spend_accounts.org_id", "provider_spend_accounts.workspace_id",
+             "provider_spend_accounts.provider", "provider_spend_accounts.currency",
+             "provider_spend_accounts.period_start"],
+            ondelete="RESTRICT", name="fk_provider_spend_reservation_account_period",
+        ),
+        CheckConstraint("currency = 'USD'", name="ck_provider_spend_reservation_currency_usd"),
+        CheckConstraint("amount_minor > 0", name="ck_provider_spend_reservation_amount_positive"),
+        CheckConstraint("status IN ('reserved', 'settled', 'released', 'unknown')", name="ck_provider_spend_reservation_status"),
+        CheckConstraint("length(idempotency_key) BETWEEN 1 AND 160", name="ck_provider_spend_reservation_idempotency_nonempty"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider: Mapped[str] = mapped_column(String(80), nullable=False)
+    provider_session_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    currency: Mapped[str] = mapped_column(String(3), default="USD", server_default="USD", nullable=False)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="reserved", server_default="reserved", nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+
+class ProviderSpendLedgerEntry(Base):
+    """Append-only reservation, settlement, release and uncertainty evidence."""
+
+    __tablename__ = "provider_spend_ledger_entries"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_provider_spend_ledger_idempotency"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_ledger_workspace_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "reservation_id"],
+            ["provider_spend_reservations.org_id", "provider_spend_reservations.workspace_id",
+             "provider_spend_reservations.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_ledger_reservation_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "observation_id"],
+            ["provider_usage_observations.org_id", "provider_usage_observations.workspace_id",
+             "provider_usage_observations.id"],
+            ondelete="RESTRICT", name="fk_provider_spend_ledger_observation_scope",
+        ),
+        CheckConstraint("event_type IN ('reserved', 'settled', 'released', 'unknown', 'manual_adjustment')", name="ck_provider_spend_ledger_event_type"),
+        CheckConstraint("amount_minor >= 0", name="ck_provider_spend_ledger_amount_nonnegative"),
+        CheckConstraint("source IN ('worker', 'provider_reconciliation', 'founder_adjustment')", name="ck_provider_spend_ledger_source"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    reservation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    observation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    actor_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
 
 
