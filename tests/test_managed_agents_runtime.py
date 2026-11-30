@@ -1502,3 +1502,90 @@ def test_managed_agents_resume_does_not_reserve_a_second_provider_session():
     assert result.external_run_id == "sesn_existing"
     assert reservations == []
     assert ("POST", "/v1/sessions") not in calls
+
+
+def test_managed_agents_session_deadline_stops_polling_without_claiming_success():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_deadline"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_deadline":
+            return httpx.Response(200, json={"id": "sesn_deadline", "status": "running"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_deadline/events":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(404)
+
+    ticks = iter([0.0, 0.0, 61.0])
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+        clock=lambda: next(ticks),
+    )
+
+    with pytest.raises(RuntimeTransientError, match="execution timeout"):
+        runtime.start(request())
+
+    assert ("POST", "/v1/sessions") in calls
+    assert calls.count(("GET", "/v1/sessions/sesn_deadline")) == 1
+
+
+def test_managed_agents_deadline_with_unprocessed_interrupt_requires_manual_review():
+    calls, persisted = [], []
+    interrupt_id = "evt_interrupt_pending"
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_interrupt_pending"})
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_interrupt_pending/events":
+            payload = json.loads(req.content)
+            assert payload["events"] == [{"type": "user.interrupt"}]
+            return httpx.Response(200, json={"data": [{
+                "id": interrupt_id, "type": "user.interrupt", "processed_at": None,
+            }]})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_interrupt_pending":
+            return httpx.Response(200, json={
+                "id": "sesn_interrupt_pending", "status": "running",
+            })
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_interrupt_pending/events":
+            return httpx.Response(200, json={"data": [{
+                "id": interrupt_id, "type": "user.interrupt", "processed_at": None,
+            }]})
+        return httpx.Response(404)
+
+    ticks = iter([0.0, 0.0, 61.0])
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+        clock=lambda: next(ticks),
+    )
+
+    with pytest.raises(RuntimeManualReviewRequired, match="did not drain"):
+        runtime.start(request(
+            control_check=lambda: "cancel",
+            persist_control_event=lambda action, event_id: persisted.append((action, event_id)),
+        ))
+
+    assert persisted == [("cancel", interrupt_id)]
+    assert calls.count(("POST", "/v1/sessions/sesn_interrupt_pending/events")) == 1
+
