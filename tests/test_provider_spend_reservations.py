@@ -15,7 +15,7 @@ from app.models import (
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
     Task, User, Workspace,
 )
-from app.worker_service import claim_next_execution, start_execution
+from app.worker_service import attach_external_run_id, claim_next_execution, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
@@ -182,3 +182,43 @@ def test_reservation_rejects_invalid_or_float_amount(spend_context):
                 worker_id="spend-worker", amount_minor=amount,
                 now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
             )
+
+
+
+def test_provider_session_id_is_linked_to_its_spend_reservation(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-123",
+    )
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    assert attempt.external_run_id == "claude-session-123"
+    assert reservation.provider_session_id == "claude-session-123"
+
+
+def test_provider_session_link_rejects_a_conflicting_reservation_session_id(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    reservation.provider_session_id = "claude-session-original"
+    ctx["db"].commit()
+
+    with pytest.raises(Exception, match="another provider session"):
+        attach_external_run_id(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="spend-worker", external_run_id="claude-session-different",
+        )
