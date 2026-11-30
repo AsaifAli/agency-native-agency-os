@@ -335,6 +335,22 @@ def process_one_execution(
             persist_external_run_id=persist_provider_run,
             request_metadata=execution.request_metadata or {},
         )
+        if runtime_name == "claude_managed_agents":
+            def reserve_claude_session_spend() -> None:
+                from app.provider_spend import reserve_claude_provider_session
+
+                with session_factory() as spend_db:
+                    reserve_claude_provider_session(
+                        spend_db,
+                        execution_id=execution_id,
+                        attempt_id=attempt_id,
+                        worker_id=worker_id,
+                        amount_minor=settings.claude_managed_session_budget_cents,
+                    )
+                    # Commit before the adapter sends its billable session-create request.
+                    spend_db.commit()
+
+            request.reserve_provider_session = reserve_claude_session_spend
 
         def persist_resume_event(resume_token: str, provider_event_id: str) -> None:
             from app.execution_controls import persist_execution_resume_event
