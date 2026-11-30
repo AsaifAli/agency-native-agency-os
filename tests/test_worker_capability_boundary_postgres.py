@@ -24,6 +24,8 @@ from app.config import settings
 from app.models import (
     Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
     AuditEvent, ProviderUsageObservation, Approval, ApprovalStatus,
+    ProviderSpendAccount, ProviderSpendLedgerEntry, ProviderSpendPolicy,
+    ProviderSpendReservation,
 )
 from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.red_team_models import RedTeamAssessment, RedTeamScenarioAttempt
@@ -37,7 +39,10 @@ from app.db import (
 )
 from app.worker_service import (
     claim_worker_execution_capability, claim_worker_maintenance_scope,
-    heartbeat_execution, claim_red_team_attempt,
+    heartbeat_execution, claim_red_team_attempt, start_execution,
+)
+from app.provider_spend import (
+    ProviderSpendLimitExceeded, reserve_claude_provider_session,
 )
 from app.models import Agent, DataClass, Organization, Task, User, Workspace
 
@@ -1825,6 +1830,154 @@ def test_red_team_claims_only_attempts_in_the_active_workspace():
                 db.execute(text("DELETE FROM public.approvals WHERE id = :id"), {"id": row_id})
             for row_id in project_ids:
                 db.execute(text("DELETE FROM public.projects WHERE id = :id"), {"id": row_id})
+            db.commit()
+        worker_engine.dispose()
+        admin_engine.dispose()
+
+
+
+def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(monkeypatch):
+    """Two live worker capabilities serialize against one monthly spend bucket."""
+    import app.execution_service as execution_service
+
+    monkeypatch.setattr(execution_service, "is_runtime_available",
+                        lambda runtime: runtime == "claude_managed_agents")
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(WORKER_URL, pool_size=4, max_overflow=0, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    Worker = sessionmaker(bind=worker_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex[:12]
+    user = User(email=f"spend-race-{suffix}@example.test")
+    org = Organization(name=f"Spend race {suffix}")
+    execution_ids = []
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace_id, _, _ = _next_workspace_fixture_ids(db)
+            workspace = Workspace(id=workspace_id, org_id=org.id, name="Spend race")
+            db.add(workspace)
+            db.flush()
+            agent = Agent(
+                org_id=org.id, workspace_id=workspace.id,
+                name=f"Claude spend race {suffix}", runtime="claude_managed_agents",
+                data_class=DataClass.synthetic, enabled=True,
+            )
+            tasks = [
+                Task(org_id=org.id, workspace_id=workspace.id,
+                     title=f"Spend race task {index}", description="Synthetic",
+                     created_by=user.id)
+                for index in range(2)
+            ]
+            db.add_all([agent, *tasks])
+            db.flush()
+            db.add(ProviderSpendPolicy(
+                org_id=org.id, workspace_id=workspace.id,
+                provider="claude_managed_agents", currency="USD",
+                period_kind="calendar_month", limit_minor=300, enabled=True,
+                created_by=user.id,
+            ))
+            executions = [
+                create_execution(
+                    db, org_id=org.id, workspace_id=workspace.id,
+                    task_id=task.id, agent_id=agent.id, requested_by=user.id,
+                    idempotency_key=f"spend-race-{suffix}-{index}",
+                )
+                for index, task in enumerate(tasks)
+            ]
+            for execution in executions:
+                execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+            execution_ids = [execution.id for execution in executions]
+            db.commit()
+            org_id = org.id
+
+        capabilities = []
+        for index in range(2):
+            worker_id = f"spend-race-worker-{suffix}-{index}"
+            with Worker() as claim_db:
+                capability = claim_worker_execution_capability(
+                    claim_db, worker_id=worker_id, lease_seconds=120,
+                )
+                assert capability is not None
+                claim_db.commit()
+            scoped_factory = scoped_worker_capability_session_factory(capability, Worker)
+            with scoped_factory() as scoped_db:
+                start_execution(
+                    scoped_db, execution_id=capability.execution_id,
+                    attempt_id=capability.attempt_id, worker_id=worker_id,
+                    lease_seconds=120,
+                )
+                scoped_db.commit()
+            capabilities.append((capability, worker_id, scoped_factory))
+
+        assert len({item[0].execution_id for item in capabilities}) == 2
+        barrier = Barrier(2)
+
+        def reserve(item):
+            capability, worker_id, scoped_factory = item
+            with scoped_factory() as scoped_db:
+                barrier.wait(timeout=10)
+                try:
+                    reserve_claude_provider_session(
+                        scoped_db,
+                        execution_id=capability.execution_id,
+                        attempt_id=capability.attempt_id,
+                        worker_id=worker_id,
+                        amount_minor=200,
+                        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+                    )
+                    scoped_db.commit()
+                    return "reserved"
+                except ProviderSpendLimitExceeded:
+                    scoped_db.rollback()
+                    return "blocked"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(reserve, capabilities))
+
+        assert sorted(outcomes) == ["blocked", "reserved"]
+        with Admin() as db:
+            account = db.query(ProviderSpendAccount).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                provider="claude_managed_agents",
+            ).one()
+            assert account.reserved_minor == 200
+            assert account.settled_minor == 0
+            assert account.unknown_minor == 0
+            assert db.query(ProviderSpendReservation).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+            ).count() == 1
+            assert db.query(ProviderSpendLedgerEntry).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+            ).count() == 1
+    finally:
+        with Admin() as db:
+            if execution_ids:
+                db.execute(text("""
+                    DELETE FROM public.provider_spend_ledger_entries
+                    WHERE org_id = :org_id
+                """), {"org_id": org.id})
+                db.execute(text("""
+                    DELETE FROM public.provider_spend_reservations
+                    WHERE org_id = :org_id
+                """), {"org_id": org.id})
+                db.execute(text("""
+                    DELETE FROM public.provider_spend_accounts
+                    WHERE org_id = :org_id
+                """), {"org_id": org.id})
+                db.execute(text("""
+                    DELETE FROM public.provider_spend_policies
+                    WHERE org_id = :org_id
+                """), {"org_id": org.id})
+                db.execute(text("""
+                    DELETE FROM public.execution_attempts
+                    WHERE execution_id = ANY(:execution_ids)
+                """), {"execution_ids": execution_ids})
+                db.execute(text("""
+                    DELETE FROM public.executions WHERE org_id = :org_id
+                """), {"org_id": org.id})
+                db.execute(text("DELETE FROM public.tasks WHERE org_id = :org_id"),
+                           {"org_id": org.id})
             db.commit()
         worker_engine.dispose()
         admin_engine.dispose()
