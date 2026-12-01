@@ -1028,6 +1028,59 @@ def test_invoice_issuance_and_partial_payment_reconciliation(client):
 
 
 
+def test_invoice_issue_approval_rejects_mutated_commercial_details(client):
+    contract_id = _create_executed_contract(client, "AG-2026-INVOICE-SNAPSHOT")
+    created = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/invoices",
+        headers=headers(), json={
+            "workspace_id": client.ws_id, "contract_id": contract_id,
+            "invoice_number": "INV-2026-SNAPSHOT", "title": "Approved milestone",
+            "description": "Approved invoice description.",
+            "line_items": [{"description": "Discovery", "amount_minor": 100000}],
+            "due_date": "2027-01-15T12:00:00+00:00",
+        },
+    )
+    assert created.status_code == 201, created.text
+    invoice_id = created.json()["id"]
+    submitted = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/invoices/" + invoice_id + "/submit-for-approval",
+        headers=headers(),
+    )
+    assert submitted.status_code == 200, submitted.text
+    approval_id = submitted.json()["approval_id"]
+
+    db = client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        approval.status = ApprovalStatus.approved
+        approval.decided_by = client.user_id
+        approval.decided_at = datetime.now(timezone.utc)
+        invoice = db.query(InvoiceRecord).filter_by(id=invoice_id).one()
+        invoice.title = "Changed after founder approval"
+        db.commit()
+    finally:
+        db.close()
+
+    issued = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/invoices/" + invoice_id + "/record-issued",
+        headers=headers(), json={
+            "approval_id": approval_id, "external_reference": "ACCOUNTING-SNAPSHOT-001",
+            "issued_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert issued.status_code == 403
+
+    db = client.session_factory()
+    try:
+        invoice = db.query(InvoiceRecord).filter_by(id=invoice_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert invoice.status == "pending_approval"
+        assert invoice.external_reference is None
+        assert approval.consumed_at is None
+    finally:
+        db.close()
+
+
 def test_rejected_invoice_can_be_resubmitted_with_new_approval(client):
     contract_id = _create_executed_contract(client, "AG-2026-INVOICE-RETRY")
     created = client.post(

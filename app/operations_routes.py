@@ -683,6 +683,23 @@ def create_invoice_draft(
     return item
 
 
+def _invoice_issue_approval_payload(item: InvoiceRecord) -> dict:
+    """Return the exact commercial invoice fields covered by issue approval."""
+    return {
+        "invoice_number": item.invoice_number,
+        "client_id": item.client_id,
+        "contract_id": item.contract_id,
+        "project_id": item.project_id,
+        "retainer_period_id": item.retainer_period_id,
+        "title": item.title,
+        "description": item.description,
+        "line_items": list(item.line_items or []),
+        "amount_minor": item.amount_minor,
+        "currency": item.currency,
+        "due_date": item.due_date.isoformat(),
+    }
+
+
 @router.post("/invoices/{invoice_id}/submit-for-approval", response_model=InvoiceOut)
 def submit_invoice_for_approval(
     org_id: str, invoice_id: str,
@@ -699,11 +716,7 @@ def submit_invoice_for_approval(
     approval = Approval(
         org_id=org_id, workspace_id=item.workspace_id, action_type="invoice.issue",
         resource_id=item.id, idempotency_key=f"invoice-issue:{item.id}:{uuid.uuid4()}",
-        request_payload={
-            "invoice_number": item.invoice_number, "contract_id": item.contract_id,
-            "amount_minor": item.amount_minor, "currency": item.currency,
-            "client_id": item.client_id, "due_date": item.due_date.isoformat(),
-        },
+        request_payload=_invoice_issue_approval_payload(item),
         requested_by=p.user.id,
     )
     db.add(approval)
@@ -746,6 +759,7 @@ def record_invoice_issued(
         db, approval_id=body.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="invoice.issue",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_invoice_issue_approval_payload(item),
     )
     item.status = "issued"
     item.external_reference = body.external_reference.strip()
