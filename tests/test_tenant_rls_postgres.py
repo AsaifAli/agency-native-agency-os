@@ -865,10 +865,14 @@ def test_postgres_role_verifier_rejects_runtime_truncate_privilege():
         admin_engine.dispose()
 
 def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
-    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    # Role attributes are cluster-level metadata. Use the disposable cluster
+    # administrator URL rather than the migration owner, which must not have
+    # CREATEROLE in CI or production-like role layouts.
+    role_admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL") or ADMIN_URL
+    role_admin_engine = create_engine(role_admin_url, pool_pre_ping=True)
     app_engine = create_engine(APP_URL, pool_pre_ping=True)
     try:
-        with admin_engine.begin() as connection:
+        with role_admin_engine.begin() as connection:
             connection.execute(text(
                 "ALTER ROLE agency_os_test_app CREATEDB"
             ))
@@ -880,9 +884,9 @@ def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
                 expected_role="agency_os_test_app",
             )
     finally:
-        with admin_engine.begin() as connection:
+        with role_admin_engine.begin() as connection:
             connection.execute(text(
                 "ALTER ROLE agency_os_test_app NOCREATEDB NOCREATEROLE NOREPLICATION"
             ))
         app_engine.dispose()
-        admin_engine.dispose()
+        role_admin_engine.dispose()
