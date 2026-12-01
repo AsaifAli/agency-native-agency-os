@@ -515,6 +515,18 @@ def test_expired_claude_session_reconciliation_settles_unknown_hold_idempotently
 def test_claude_completion_settles_actual_cost_above_reserved_amount_once(spend_context):
     ctx = spend_context
     execution, attempt = _running_attempt(ctx)
+    ctx["db"].add(ProviderSpendPolicy(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        provider="claude_managed_agents",
+        currency="USD",
+        period_kind="calendar_month",
+        limit_minor=350,
+        enabled=True,
+        created_by=ctx["user_id"],
+    ))
+    ctx["db"].commit()
+
     reservation = reserve_claude_provider_session(
         ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
         worker_id="spend-worker", amount_minor=250,
@@ -568,6 +580,26 @@ def test_claude_completion_settles_actual_cost_above_reserved_amount_once(spend_
     assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
         reservation_id=reservation.id, event_type="settled",
     ).count() == 1
+
+    # The actual $4.00 settlement exceeds the $3.50 monthly cap.
+    # A later reservation must be rejected before it creates another hold.
+    next_execution, next_attempt = _running_attempt(ctx)
+    with pytest.raises(ProviderSpendLimitExceeded):
+        reserve_claude_provider_session(
+            ctx["db"],
+            execution_id=next_execution.id,
+            attempt_id=next_attempt.id,
+            worker_id="spend-worker",
+            amount_minor=1,
+            now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+        )
+
+    ctx["db"].rollback()
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert account.settled_minor == 400
+    assert account.reserved_minor == 0
+    assert ctx["db"].query(ProviderSpendReservation).count() == 1
+    assert ctx["db"].query(ProviderSpendLedgerEntry).count() == 2
 
 
 def test_claude_completion_without_provider_cost_keeps_reservation_held(spend_context):
