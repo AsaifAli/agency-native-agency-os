@@ -813,3 +813,29 @@ def test_founder_workspace_update_and_delete_policies_use_scoped_predicate():
             db.commit()
         app_engine.dispose()
         admin_engine.dispose()
+
+def test_postgres_role_verifier_rejects_unbounded_permissive_tenant_policy():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    policy_name = "verifier_unbounded_policy_test"
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                f"CREATE POLICY {policy_name} ON public.tasks "
+                "AS PERMISSIVE FOR ALL TO PUBLIC "
+                "USING (true) WITH CHECK (true)"
+            ))
+        with pytest.raises(RuntimeError, match="unbounded"):
+            verify_postgres_role(
+                app_engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_test_app",
+            )
+    finally:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                f"DROP POLICY IF EXISTS {policy_name} ON public.tasks"
+            ))
+        app_engine.dispose()
+        admin_engine.dispose()
