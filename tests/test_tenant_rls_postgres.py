@@ -864,7 +864,13 @@ def test_postgres_role_verifier_rejects_runtime_truncate_privilege():
         app_engine.dispose()
         admin_engine.dispose()
 
-def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
+@pytest.mark.parametrize(
+    "grant_attribute",
+    ["CREATEDB", "CREATEROLE", "REPLICATION"],
+)
+def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes(
+    grant_attribute,
+):
     # Role attributes are cluster-level metadata. Use the disposable cluster
     # administrator URL rather than the migration owner, which must not have
     # CREATEROLE in CI or production-like role layouts.
@@ -874,7 +880,7 @@ def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
     try:
         with role_admin_engine.begin() as connection:
             connection.execute(text(
-                "ALTER ROLE agency_os_test_app CREATEDB"
+                f"ALTER ROLE agency_os_test_app {grant_attribute}"
             ))
         with pytest.raises(RuntimeError, match="privileged role attributes"):
             verify_postgres_role(
@@ -886,7 +892,8 @@ def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
     finally:
         with role_admin_engine.begin() as connection:
             connection.execute(text(
-                "ALTER ROLE agency_os_test_app NOCREATEDB NOCREATEROLE NOREPLICATION"
+                "ALTER ROLE agency_os_test_app "
+                "NOCREATEDB NOCREATEROLE NOREPLICATION"
             ))
         app_engine.dispose()
         role_admin_engine.dispose()
