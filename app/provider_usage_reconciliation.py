@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from sqlalchemy import and_, func, or_
+
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -240,7 +240,6 @@ def reconcile_abandoned_managed_agent_usage(
     scan_cursor = None
     scan_page_size = 1000
     latest_attempt = aliased(ExecutionAttempt)
-    sort_time = func.coalesce(ExecutionAttempt.finished_at, ExecutionAttempt.created_at)
 
     # Page through the ordered candidate set. The correlated anti-join keeps
     # only the latest terminal attempt for each provider session before paging,
@@ -271,7 +270,6 @@ def reconcile_abandoned_managed_agent_usage(
                     ExecutionAttempt.external_run_id,
                     ExecutionAttempt.result,
                     ExecutionAttempt.attempt_number,
-                    sort_time.label("scan_sort_time"),
                 )
                 .join(Execution, Execution.id == ExecutionAttempt.execution_id)
                 .filter(
@@ -288,22 +286,20 @@ def reconcile_abandoned_managed_agent_usage(
                 )
             )
             if scan_cursor is not None:
-                cursor_time, cursor_id = scan_cursor
-                query = query.filter(or_(
-                    sort_time > cursor_time,
-                    and_(sort_time == cursor_time, ExecutionAttempt.id > cursor_id),
-                ))
+                query = query.filter(ExecutionAttempt.id > scan_cursor)
             rows = (
                 query
-                .order_by(sort_time.asc(), ExecutionAttempt.id.asc())
+                .order_by(ExecutionAttempt.id.asc())
                 .limit(scan_page_size)
                 .all()
             )
             if not rows:
                 break
 
-            for attempt_id, execution_id, external_run_id, raw_result, _number, row_sort_time in rows:
-                scan_cursor = (row_sort_time, attempt_id)
+            for attempt_id, execution_id, external_run_id, raw_result, _number in rows:
+                # A unique primary-key cursor is portable across SQLite and
+                # PostgreSQL and cannot lose rows to timestamp coercion.
+                scan_cursor = attempt_id
                 settled = db.query(ProviderSpendReservation.id).filter_by(
                     execution_id=execution_id,
                     provider="claude_managed_agents",

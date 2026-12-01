@@ -180,14 +180,18 @@ def verify_postgres_role(
         # cluster-wide file/program access, broad data access, monitoring,
         # replication, or other elevated role attributes from another role.
         privileged_memberships = connection.execute(text("""
-            SELECT array_agg(granted_role.rolname::text ORDER BY granted_role.rolname)
-            FROM pg_roles AS granted_role
-            WHERE granted_role.oid <> (
-                SELECT current_role.oid
-                FROM pg_roles AS current_role
-                WHERE current_role.rolname = current_user
+            WITH RECURSIVE role_memberships(role_oid) AS (
+                SELECT oid FROM pg_roles WHERE rolname = current_user
+                UNION
+                SELECT membership.roleid
+                FROM pg_auth_members AS membership
+                JOIN role_memberships AS inherited
+                  ON membership.member = inherited.role_oid
             )
-              AND pg_has_role(current_user, granted_role.oid, 'MEMBER')
+            SELECT array_agg(granted_role.rolname::text ORDER BY granted_role.rolname)
+            FROM role_memberships AS inherited
+            JOIN pg_roles AS granted_role ON granted_role.oid = inherited.role_oid
+            WHERE granted_role.rolname <> current_user
               AND (
                     granted_role.rolsuper
                  OR granted_role.rolcreatedb
