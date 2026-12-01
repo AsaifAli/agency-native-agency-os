@@ -43,7 +43,8 @@ from app.worker_service import (
     attach_external_run_id, complete_execution,
 )
 from app.provider_spend import (
-    ProviderSpendLimitExceeded, reserve_claude_provider_session,
+    ProviderSpendLimitExceeded, ProviderSpendReservationError,
+    reserve_claude_provider_session, release_claude_provider_session_reservation,
 )
 from app.models import Agent, DataClass, Organization, Task, User, Workspace
 
@@ -2116,3 +2117,162 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
         # synthetic tenant and linked rows instead of attempting forbidden deletes.
         worker_engine.dispose()
         admin_engine.dispose()
+
+
+def test_worker_can_release_only_unlinked_provider_spend_with_live_capability():
+    """The real worker role can release once, but only with its live scoped lease."""
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    Worker = sessionmaker(bind=worker_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex[:12]
+    worker_id = f"spend-release-worker-{suffix}"
+    user = User(email=f"spend-release-{suffix}@example.test")
+    org = Organization(name=f"Spend release {suffix}")
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace_id, _, _ = _next_workspace_fixture_ids(db)
+            workspace = Workspace(
+                id=workspace_id, org_id=org.id, name="Spend release",
+            )
+            db.add(workspace)
+            db.flush()
+            agent = Agent(
+                org_id=org.id, workspace_id=workspace.id,
+                name=f"Claude spend release {suffix}",
+                runtime="claude_managed_agents",
+                data_class=DataClass.synthetic, enabled=True,
+            )
+            task = Task(
+                org_id=org.id, workspace_id=workspace.id,
+                title="Provider spend release",
+                description="Synthetic capability-boundary test",
+                created_by=user.id,
+            )
+            db.add_all([agent, task])
+            db.flush()
+            execution = create_execution(
+                db, org_id=org.id, workspace_id=workspace.id,
+                task_id=task.id, agent_id=agent.id, requested_by=user.id,
+                idempotency_key=f"spend-release-{suffix}",
+            )
+            # Ensure this isolated synthetic execution is the next claim.
+            execution.queued_at = datetime(2000, 1, 1, tzinfo=timezone.utc)
+            execution_id = execution.id
+            db.commit()
+
+        with Worker() as claim_db:
+            capability = claim_worker_execution_capability(
+                claim_db, worker_id=worker_id, lease_seconds=120,
+            )
+            assert capability is not None
+            assert capability.execution_id == execution_id
+            claim_db.commit()
+
+        scoped_factory = scoped_worker_capability_session_factory(
+            capability, Worker,
+        )
+        with scoped_factory() as scoped_db:
+            start_execution(
+                scoped_db, execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id, worker_id=worker_id,
+                lease_seconds=120,
+            )
+            reservation = reserve_claude_provider_session(
+                scoped_db,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                worker_id=worker_id,
+                amount_minor=250,
+                now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+            )
+            reservation_id = reservation.id
+            scoped_db.commit()
+
+        # The worker login without a database-issued execution capability
+        # cannot release even when it supplies the correct execution identifiers.
+        with Worker() as unscoped_db:
+            with pytest.raises(ProviderSpendReservationError):
+                release_claude_provider_session_reservation(
+                    unscoped_db,
+                    execution_id=capability.execution_id,
+                    attempt_id=capability.attempt_id,
+                    worker_id=worker_id,
+                    reason="Unscoped release attempt",
+                )
+            unscoped_db.rollback()
+
+        # A valid capability cannot be replayed under another worker identity.
+        with scoped_factory() as scoped_db:
+            with pytest.raises(ProviderSpendReservationError):
+                release_claude_provider_session_reservation(
+                    scoped_db,
+                    execution_id=capability.execution_id,
+                    attempt_id=capability.attempt_id,
+                    worker_id=f"other-{suffix}",
+                    reason="Wrong worker release attempt",
+                )
+            scoped_db.rollback()
+
+        with scoped_factory() as scoped_db:
+            released = release_claude_provider_session_reservation(
+                scoped_db,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                worker_id=worker_id,
+                reason="Synthetic definitive provider rejection",
+                now=datetime(2026, 11, 30, 12, 1, tzinfo=timezone.utc),
+            )
+            assert released.id == reservation_id
+            scoped_db.commit()
+
+        # A repeated valid callback is idempotent and cannot decrement twice.
+        with scoped_factory() as scoped_db:
+            repeated = release_claude_provider_session_reservation(
+                scoped_db,
+                execution_id=capability.execution_id,
+                attempt_id=capability.attempt_id,
+                worker_id=worker_id,
+                reason="Repeated synthetic rejection callback",
+                now=datetime(2026, 11, 30, 12, 2, tzinfo=timezone.utc),
+            )
+            assert repeated.id == reservation_id
+            scoped_db.commit()
+
+        with Admin() as db:
+            persisted = db.get(ProviderSpendReservation, reservation_id)
+            assert persisted is not None
+            assert persisted.status == "released"
+            assert persisted.provider_session_id is None
+            account = db.query(ProviderSpendAccount).filter_by(
+                org_id=org.id, workspace_id=workspace_id,
+                provider="claude_managed_agents", currency="USD",
+            ).one()
+            assert account.reserved_minor == 0
+            assert account.settled_minor == 0
+            assert account.unknown_minor == 0
+            entries = db.query(ProviderSpendLedgerEntry).filter_by(
+                reservation_id=reservation_id,
+            ).order_by(ProviderSpendLedgerEntry.event_type).all()
+            assert [entry.event_type for entry in entries] == [
+                "released", "reserved",
+            ]
+            assert sum(
+                entry.event_type == "released" for entry in entries
+            ) == 1
+            release_entry = next(
+                entry for entry in entries if entry.event_type == "released"
+            )
+            assert release_entry.amount_minor == 250
+            assert release_entry.source == "worker"
+            assert release_entry.idempotency_key == (
+                f"provider-spend:released:{reservation_id}"
+            )
+    finally:
+        # Keep synthetic ledger/audit evidence append-only, consistent with
+        # the neighboring PostgreSQL spend tests.
+        worker_engine.dispose()
+        admin_engine.dispose()
+
