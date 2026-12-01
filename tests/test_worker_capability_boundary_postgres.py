@@ -2119,8 +2119,15 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
         admin_engine.dispose()
 
 
-def test_worker_can_release_only_unlinked_provider_spend_with_live_capability():
+def test_worker_can_release_only_unlinked_provider_spend_with_live_capability(monkeypatch):
     """The real worker role can release once, but only with its live scoped lease."""
+    # This test exercises worker-role authorization and reservation release,
+    # not external provider provisioning. Keep the Claude runtime synthetic.
+    import app.execution_service as execution_service
+    monkeypatch.setattr(
+        execution_service, "is_runtime_available",
+        lambda runtime: runtime == "claude_managed_agents",
+    )
     admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
     worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
     Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)

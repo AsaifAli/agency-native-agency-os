@@ -148,6 +148,7 @@ def verify_postgres_role(
     with database_engine.connect() as connection:
         role = connection.execute(text("""
             SELECT r.rolname AS role_name, r.rolsuper, r.rolbypassrls,
+                r.rolcreatedb, r.rolcreaterole, r.rolreplication,
                 EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='public' AND c.relrowsecurity AND c.relowner=r.oid) owns_rls_tables
             FROM pg_roles r WHERE r.rolname=current_user
@@ -156,9 +157,19 @@ def verify_postgres_role(
             role is None
             or role["role_name"] != expected_role
             or role["rolsuper"]
+            or role["rolcreatedb"]
+            or role["rolcreaterole"]
+            or role["rolreplication"]
             or bool(role["rolbypassrls"]) != expected_bypassrls
             or role["owns_rls_tables"]
         ):
+            if role is not None and (
+                role["rolsuper"] or role["rolcreatedb"]
+                or role["rolcreaterole"] or role["rolreplication"]
+            ):
+                raise RuntimeError(
+                    f"PostgreSQL runtime role {expected_role} has privileged role attributes"
+                )
             expected = "non-owner BYPASSRLS role" if expected_bypassrls else "non-owner NOBYPASSRLS role"
             raise RuntimeError(
                 f"PostgreSQL connection must use the exact {expected_role} "
