@@ -2065,7 +2065,7 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
                 attempt_id=capability.attempt_id,
                 provider_session_id=provider_session_id,
             ).one()
-            assert settlement.amount_minor == 90
+            assert settlement.amount_minor == 400
             assert settlement.observation_id == observation.id
             session_link_event = db.query(AuditEvent).filter_by(
                 org_id=org_id,
