@@ -110,6 +110,18 @@ def test_postgres_test_image_includes_its_contract_inputs():
     dockerfile = (ROOT / "Dockerfile.postgres-test").read_text()
     assert "COPY Dockerfile.postgres-test ." in dockerfile
     assert "COPY docker-compose.postgres-test.yml ." in dockerfile
+    assert "COPY Dockerfile ." in dockerfile
+    assert "COPY docker-compose.yml ." in dockerfile
+    assert "COPY .github ./.github" in dockerfile
+    assert "COPY frontend ./frontend" in dockerfile
+
+
+def test_postgres_test_login_does_not_receive_blanket_table_or_sequence_grants():
+    compose = (ROOT / "docker-compose.postgres-test.yml").read_text()
+    assert "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO agency_os_test_app" not in compose
+    assert "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO agency_os_test_app" not in compose
+    assert "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM agency_os_test_app" in compose
+    assert "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM agency_os_test_app" in compose
 
 
 def test_api_and_worker_images_run_non_root_with_bounded_container_security():
