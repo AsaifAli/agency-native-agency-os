@@ -683,6 +683,20 @@ def create_invoice_draft(
     return item
 
 
+def _utc_datetime(value: datetime | None) -> datetime | None:
+    """Normalize persisted plan dates to UTC across PostgreSQL and SQLite."""
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _utc_isoformat(value: datetime | None) -> str | None:
+    normalized = _utc_datetime(value)
+    return normalized.isoformat() if normalized is not None else None
+
+
 def _delivery_activation_approval_payload(item: ClientOnboarding, contract: ContractRecord) -> dict:
     """Return the activation plan and executed contract identity covered by approval."""
     return {
@@ -691,7 +705,7 @@ def _delivery_activation_approval_payload(item: ClientOnboarding, contract: Cont
         "project_name": item.project_name,
         "budget_minor": item.budget_minor,
         "estimated_hours": item.estimated_hours,
-        "due_date": item.due_date.isoformat() if item.due_date else None,
+        "due_date": _utc_isoformat(item.due_date),
     }
 
 
@@ -1089,7 +1103,7 @@ def submit_onboarding_for_activation(
             "contract_id": contract.id, "client_id": item.client_id,
             "project_name": body.project_name, "budget_minor": body.budget_minor,
             "estimated_hours": body.estimated_hours,
-            "due_date": body.due_date.isoformat() if body.due_date else None,
+            "due_date": _utc_isoformat(body.due_date),
         },
         requested_by=p.user.id,
     )
@@ -1100,12 +1114,12 @@ def submit_onboarding_for_activation(
     item.activation_plan = {
         "project_name": body.project_name, "budget_minor": body.budget_minor,
         "estimated_hours": body.estimated_hours,
-        "due_date": body.due_date.isoformat() if body.due_date else None,
+        "due_date": _utc_isoformat(body.due_date),
     }
     item.project_name = body.project_name
     item.budget_minor = body.budget_minor
     item.estimated_hours = body.estimated_hours
-    item.due_date = body.due_date
+    item.due_date = _utc_datetime(body.due_date)
     _event(db, org_id, p.user.id, "delivery.onboarding_submitted", "client_onboarding", item.id,
            item.workspace_id, {"approval_id": approval.id, "action_type": "delivery.activate"})
     _outbox(db, org_id, item.workspace_id, "delivery.onboarding_submitted", "client_onboarding", item.id,

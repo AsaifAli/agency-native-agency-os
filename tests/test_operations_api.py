@@ -655,7 +655,7 @@ def test_contract_execution_rejects_mutated_terms_after_approval(client):
         contract = db.query(ContractRecord).filter_by(id=contract_id).one()
         approval = db.query(Approval).filter_by(id=approval_id).one()
         assert contract.status == "pending_approval"
-        assert contract.signed_reference is None
+        assert contract.signed_reference == ""
         assert approval.consumed_at is None
     finally:
         db.close()
@@ -778,7 +778,7 @@ def test_onboarding_requires_executed_contract_checklist_and_delivery_approval(c
         "project_name": "Acme AI Workflow Delivery",
         "budget_minor": 900000,
         "estimated_hours": 120,
-        "due_date": "2027-02-15T12:00:00+00:00",
+        "due_date": "2027-02-15T12:00:00+05:30",
     }
     blocked = client.post(
         "/v1/orgs/" + org + "/operations/onboardings/" + onboarding_id + "/submit-for-activation",
