@@ -815,3 +815,59 @@ def test_successful_session_with_missing_cost_is_reconciled_later(spend_context)
     )
     assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
     assert runtime.calls == 1
+
+
+def test_reconciler_skips_provider_sessions_whose_reservation_was_settled_at_completion(
+    spend_context,
+):
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-already-settled",
+    )
+    ctx["db"].commit()
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-already-settled",
+            "status": "succeeded",
+            "detail": "usage and spend settled in the completion transaction",
+            "usage": {
+                "input_tokens": 1000,
+                "output_tokens": 250,
+                "list_cost_minor": 42,
+                "currency": "USD",
+            },
+        },
+    )
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+    assert reservation.status == "settled"
+
+    class Runtime:
+        calls = 0
+
+        def fetch_idle_session_usage(self, session_id):
+            self.calls += 1
+            raise AssertionError("settled provider sessions must not be polled again")
+
+    runtime = Runtime()
+    result = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=5,
+    )
+
+    assert runtime.calls == 0
+    assert result == {"reconciled": 0, "pending": 0, "skipped": 1}
+

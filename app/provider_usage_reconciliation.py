@@ -271,14 +271,30 @@ def reconcile_abandoned_managed_agent_usage(
                 attempt_number, attempt_id, execution_id, external_run_id, raw_result,
             )
 
-    for _number, attempt_id, execution_id, external_run_id, raw_result in latest_by_session.values():
-        result = raw_result if isinstance(raw_result, dict) else {}
-        if _recently_checked(result, observed_at):
-            counts["skipped"] += 1
-            continue
-        candidates.append((attempt_id, execution_id, external_run_id))
-        if len(candidates) >= limit:
-            break
+    # A successful completion may already have persisted authoritative usage
+    # and settled its reservation in the worker transaction. Such sessions are
+    # not reconciliation candidates, even when no reconciliation marker exists.
+    # Keep this lookup in a short DB scope; provider HTTP calls remain below and
+    # outside every database transaction.
+    with session_factory() as db:
+        for _number, attempt_id, execution_id, external_run_id, raw_result in latest_by_session.values():
+            settled = db.query(ProviderSpendReservation.id).filter_by(
+                execution_id=execution_id,
+                provider="claude_managed_agents",
+                provider_session_id=external_run_id,
+                status="settled",
+            ).first()
+            if settled is not None:
+                counts["skipped"] += 1
+                continue
+
+            result = raw_result if isinstance(raw_result, dict) else {}
+            if _recently_checked(result, observed_at):
+                counts["skipped"] += 1
+                continue
+            candidates.append((attempt_id, execution_id, external_run_id))
+            if len(candidates) >= limit:
+                break
 
     for attempt_id, execution_id, external_run_id in candidates:
         try:
