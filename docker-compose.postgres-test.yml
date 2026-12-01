@@ -64,10 +64,14 @@ services:
       - "-c"
       - "GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_workspace_context(text, text) TO agency_os_test_app"
       - "-c"
-      - "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO agency_os_test_app"
+      # Remove stale/direct grants from earlier test-stack runs. The test login
+      # inherits only the narrowly scoped grants assigned to agency_os_app by migrations.
+      - "-c"
+      - "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM agency_os_test_app"
       - "-c"
       - "REVOKE UPDATE, DELETE ON TABLE public.audit_events FROM agency_os_test_app"
-      - "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO agency_os_test_app"
+      - "-c"
+      - "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM agency_os_test_app"
       - "-c"
       - "REVOKE ALL ON TABLE public.workspace_grants FROM agency_os_test_app"
       - "-c"
