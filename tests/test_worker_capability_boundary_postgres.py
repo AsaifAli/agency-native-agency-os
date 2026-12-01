@@ -481,27 +481,44 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
             db.add(attempt_a_history)
 
             # A second execution in the same workspace must not become visible
-            # to a worker holding only execution's lease. Its abandoned Managed
-            # Agents attempt is eligible only for the separate workspace
-            # reconciliation capability.
+            # to a worker holding only execution's lease. Its completed Managed
+            # Agents attempt is eligible only for workspace reconciliation.
             execution_a_other = create_execution(
                 db, org_id=org.id, workspace_id=workspace_a.id,
                 task_id=task_a_other.id, agent_id=agent_a_other.id, requested_by=user.id,
                 idempotency_key=f"worker-capability-same-workspace-{suffix}",
             )
             execution_a_other.runtime = "claude_managed_agents"
-            execution_a_other.status = ExecutionStatus.retry_wait
+            execution_a_other.status = ExecutionStatus.succeeded
             execution_a_other.attempt_count = 1
             managed_session_id = f"managed-session-{suffix}"
             attempt_a_other = ExecutionAttempt(
                 execution_id=execution_a_other.id,
                 attempt_number=1,
                 runtime="claude_managed_agents",
-                status=ExecutionAttemptStatus.abandoned,
+                status=ExecutionAttemptStatus.succeeded,
                 external_run_id=managed_session_id,
                 finished_at=datetime.now(timezone.utc),
             )
             db.add(attempt_a_other)
+            execution_a_retry = create_execution(
+                db, org_id=org.id, workspace_id=workspace_a.id,
+                task_id=task_a_other.id, agent_id=agent_a_other.id, requested_by=user.id,
+                idempotency_key=f"worker-capability-retry-wait-{suffix}",
+            )
+            execution_a_retry.runtime = "claude_managed_agents"
+            execution_a_retry.status = ExecutionStatus.retry_wait
+            execution_a_retry.attempt_count = 1
+            retry_session_id = f"managed-session-retry-{suffix}"
+            attempt_a_retry = ExecutionAttempt(
+                execution_id=execution_a_retry.id,
+                attempt_number=1,
+                runtime="claude_managed_agents",
+                status=ExecutionAttemptStatus.abandoned,
+                external_run_id=retry_session_id,
+                finished_at=datetime.now(timezone.utc),
+            )
+            db.add(attempt_a_retry)
             db.flush()
             draft_a = OrchestrationPlanDraft(
                 org_id=org.id, workspace_id=workspace_a.id,
@@ -582,6 +599,8 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
             client_a_id = client_a.id
             alert_a_id = alert_a.id
             execution_a_other_id = execution_a_other.id
+            execution_a_retry_id = execution_a_retry.id
+            attempt_a_retry_id = attempt_a_retry.id
             execution_b_id = execution_b.id
             attempt_a_history_id = attempt_a_history.id
             attempt_a_other_id = attempt_a_other.id
@@ -1216,23 +1235,29 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
             # neighboring workspace. An execution lease alone must remain narrower.
             visible_execution_ids = set(db.execute(text("""
                 SELECT id FROM public.executions
-                WHERE id IN (:execution_id, :same_workspace_id, :other_workspace_id)
+                WHERE id IN (:execution_id, :same_workspace_id, :retry_wait_id, :other_workspace_id)
             """), {
                 "execution_id": execution_id,
                 "same_workspace_id": execution_a_other_id,
+                "retry_wait_id": execution_a_retry_id,
                 "other_workspace_id": execution_b_id,
             }).scalars().all())
-            assert visible_execution_ids == {execution_id, execution_a_other_id}
+            assert visible_execution_ids == {
+                execution_id, execution_a_other_id, execution_a_retry_id,
+            }
 
             visible_attempt_ids = set(db.execute(text("""
                 SELECT id FROM public.execution_attempts
-                WHERE id IN (:history_id, :same_workspace_id, :other_workspace_id)
+                WHERE id IN (:history_id, :same_workspace_id, :retry_wait_id, :other_workspace_id)
             """), {
                 "history_id": attempt_a_history_id,
                 "same_workspace_id": attempt_a_other_id,
+                "retry_wait_id": attempt_a_retry_id,
                 "other_workspace_id": attempt_b_id,
             }).scalars().all())
-            assert visible_attempt_ids == {attempt_a_history_id, attempt_a_other_id}
+            assert visible_attempt_ids == {
+                attempt_a_history_id, attempt_a_other_id, attempt_a_retry_id,
+            }
 
             visible_usage_ids = set(db.execute(text(
                 "SELECT id FROM public.provider_usage_observations"
@@ -1242,8 +1267,8 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
                 observation_a_id,
             }
 
-            # Workspace maintenance may reconcile only abandoned/failed Managed
-            # Agents attempts; it cannot forge ordinary runtime-result evidence.
+            # Workspace maintenance may reconcile only terminal Managed Agents
+            # attempts; a retry_wait execution may resume and must remain excluded.
             with pytest.raises(DBAPIError):
                 db.execute(text("""
                     INSERT INTO public.provider_usage_observations (
@@ -1286,6 +1311,29 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
                 "snapshot_sha256": "f" * 64,
                 "usage": '{"input_tokens": 23, "output_tokens": 5}',
             })
+
+            with pytest.raises(DBAPIError):
+                db.execute(text("""
+                    INSERT INTO public.provider_usage_observations (
+                        id, org_id, workspace_id, execution_id, attempt_id,
+                        provider, provider_session_id, source, snapshot_sha256,
+                        usage, observed_at, created_at
+                    ) VALUES (
+                        :id, :org_id, :workspace_id, :execution_id, :attempt_id,
+                        'claude_managed_agents', :provider_session_id,
+                        'provider_session_reconciliation', :snapshot_sha256,
+                        CAST(:usage AS json), clock_timestamp(), clock_timestamp()
+                    )
+                """), {
+                    "id": str(uuid.uuid4()), "org_id": org.id,
+                    "workspace_id": workspace_a_id,
+                    "execution_id": execution_a_retry_id,
+                    "attempt_id": attempt_a_retry_id,
+                    "provider_session_id": retry_session_id,
+                    "snapshot_sha256": "c" * 64,
+                    "usage": '{"input_tokens": 23, "output_tokens": 5}',
+                })
+            db.rollback()
 
             # Workspace maintenance cannot inspect machine identities; that
             # access is reserved for an execution capability bound to its agent.

@@ -457,8 +457,8 @@ def mark_claude_provider_session_unknown(
         reservation.org_id,
         None,
         "provider_spend.reservation_unknown",
-        "provider_spend_reservation",
-        reservation.id,
+        "execution_attempt",
+        reservation.attempt_id,
         reservation.workspace_id,
         {
             "execution_id": reservation.execution_id,

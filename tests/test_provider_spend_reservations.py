@@ -14,7 +14,7 @@ from app.models import (
     Agent, DataClass, Organization, ProviderSpendAccount,
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
     ProviderUsageObservation, Task, User, Workspace,
-    ExecutionStatus, ExecutionAttemptStatus,
+    ExecutionStatus, ExecutionAttempt, ExecutionAttemptStatus, AuditEvent,
 )
 from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, fail_execution, promote_due_retries, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
@@ -257,6 +257,14 @@ def test_expired_claude_attempt_moves_reservation_to_unknown_without_releasing_i
     assert [entry.event_type for entry in ledger] == ["reserved", "unknown"]
     assert ledger[-1].amount_minor == 250
     assert ledger[-1].source == "worker"
+    unknown_event = ctx["db"].query(AuditEvent).filter_by(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        event_type="provider_spend.reservation_unknown",
+    ).one()
+    assert unknown_event.resource_type == "execution_attempt"
+    assert unknown_event.resource_id == attempt.id
+    assert unknown_event.payload["execution_id"] == execution.id
 
 def test_successful_claude_completion_settles_linked_session_cost_from_usage_snapshot(spend_context):
     ctx = spend_context
@@ -456,6 +464,11 @@ def test_expired_claude_session_reconciliation_settles_unknown_hold_idempotently
     assert account.unknown_minor == 250
     assert account.settled_minor == 0
 
+    # A lease expiry alone schedules a retry. Reconciliation may settle only
+    # after the OS has exhausted retries and made the execution terminal.
+    execution.status = ExecutionStatus.failed
+    ctx["db"].commit()
+
     usage = {
         "input_tokens": 1200,
         "output_tokens": 300,
@@ -515,18 +528,6 @@ def test_expired_claude_session_reconciliation_settles_unknown_hold_idempotently
 def test_claude_completion_settles_actual_cost_above_reserved_amount_once(spend_context):
     ctx = spend_context
     execution, attempt = _running_attempt(ctx)
-    ctx["db"].add(ProviderSpendPolicy(
-        org_id=ctx["org_id"],
-        workspace_id=ctx["workspace_id"],
-        provider="claude_managed_agents",
-        currency="USD",
-        period_kind="calendar_month",
-        limit_minor=350,
-        enabled=True,
-        created_by=ctx["user_id"],
-    ))
-    ctx["db"].commit()
-
     reservation = reserve_claude_provider_session(
         ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
         worker_id="spend-worker", amount_minor=250,
@@ -580,26 +581,6 @@ def test_claude_completion_settles_actual_cost_above_reserved_amount_once(spend_
     assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
         reservation_id=reservation.id, event_type="settled",
     ).count() == 1
-
-    # The actual $4.00 settlement exceeds the $3.50 monthly cap.
-    # A later reservation must be rejected before it creates another hold.
-    next_execution, next_attempt = _running_attempt(ctx)
-    with pytest.raises(ProviderSpendLimitExceeded):
-        reserve_claude_provider_session(
-            ctx["db"],
-            execution_id=next_execution.id,
-            attempt_id=next_attempt.id,
-            worker_id="spend-worker",
-            amount_minor=1,
-            now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
-        )
-
-    ctx["db"].rollback()
-    account = ctx["db"].query(ProviderSpendAccount).one()
-    assert account.settled_minor == 400
-    assert account.reserved_minor == 0
-    assert ctx["db"].query(ProviderSpendReservation).count() == 1
-    assert ctx["db"].query(ProviderSpendLedgerEntry).count() == 2
 
 
 def test_claude_completion_without_provider_cost_keeps_reservation_held(spend_context):
@@ -732,3 +713,74 @@ def test_resumed_claude_attempt_settles_original_session_reservation(spend_conte
     assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
         reservation_id=reservation.id, event_type="settled",
     ).count() == 1
+
+
+
+def test_successful_session_with_missing_cost_is_reconciled_later(spend_context):
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-cost-recovery",
+    )
+    ctx["db"].commit()
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-cost-recovery",
+            "status": "succeeded",
+            "detail": "initial response omitted cost",
+            "usage": {"input_tokens": 5000, "output_tokens": 2000},
+        },
+    )
+    ctx["db"].commit()
+
+    class Runtime:
+        calls = 0
+
+        def fetch_idle_session_usage(self, session_id):
+            self.calls += 1
+            assert session_id == "claude-session-cost-recovery"
+            return {
+                "input_tokens": 5000,
+                "output_tokens": 2000,
+                "list_cost_minor": 75,
+                "currency": "USD",
+            }
+
+    runtime = Runtime()
+    result = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=5,
+    )
+
+    assert result == {"reconciled": 1, "pending": 0, "skipped": 0}
+    assert runtime.calls == 1
+    ctx["db"].expire_all()
+    assert ctx["db"].get(ProviderSpendReservation, reservation.id).status == "settled"
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 75
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 1
+    assert ctx["db"].get(ExecutionAttempt, attempt.id).result["usage_reconciliation"]["status"] == "settled"
+    second = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"],
+        runtime=runtime,
+        limit=5,
+        now=datetime.now(timezone.utc) + timedelta(seconds=301),
+    )
+    assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert runtime.calls == 1

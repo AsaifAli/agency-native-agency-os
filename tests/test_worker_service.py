@@ -2126,7 +2126,7 @@ def test_abandoned_managed_agent_session_usage_is_reconciled_idempotently(worker
     db = ctx["db"]
     execution = create_worker_execution(ctx)
     execution.runtime = "claude_managed_agents"
-    execution.status = ExecutionStatus.retry_wait
+    execution.status = ExecutionStatus.failed
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,
@@ -2230,7 +2230,7 @@ def test_non_idle_managed_agent_usage_reconciliation_is_deferred(worker_context)
     db = ctx["db"]
     execution = create_worker_execution(ctx)
     execution.runtime = "claude_managed_agents"
-    execution.status = ExecutionStatus.retry_wait
+    execution.status = ExecutionStatus.failed
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,
@@ -2273,7 +2273,7 @@ def test_non_idle_managed_agent_usage_reconciliation_is_deferred(worker_context)
 
 
 
-def test_provider_usage_read_failure_is_backed_off(worker_context):
+def test_retry_wait_managed_agent_usage_is_not_reconciled_before_resume(worker_context):
     from sqlalchemy.orm import sessionmaker
     from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
 
@@ -2282,6 +2282,53 @@ def test_provider_usage_read_failure_is_backed_off(worker_context):
     execution = create_worker_execution(ctx)
     execution.runtime = "claude_managed_agents"
     execution.status = ExecutionStatus.retry_wait
+    attempt = ExecutionAttempt(
+        execution_id=execution.id,
+        attempt_number=1,
+        runtime="claude_managed_agents",
+        status=ExecutionAttemptStatus.abandoned,
+        external_run_id="sesn_retry_wait",
+        result=None,
+        finished_at=datetime.now(timezone.utc),
+    )
+    db.add(attempt)
+    db.commit()
+
+    class Runtime:
+        calls = 0
+
+        def fetch_idle_session_usage(self, session_id):
+            self.calls += 1
+            assert session_id == "sesn_retry_wait"
+            return {
+                "input_tokens": 31,
+                "output_tokens": 12,
+                "list_cost_minor": 9,
+                "currency": "USD",
+            }
+
+    runtime = Runtime()
+    session_factory = sessionmaker(bind=db.get_bind(), autoflush=False, autocommit=False)
+    result = reconcile_abandoned_managed_agent_usage(
+        session_factory, runtime=runtime, limit=5,
+    )
+
+    assert result == {"reconciled": 0, "pending": 0, "skipped": 0}
+    assert runtime.calls == 0
+    db.expire_all()
+    assert db.get(ExecutionAttempt, attempt.id).result is None
+    assert db.query(ProviderUsageObservation).filter_by(attempt_id=attempt.id).count() == 0
+
+
+def test_provider_usage_read_failure_is_backed_off(worker_context):
+    from sqlalchemy.orm import sessionmaker
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = worker_context
+    db = ctx["db"]
+    execution = create_worker_execution(ctx)
+    execution.runtime = "claude_managed_agents"
+    execution.status = ExecutionStatus.failed
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,
@@ -2327,7 +2374,7 @@ def test_provider_usage_snapshot_is_not_written_after_execution_resumes(worker_c
     db = ctx["db"]
     execution = create_worker_execution(ctx)
     execution.runtime = "claude_managed_agents"
-    execution.status = ExecutionStatus.retry_wait
+    execution.status = ExecutionStatus.failed
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,

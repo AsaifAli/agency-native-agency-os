@@ -1,7 +1,7 @@
-"""Bounded recovery of missing usage from idle Claude Managed Agents sessions.
+"""Bounded recovery of missing usage after the OS execution reaches a terminal state.
 
 Provider reads run outside database transactions. Persistence re-locks and
-revalidates the abandoned attempt and execution state before recording the
+revalidates the target attempt and terminal execution state before recording the
 normalized cumulative snapshot.
 """
 from __future__ import annotations
@@ -13,12 +13,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import (
     Execution,
     ExecutionAttempt,
     ExecutionAttemptStatus,
     ExecutionStatus,
+    ProviderSpendReservation,
 )
 from app.worker_service import (
     _aggregate_provider_usage,
@@ -41,7 +43,11 @@ def _utc(value: datetime) -> datetime:
 
 def _recently_checked(result: dict, now: datetime) -> bool:
     marker = result.get("usage_reconciliation")
-    if not isinstance(marker, dict) or marker.get("status") not in {"pending", "reconciled"}:
+    if not isinstance(marker, dict):
+        return False
+    if marker.get("status") == "settled":
+        return True
+    if marker.get("status") not in {"pending", "reconciled"}:
         return False
     raw = marker.get("checked_at")
     if not isinstance(raw, str):
@@ -51,6 +57,17 @@ def _recently_checked(result: dict, now: datetime) -> bool:
     except ValueError:
         return False
     return now - checked_at < timedelta(seconds=RECONCILIATION_RETRY_SECONDS)
+
+
+def _has_settled_session_reservation(db: Session, execution: Execution, session_id: str) -> bool:
+    return db.query(ProviderSpendReservation.id).filter_by(
+        org_id=execution.org_id,
+        workspace_id=execution.workspace_id,
+        execution_id=execution.id,
+        provider="claude_managed_agents",
+        provider_session_id=session_id,
+        status="settled",
+    ).first() is not None
 
 
 def _persist_snapshot(
@@ -72,8 +89,7 @@ def _persist_snapshot(
             .one_or_none()
         )
         if execution is None or execution.status not in (
-            ExecutionStatus.retry_wait,
-            ExecutionStatus.failed,
+            ExecutionStatus.succeeded, ExecutionStatus.failed,
         ):
             return "skipped"
 
@@ -88,7 +104,11 @@ def _persist_snapshot(
         )
         if (
             attempt is None
-            or attempt.status not in (ExecutionAttemptStatus.abandoned, ExecutionAttemptStatus.failed)
+            or attempt.status not in (
+                ExecutionAttemptStatus.succeeded,
+                ExecutionAttemptStatus.abandoned,
+                ExecutionAttemptStatus.failed,
+            )
             or attempt.runtime != "claude_managed_agents"
             or attempt.external_run_id != external_run_id
         ):
@@ -157,6 +177,9 @@ def _persist_snapshot(
                 usage=normalized,
                 now=observed_at,
             )
+            if _has_settled_session_reservation(db, execution, external_run_id):
+                previous_marker["status"] = "settled"
+                flag_modified(attempt, "result")
             db.commit()
             return "skipped"
 
@@ -190,6 +213,9 @@ def _persist_snapshot(
             usage=normalized,
             now=observed_at,
         )
+        if _has_settled_session_reservation(db, execution, external_run_id):
+            result["usage_reconciliation"]["status"] = "settled"
+            flag_modified(attempt, "result")
         db.commit()
         return "reconciled"
 
@@ -221,9 +247,13 @@ def reconcile_abandoned_managed_agent_usage(
             .join(Execution, Execution.id == ExecutionAttempt.execution_id)
             .filter(
                 Execution.runtime == "claude_managed_agents",
-                Execution.status.in_((ExecutionStatus.retry_wait, ExecutionStatus.failed)),
+                Execution.status.in_((ExecutionStatus.succeeded, ExecutionStatus.failed)),
                 ExecutionAttempt.runtime == "claude_managed_agents",
-                ExecutionAttempt.status.in_((ExecutionAttemptStatus.abandoned, ExecutionAttemptStatus.failed)),
+                ExecutionAttempt.status.in_((
+                    ExecutionAttemptStatus.succeeded,
+                    ExecutionAttemptStatus.abandoned,
+                    ExecutionAttemptStatus.failed,
+                )),
                 ExecutionAttempt.external_run_id.is_not(None),
             )
             .order_by(ExecutionAttempt.finished_at.asc(), ExecutionAttempt.id.asc())
