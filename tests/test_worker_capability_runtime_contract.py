@@ -114,6 +114,7 @@ def test_postgres_test_image_includes_its_contract_inputs():
     assert "COPY docker-compose.yml ." in dockerfile
     assert "COPY .github ./.github" in dockerfile
     assert "COPY frontend ./frontend" in dockerfile
+    assert "COPY .env.example ." in dockerfile
 
 
 def test_postgres_test_login_does_not_receive_blanket_table_or_sequence_grants():
