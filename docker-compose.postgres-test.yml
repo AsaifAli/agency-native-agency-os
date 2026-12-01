@@ -63,7 +63,6 @@ services:
       - "GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_execution_context(text, text, text) TO agency_os_test_app"
       - "-c"
       - "GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_workspace_context(text, text) TO agency_os_test_app"
-      - "-c"
       # Remove stale/direct grants from earlier test-stack runs. The test login
       # inherits only the narrowly scoped grants assigned to agency_os_app by migrations.
       - "-c"
