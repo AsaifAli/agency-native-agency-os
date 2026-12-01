@@ -175,6 +175,49 @@ def verify_postgres_role(
                 f"PostgreSQL connection must use the exact {expected_role} "
                 f"({expected}) role"
             )
+
+        # Role membership is transitive. A runtime login must not inherit
+        # cluster-wide file/program access, broad data access, monitoring,
+        # replication, or other elevated role attributes from another role.
+        privileged_memberships = connection.execute(text("""
+            SELECT array_agg(granted_role.rolname::text ORDER BY granted_role.rolname)
+            FROM pg_roles AS granted_role
+            WHERE granted_role.oid <> (
+                SELECT current_role.oid
+                FROM pg_roles AS current_role
+                WHERE current_role.rolname = current_user
+            )
+              AND pg_has_role(current_user, granted_role.oid, 'MEMBER')
+              AND (
+                    granted_role.rolsuper
+                 OR granted_role.rolcreatedb
+                 OR granted_role.rolcreaterole
+                 OR granted_role.rolreplication
+                 OR granted_role.rolbypassrls
+                 OR granted_role.rolname IN (
+                    'pg_read_all_data',
+                    'pg_write_all_data',
+                    'pg_read_all_settings',
+                    'pg_read_all_stats',
+                    'pg_stat_scan_tables',
+                    'pg_monitor',
+                    'pg_read_server_files',
+                    'pg_write_server_files',
+                    'pg_execute_server_program',
+                    'pg_signal_backend',
+                    'pg_checkpoint',
+                    'pg_use_reserved_connections',
+                    'pg_create_subscription',
+                    'pg_maintain'
+                 )
+              )
+        """)).scalar_one_or_none()
+        if privileged_memberships:
+            raise RuntimeError(
+                f"PostgreSQL runtime role {expected_role} has privileged role membership: "
+                + ", ".join(privileged_memberships)
+            )
+
         if require_rls:
             required = sorted(REQUIRED_RLS_TABLES)
             truncate_tables = connection.execute(text("""
