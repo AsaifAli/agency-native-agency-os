@@ -890,3 +890,30 @@ def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
             ))
         app_engine.dispose()
         role_admin_engine.dispose()
+
+
+def test_postgres_role_verifier_rejects_privileged_role_membership():
+    # Use the disposable cluster administrator for role membership changes;
+    # the migration owner intentionally has no CREATEROLE or admin option.
+    role_admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL") or ADMIN_URL
+    role_admin_engine = create_engine(role_admin_url, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    try:
+        with role_admin_engine.begin() as connection:
+            connection.execute(text(
+                "GRANT pg_read_server_files TO agency_os_test_app"
+            ))
+        with pytest.raises(RuntimeError, match="privileged role membership"):
+            verify_postgres_role(
+                app_engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_test_app",
+            )
+    finally:
+        with role_admin_engine.begin() as connection:
+            connection.execute(text(
+                "REVOKE pg_read_server_files FROM agency_os_test_app"
+            ))
+        app_engine.dispose()
+        role_admin_engine.dispose()
