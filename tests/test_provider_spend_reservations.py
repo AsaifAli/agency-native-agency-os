@@ -24,6 +24,7 @@ from app.provider_spend import (
     mark_claude_provider_session_unknown,
     _provider_usage_snapshot_sha256,
 )
+from app.provider_usage_reconciliation import _persist_snapshot
 
 
 @pytest.fixture
@@ -424,3 +425,86 @@ def test_failed_execution_records_usage_while_worker_attempt_is_live(spend_conte
         provider_usage={"input_tokens": 10, "output_tokens": 5},
     )
     assert observed["called"] is True
+
+
+
+def test_expired_claude_session_reconciliation_settles_unknown_hold_idempotently(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-reconcile",
+    )
+    ctx["db"].commit()
+
+    attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+    assert recover_expired_execution_leases(ctx["db"]) == 1
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert reservation.status == "unknown"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 250
+    assert account.settled_minor == 0
+
+    usage = {
+        "input_tokens": 1200,
+        "output_tokens": 300,
+        "list_cost_minor": 90,
+        "currency": "USD",
+    }
+    observed_at = datetime.now(timezone.utc)
+    outcome = _persist_snapshot(
+        ctx["Session"],
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        external_run_id="claude-session-reconcile",
+        usage=usage,
+        observed_at=observed_at,
+    )
+    assert outcome == "reconciled"
+
+    ctx["db"].expire_all()
+    reservation = ctx["db"].query(ProviderSpendReservation).one()
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    settlement = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).one()
+    observation = ctx["db"].query(ProviderUsageObservation).filter_by(
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        provider_session_id="claude-session-reconcile",
+    ).one()
+    assert reservation.status == "settled"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 90
+    assert settlement.amount_minor == 90
+    assert settlement.observation_id == observation.id
+    assert settlement.source == "provider_reconciliation"
+
+    duplicate = _persist_snapshot(
+        ctx["Session"],
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        external_run_id="claude-session-reconcile",
+        usage=usage,
+        observed_at=observed_at + timedelta(minutes=1),
+    )
+    assert duplicate == "skipped"
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 1
+    assert ctx["db"].query(ProviderUsageObservation).filter_by(
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        snapshot_sha256=_provider_usage_snapshot_sha256(usage),
+    ).count() == 1

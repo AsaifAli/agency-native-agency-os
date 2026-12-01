@@ -25,6 +25,7 @@ from app.worker_service import (
     _record_provider_usage_observation,
     _validate_provider_usage,
 )
+from app.provider_spend import settle_claude_provider_session_from_usage
 
 logger = logging.getLogger(__name__)
 SessionFactory = Callable[[], Session]
@@ -140,6 +141,22 @@ def _persist_snapshot(
             })
             result["usage_reconciliation"] = previous_marker
             attempt.result = result
+            # Older reconciled snapshots may predate spend settlement wiring.
+            # Re-recording is idempotent and lets this path backfill the hold.
+            _record_provider_usage_observation(
+                db,
+                execution,
+                attempt,
+                normalized,
+                source="provider_session_reconciliation",
+            )
+            settle_claude_provider_session_from_usage(
+                db,
+                execution_id=execution.id,
+                attempt_id=attempt.id,
+                usage=normalized,
+                now=observed_at,
+            )
             db.commit()
             return "skipped"
 
@@ -165,6 +182,13 @@ def _persist_snapshot(
             attempt,
             normalized,
             source="provider_session_reconciliation",
+        )
+        settle_claude_provider_session_from_usage(
+            db,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            usage=normalized,
+            now=observed_at,
         )
         db.commit()
         return "reconciled"
