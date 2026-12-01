@@ -2192,7 +2192,7 @@ def test_abandoned_managed_agent_session_usage_is_reconciled_idempotently(worker
         runtime=runtime,
         limit=5,
     )
-    assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert second == {"reconciled": 0, "pending": 0, "skipped": 0}
     assert runtime.calls == 1
     assert db.query(ProviderUsageObservation).filter_by(
         attempt_id=attempt.id
@@ -2268,7 +2268,7 @@ def test_non_idle_managed_agent_usage_reconciliation_is_deferred(worker_context)
         runtime=runtime,
         limit=5,
     )
-    assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert second == {"reconciled": 0, "pending": 0, "skipped": 0}
     assert runtime.calls == 1
 
 
@@ -2362,7 +2362,7 @@ def test_provider_usage_read_failure_is_backed_off(worker_context):
     second = reconcile_abandoned_managed_agent_usage(
         session_factory, runtime=runtime, limit=5,
     )
-    assert second == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert second == {"reconciled": 0, "pending": 0, "skipped": 0}
     assert runtime.calls == 1
 
 

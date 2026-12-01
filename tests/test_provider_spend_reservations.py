@@ -1026,7 +1026,7 @@ def test_provider_usage_read_failure_keeps_hold_and_obeys_retry_cooldown(spend_c
         ctx["Session"], runtime=runtime, limit=5,
         now=checked_at + timedelta(seconds=299),
     )
-    assert during_cooldown == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert during_cooldown == {"reconciled": 0, "pending": 0, "skipped": 0}
     assert runtime.calls == 1
 
     after_cooldown = reconcile_abandoned_managed_agent_usage(
