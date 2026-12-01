@@ -311,7 +311,8 @@ def reconcile_abandoned_managed_agent_usage(
 
                 result = raw_result if isinstance(raw_result, dict) else {}
                 if _recently_checked(result, observed_at):
-                    counts["skipped"] += 1
+                    # This row is ineligible for this scan window, not a
+                    # reconciliation outcome; keep searching without counting it.
                     continue
 
                 candidates.append((attempt_id, execution_id, external_run_id))
