@@ -22,6 +22,7 @@ from app.provider_spend import (
     ProviderSpendReservationError,
     reserve_claude_provider_session,
     mark_claude_provider_session_unknown,
+    settle_claude_provider_session_from_usage,
     _provider_usage_snapshot_sha256,
 )
 from app.provider_usage_reconciliation import _persist_snapshot
@@ -508,3 +509,100 @@ def test_expired_claude_session_reconciliation_settles_unknown_hold_idempotently
         attempt_id=attempt.id,
         snapshot_sha256=_provider_usage_snapshot_sha256(usage),
     ).count() == 1
+
+
+
+def test_claude_completion_settles_actual_cost_above_reserved_amount_once(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-overrun",
+    )
+    ctx["db"].commit()
+
+    usage = {
+        "input_tokens": 5000,
+        "output_tokens": 2000,
+        "list_cost_minor": 400,
+        "currency": "USD",
+    }
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-overrun",
+            "status": "succeeded",
+            "detail": "completed above reserved estimate",
+            "usage": usage,
+        },
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    settlements = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).all()
+    assert reservation.status == "settled"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 400
+    assert len(settlements) == 1
+    assert settlements[0].amount_minor == 400
+
+    # Reprocessing the same persisted observation must not debit or ledger twice.
+    settled_again = settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id, usage=usage,
+    )
+    ctx["db"].commit()
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert settled_again.id == reservation.id
+    assert account.settled_minor == 400
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 1
+
+
+def test_claude_completion_without_provider_cost_keeps_reservation_held(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-no-cost",
+    )
+    ctx["db"].commit()
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-no-cost",
+            "status": "succeeded",
+            "detail": "provider omitted billable cost",
+            "usage": {"input_tokens": 5000, "output_tokens": 2000},
+        },
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert reservation.status == "reserved"
+    assert account.reserved_minor == 250
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 0
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 0
