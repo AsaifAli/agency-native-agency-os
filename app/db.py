@@ -255,7 +255,7 @@ def verify_postgres_role(
 
                 for clause, predicate in predicates:
                     normalized = (
-                        re.sub(r"[\\s()]+", "", str(predicate)).lower()
+                        re.sub(r"[\s()]+", "", str(predicate)).lower()
                         if predicate is not None
                         else ""
                     )
