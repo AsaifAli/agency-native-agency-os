@@ -863,3 +863,26 @@ def test_postgres_role_verifier_rejects_runtime_truncate_privilege():
             ))
         app_engine.dispose()
         admin_engine.dispose()
+
+def test_postgres_role_verifier_rejects_runtime_role_escalation_attributes():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                "ALTER ROLE agency_os_test_app CREATEDB"
+            ))
+        with pytest.raises(RuntimeError, match="privileged role attributes"):
+            verify_postgres_role(
+                app_engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_test_app",
+            )
+    finally:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                "ALTER ROLE agency_os_test_app NOCREATEDB NOCREATEROLE NOREPLICATION"
+            ))
+        app_engine.dispose()
+        admin_engine.dispose()
