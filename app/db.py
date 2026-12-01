@@ -166,6 +166,24 @@ def verify_postgres_role(
             )
         if require_rls:
             required = sorted(REQUIRED_RLS_TABLES)
+            truncate_tables = connection.execute(text("""
+                SELECT array_agg(
+                    format('%I.%I', n.nspname, c.relname)
+                    ORDER BY n.nspname, c.relname
+                )
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                  AND c.relname = ANY(:required_tables)
+                  AND has_table_privilege(current_user, c.oid, 'TRUNCATE')
+            """), {"required_tables": required}).scalar_one_or_none()
+            if truncate_tables:
+                raise RuntimeError(
+                    "PostgreSQL tenant RLS runtime role has forbidden TRUNCATE "
+                    "privilege on tables: " + ", ".join(truncate_tables)
+                )
+
             inventory = connection.execute(text("""
                 SELECT
                     count(*) AS present_count,
