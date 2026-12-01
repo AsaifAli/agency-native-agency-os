@@ -263,6 +263,50 @@ def test_proposal_requires_single_use_founder_pricing_approval(client):
         db.close()
 
 
+def test_proposal_pricing_approval_rejects_mutated_scope(client):
+    created = client.post(f"/v1/orgs/{client.org_id}/operations/proposals", headers=headers(), json={
+        "workspace_id": client.ws_id, "opportunity_id": client.opportunity_id,
+        "title": "Approved scope snapshot", "service_line": "AI Engineering",
+        "scope_summary": "Build and evaluate the agreed workflow.",
+        "deliverables": ["Workflow API"], "assumptions": ["Client provides access"],
+        "exclusions": ["Third-party fees"], "amount_minor": 750000,
+        "currency": "INR", "validity_days": 30,
+    })
+    assert created.status_code == 201, created.text
+    proposal_id = created.json()["id"]
+    submitted = client.post(
+        f"/v1/orgs/{client.org_id}/operations/proposals/{proposal_id}/submit-for-approval",
+        headers=headers(),
+    )
+    assert submitted.status_code == 200, submitted.text
+    approval_id = submitted.json()["approval_id"]
+    db = client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        approval.status = ApprovalStatus.approved
+        approval.decided_by = client.user_id
+        approval.decided_at = datetime.now(timezone.utc)
+        proposal = db.query(Proposal).filter_by(id=proposal_id).one()
+        proposal.scope_summary = "Unapproved expanded scope"
+        db.commit()
+    finally:
+        db.close()
+
+    approved = client.post(
+        f"/v1/orgs/{client.org_id}/operations/proposals/{proposal_id}/approve",
+        headers=headers(), json={"approval_id": approval_id},
+    )
+    assert approved.status_code == 403
+    db = client.session_factory()
+    try:
+        proposal = db.query(Proposal).filter_by(id=proposal_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert proposal.status == "pending_approval"
+        assert approval.consumed_at is None
+    finally:
+        db.close()
+
+
 def test_founder_can_reject_proposal_and_approval_together(client):
     org, ws = client.org_id, client.ws_id
     created = client.post(f"/v1/orgs/{org}/operations/proposals", headers=headers(), json={
@@ -569,6 +613,52 @@ def test_contract_requires_approved_proposal_and_records_signed_evidence(client)
     )
     assert replay.status_code == 409
 
+
+
+def test_contract_execution_rejects_mutated_terms_after_approval(client):
+    proposal_id = _create_approved_proposal_for_contract(client)
+    created = client.post(
+        "/v1/orgs/" + client.org_id + "/operations/contracts", headers=headers(),
+        json={"workspace_id": client.ws_id, "proposal_id": proposal_id,
+              "contract_number": "AG-2026-SNAPSHOT", "title": "Snapshot Agreement"},
+    )
+    assert created.status_code == 201, created.text
+    contract_id = created.json()["id"]
+    submitted = client.post(
+        f"/v1/orgs/{client.org_id}/operations/contracts/{contract_id}/submit-for-approval",
+        headers=headers(),
+    )
+    assert submitted.status_code == 200, submitted.text
+    approval_id = submitted.json()["approval_id"]
+    db = client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        approval.status = ApprovalStatus.approved
+        approval.decided_by = client.user_id
+        approval.decided_at = datetime.now(timezone.utc)
+        contract = db.query(ContractRecord).filter_by(id=contract_id).one()
+        contract.terms_snapshot = {**contract.terms_snapshot, "scope_summary": "Changed after approval"}
+        db.commit()
+    finally:
+        db.close()
+
+    executed = client.post(
+        f"/v1/orgs/{client.org_id}/operations/contracts/{contract_id}/record-execution",
+        headers=headers(), json={
+            "approval_id": approval_id, "signed_reference": "signed-copy://mutated",
+            "signed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert executed.status_code == 403
+    db = client.session_factory()
+    try:
+        contract = db.query(ContractRecord).filter_by(id=contract_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert contract.status == "pending_approval"
+        assert contract.signed_reference is None
+        assert approval.consumed_at is None
+    finally:
+        db.close()
 
 
 def test_founder_can_reject_contract_execution_and_approval_together(client):

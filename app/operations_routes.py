@@ -683,6 +683,44 @@ def create_invoice_draft(
     return item
 
 
+def _contract_execution_approval_payload(item: ContractRecord) -> dict:
+    """Return the complete contract terms covered by execution approval."""
+    return {
+        "contract_number": item.contract_number,
+        "title": item.title,
+        "amount_minor": item.amount_minor,
+        "currency": item.currency,
+        "client_id": item.client_id,
+        "proposal_id": item.proposal_id,
+        "terms_snapshot": dict(item.terms_snapshot or {}),
+    }
+
+
+def _proposal_pricing_approval_payload(item: Proposal) -> dict:
+    """Return all proposal scope and commercial terms covered by pricing approval."""
+    return {
+        "opportunity_id": item.opportunity_id,
+        "service_offering_id": item.service_offering_id,
+        "service_offering_snapshot": dict(item.service_offering_snapshot or {}),
+        "title": item.title,
+        "service_line": item.service_line,
+        "scope_summary": item.scope_summary,
+        "deliverables": list(item.deliverables or []),
+        "assumptions": list(item.assumptions or []),
+        "exclusions": list(item.exclusions or []),
+        "amount_minor": item.amount_minor,
+        "currency": item.currency,
+        "validity_days": item.validity_days,
+        "engagement_type": item.engagement_type,
+        "billing_frequency": item.billing_frequency,
+        "term_months": item.term_months,
+        "included_hours_per_period": item.included_hours_per_period,
+        "rollover_hours": item.rollover_hours,
+        "support_response_hours": item.support_response_hours,
+        "auto_renew": item.auto_renew,
+    }
+
+
 def _invoice_issue_approval_payload(item: InvoiceRecord) -> dict:
     """Return the exact commercial invoice fields covered by issue approval."""
     return {
@@ -1278,11 +1316,7 @@ def submit_contract_for_approval(
     approval = Approval(
         org_id=org_id, workspace_id=item.workspace_id, action_type="contract.execute",
         resource_id=item.id, idempotency_key=f"contract-execute:{item.id}",
-        request_payload={
-            "contract_number": item.contract_number, "title": item.title,
-            "amount_minor": item.amount_minor, "currency": item.currency,
-            "client_id": item.client_id, "proposal_id": item.proposal_id,
-        },
+        request_payload=_contract_execution_approval_payload(item),
         requested_by=p.user.id,
     )
     db.add(approval)
@@ -1321,6 +1355,7 @@ def record_contract_execution(
         db, approval_id=body.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="contract.execute",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_contract_execution_approval_payload(item),
     )
     item.status = "executed"
     item.signed_reference = body.signed_reference.strip()
@@ -1475,8 +1510,7 @@ def submit_proposal_for_approval(
     approval = Approval(
         org_id=org_id, workspace_id=item.workspace_id, action_type="pricing.change",
         resource_id=item.id, idempotency_key=f"proposal-pricing:{item.id}",
-        request_payload={"proposal_title": item.title, "service_line": item.service_line,
-                         "amount_minor": item.amount_minor, "currency": item.currency},
+        request_payload=_proposal_pricing_approval_payload(item),
         requested_by=p.user.id,
     )
     db.add(approval)
@@ -1507,6 +1541,7 @@ def approve_proposal(
         db, approval_id=body.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="pricing.change",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_proposal_pricing_approval_payload(item),
     )
     item.status = "approved"
     item.approved_by = p.user.id
