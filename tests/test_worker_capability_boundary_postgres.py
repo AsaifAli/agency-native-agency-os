@@ -56,6 +56,41 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+
+def test_worker_has_only_required_provider_spend_accounting_grants():
+    worker_engine = create_engine(WORKER_URL, pool_pre_ping=True)
+    try:
+        with worker_engine.connect() as connection:
+            privileges = connection.execute(text("""
+                SELECT
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_policies', 'SELECT'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_accounts',
+                        'SELECT,INSERT,UPDATE'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_reservations',
+                        'SELECT,INSERT,UPDATE'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_ledger_entries',
+                        'SELECT,INSERT'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_ledger_entries',
+                        'UPDATE'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_ledger_entries',
+                        'DELETE'
+                    )
+            """)).one()
+        assert tuple(privileges) == (True, True, True, True, False, False)
+    finally:
+        worker_engine.dispose()
+
 def _next_workspace_fixture_ids(db):
     """Allocate two adjacent 36-character IDs after retained workspaces.
 

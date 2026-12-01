@@ -472,3 +472,133 @@ def mark_claude_provider_session_unknown(
     db.flush()
     return reservation
 
+
+
+
+def release_claude_provider_session_reservation(
+    db, *, execution_id: str, attempt_id: str, worker_id: str,
+    reason: str, now: datetime | None = None,
+):
+    """Release a reservation only after a definitive provider create rejection.
+
+    The active worker lease and exact execution capability are revalidated.
+    A linked provider session is never released; ambiguous outcomes remain held.
+    The caller owns the transaction.
+    """
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ProviderSpendReservationError("A bounded release reason is required")
+    transition_time = now or datetime.now(timezone.utc)
+    if transition_time.tzinfo is None or transition_time.utcoffset() is None:
+        raise ProviderSpendReservationError("Release time must be timezone-aware")
+
+    try:
+        execution, attempt = _get_owned_execution_attempt(
+            db, execution_id=execution_id, attempt_id=attempt_id,
+            worker_id=worker_id,
+        )
+    except WorkerServiceError as exc:
+        raise ProviderSpendReservationError(
+            "The worker does not own a live execution attempt"
+        ) from exc
+
+    provider = "claude_managed_agents"
+    if (
+        execution.runtime != provider
+        or execution.status != ExecutionStatus.running
+        or attempt.status != ExecutionAttemptStatus.running
+    ):
+        raise ProviderSpendReservationError(
+            "Only a live Claude execution attempt may release provider spend"
+        )
+
+    if db.get_bind().dialect.name == "postgresql":
+        capability = db.info.get("agency_os_worker_capability")
+        if (
+            capability is None
+            or capability.execution_id != execution_id
+            or capability.attempt_id != attempt_id
+            or capability.worker_id != worker_id
+            or capability.org_id != execution.org_id
+            or capability.workspace_id != execution.workspace_id
+            or capability.lease_generation != attempt.lease_generation
+            or not isinstance(capability.token, bytes)
+            or len(capability.token) != 32
+        ):
+            raise ProviderSpendReservationError(
+                "A matching live worker execution capability is required"
+            )
+
+    reservation = (
+        db.query(ProviderSpendReservation)
+        .filter_by(
+            org_id=execution.org_id,
+            workspace_id=execution.workspace_id,
+            execution_id=execution_id,
+            attempt_id=attempt_id,
+            provider=provider,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if reservation is None or reservation.status == "released":
+        return reservation
+    if reservation.status != "reserved":
+        return reservation
+    if reservation.provider_session_id is not None or attempt.external_run_id is not None:
+        raise ProviderSpendReservationError(
+            "A linked provider session cannot be released"
+        )
+
+    account = (
+        db.query(ProviderSpendAccount)
+        .filter_by(
+            org_id=reservation.org_id,
+            workspace_id=reservation.workspace_id,
+            provider=reservation.provider,
+            currency=reservation.currency,
+            period_start=reservation.period_start,
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if account is None or account.reserved_minor < reservation.amount_minor:
+        raise ProviderSpendReservationError(
+            "The reservation's monthly account bucket is missing or inconsistent"
+        )
+
+    released_at = transition_time.astimezone(timezone.utc)
+    account.reserved_minor -= reservation.amount_minor
+    account.version += 1
+    account.updated_at = released_at
+    reservation.status = "released"
+    reservation.updated_at = released_at
+
+    db.add(ProviderSpendLedgerEntry(
+        org_id=reservation.org_id,
+        workspace_id=reservation.workspace_id,
+        reservation_id=reservation.id,
+        event_type="released",
+        amount_minor=reservation.amount_minor,
+        idempotency_key=f"provider-spend:released:{reservation.id}",
+        reason=reason,
+        source="worker",
+    ))
+    record_event(
+        db,
+        reservation.org_id,
+        None,
+        "execution.provider_spend_released",
+        "execution",
+        execution.id,
+        reservation.workspace_id,
+        {
+            "reservation_id": reservation.id,
+            "attempt_id": attempt.id,
+            "provider": provider,
+            "amount_minor": reservation.amount_minor,
+            "currency": reservation.currency,
+            "reason": reason,
+        },
+    )
+    db.flush()
+    return reservation

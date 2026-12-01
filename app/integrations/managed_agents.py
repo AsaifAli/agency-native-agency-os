@@ -77,7 +77,8 @@ class ManagedAgentsRuntime(AgentRuntime):
         if response.status_code < 200 or response.status_code >= 300:
             raise RuntimeNotConfiguredError(
                 "Claude Managed Agents rejected the request; verify credentials, "
-                "agent, environment and beta access."
+                "agent, environment and beta access.",
+                status_code=response.status_code,
             )
         try:
             return response.json()
@@ -1012,7 +1013,26 @@ class ManagedAgentsRuntime(AgentRuntime):
                     request.reserve_provider_session()
                 try:
                     created = self._request(client, "POST", "/v1/sessions", json=body)
-                except RuntimeNotConfiguredError:
+                except RuntimeNotConfiguredError as exc:
+                    # Only these explicit 4xx responses establish that the
+                    # create request was rejected before a session was created.
+                    # Conflicts and all ambiguous/transport/server outcomes keep
+                    # the reservation held for manual reconciliation.
+                    definitive_rejections = {400, 401, 403, 404, 413}
+                    if exc.status_code in definitive_rejections:
+                        if request.release_provider_session is None:
+                            raise RuntimeManualReviewRequired(
+                                "Claude rejected session creation, but the OS "
+                                "reservation could not be released; manual review is required."
+                            ) from exc
+                        request.release_provider_session(exc.status_code)
+                    else:
+                        if mcp_state is not None:
+                            cleanup_mcp("MCP_SESSION_CREATE_UNCERTAIN")
+                        raise RuntimeManualReviewRequired(
+                            "Claude session creation was rejected without a definitive "
+                            "no-session guarantee; the spend reservation remains held."
+                        ) from exc
                     if mcp_state is not None:
                         cleanup_mcp("MCP_SESSION_CREATE_REJECTED")
                     raise

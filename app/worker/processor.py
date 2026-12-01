@@ -352,6 +352,24 @@ def process_one_execution(
 
             request.reserve_provider_session = reserve_claude_session_spend
 
+            def release_claude_session_spend(status_code: int) -> None:
+                from app.provider_spend import release_claude_provider_session_reservation
+
+                with session_factory() as spend_db:
+                    release_claude_provider_session_reservation(
+                        spend_db,
+                        execution_id=execution_id,
+                        attempt_id=attempt_id,
+                        worker_id=worker_id,
+                        reason=(
+                            "Claude Managed Agents definitively rejected session "
+                            f"creation with HTTP {status_code}"
+                        ),
+                    )
+                    spend_db.commit()
+
+            request.release_provider_session = release_claude_session_spend
+
         def persist_resume_event(resume_token: str, provider_event_id: str) -> None:
             from app.execution_controls import persist_execution_resume_event
             with session_factory() as callback_db:

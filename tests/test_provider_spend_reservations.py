@@ -22,6 +22,7 @@ from app.provider_spend import (
     ProviderSpendReservationError,
     reserve_claude_provider_session,
     mark_claude_provider_session_unknown,
+    release_claude_provider_session_reservation,
     settle_claude_provider_session_from_usage,
     _provider_usage_snapshot_sha256,
 )
@@ -175,6 +176,102 @@ def test_reservation_rejects_wrong_worker_or_non_running_attempt(spend_context):
 
     assert ctx["db"].query(ProviderSpendReservation).count() == 0
 
+
+
+
+def test_definitive_provider_rejection_releases_unlinked_reservation_once(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+
+    released = release_claude_provider_session_reservation(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        reason="Provider definitively rejected session creation with HTTP 400",
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    entries = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id,
+    ).order_by(ProviderSpendLedgerEntry.created_at.asc()).all()
+    assert released.id == reservation.id
+    assert reservation.status == "released"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 0
+    assert [entry.event_type for entry in entries] == ["reserved", "released"]
+    assert entries[-1].amount_minor == 250
+    assert entries[-1].source == "worker"
+
+    # A duplicate callback cannot decrement the bucket or append another entry.
+    again = release_claude_provider_session_reservation(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker",
+        reason="Duplicate definitive rejection callback",
+    )
+    ctx["db"].commit()
+    assert again.id == reservation.id
+    assert account.reserved_minor == 0
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="released",
+    ).count() == 1
+
+
+def test_provider_session_reservation_cannot_be_released_after_session_link(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-already-created",
+    )
+    ctx["db"].commit()
+
+    with pytest.raises(ProviderSpendReservationError, match="linked provider session"):
+        release_claude_provider_session_reservation(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="spend-worker", reason="Synthetic rejection",
+        )
+    ctx["db"].rollback()
+    ctx["db"].refresh(reservation)
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert reservation.status == "reserved"
+    assert account.reserved_minor == 250
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="released",
+    ).count() == 0
+
+
+def test_provider_session_reservation_release_requires_current_worker(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+
+    with pytest.raises(ProviderSpendReservationError, match="does not own"):
+        release_claude_provider_session_reservation(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="different-worker", reason="Synthetic rejection",
+        )
+    ctx["db"].rollback()
+    ctx["db"].refresh(reservation)
+    assert reservation.status == "reserved"
+    assert ctx["db"].query(ProviderSpendAccount).one().reserved_minor == 250
 
 def test_reservation_rejects_invalid_or_float_amount(spend_context):
     ctx = spend_context

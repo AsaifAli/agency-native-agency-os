@@ -30,6 +30,8 @@ class ExecutionRequest:
     # The worker implementation persists an OS-owned reservation in its own
     # short transaction; the adapter never owns accounting state.
     reserve_provider_session: Callable[[], None] | None = None
+    # Called only when the provider definitively rejects session creation.
+    release_provider_session: Callable[[int], None] | None = None
     persist_resume_event: Callable[[str, str], None] | None = None
     persist_control_event: Callable[[str, str], None] | None = None
     execute_custom_tool: Callable[[str, dict, str], dict] | None = None
@@ -57,6 +59,10 @@ class RuntimeExecutionError(Exception):
 
 class RuntimeNotConfiguredError(RuntimeExecutionError):
     """The requested runtime or provider configuration is unavailable."""
+
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class RuntimeTransientError(RuntimeExecutionError):
