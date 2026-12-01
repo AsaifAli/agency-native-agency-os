@@ -2011,12 +2011,29 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
                     "usage": {
                         "input_tokens": 1200,
                         "output_tokens": 300,
-                        "list_cost_minor": 90,
+                        "list_cost_minor": 400,
                         "currency": "USD",
                     },
                 },
             )
             scoped_db.commit()
+
+        # The provider's actual $4.00 charge exceeds the $3.00 monthly cap.
+        # The worker that lost the initial race remains live, so retry its
+        # reservation after settlement to prove the settled overrun blocks it.
+        blocked_index = outcomes.index("blocked")
+        blocked_capability, blocked_worker_id, blocked_scoped_factory = capabilities[blocked_index]
+        with blocked_scoped_factory() as scoped_db:
+            with pytest.raises(ProviderSpendLimitExceeded):
+                reserve_claude_provider_session(
+                    scoped_db,
+                    execution_id=blocked_capability.execution_id,
+                    attempt_id=blocked_capability.attempt_id,
+                    worker_id=blocked_worker_id,
+                    amount_minor=1,
+                    now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+                )
+            scoped_db.rollback()
 
         with Admin() as db:
             account = db.query(ProviderSpendAccount).filter_by(
@@ -2024,12 +2041,17 @@ def test_concurrent_claude_reservations_cannot_overspend_workspace_monthly_cap(m
                 provider="claude_managed_agents",
             ).one()
             assert account.reserved_minor == 0
-            assert account.settled_minor == 90
+            assert account.settled_minor == 400
             assert account.unknown_minor == 0
-            reservation = db.query(ProviderSpendReservation).filter_by(
+            reservations = db.query(ProviderSpendReservation).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
-            ).one()
+            ).all()
+            assert len(reservations) == 1
+            reservation = reservations[0]
             assert reservation.status == "settled"
+            assert db.query(ProviderSpendLedgerEntry).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+            ).count() == 2
             assert reservation.provider_session_id == provider_session_id
             ledger = db.query(ProviderSpendLedgerEntry).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
