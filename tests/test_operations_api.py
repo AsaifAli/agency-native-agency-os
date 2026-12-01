@@ -842,6 +842,65 @@ def test_onboarding_requires_executed_contract_checklist_and_delivery_approval(c
 
 
 
+def test_delivery_activation_rejects_mutated_plan_after_approval(client):
+    contract_id = _create_executed_contract(client, "AG-2026-ACTIVATION-SNAPSHOT")
+    created = client.post(
+        f"/v1/orgs/{client.org_id}/operations/onboardings",
+        headers=headers(), json={"workspace_id": client.ws_id, "contract_id": contract_id},
+    )
+    assert created.status_code == 201, created.text
+    onboarding_id = created.json()["id"]
+    checklist = client.get(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist",
+        headers=headers(),
+    )
+    assert checklist.status_code == 200, checklist.text
+    for item in checklist.json():
+        updated = client.patch(
+            f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/checklist/{item['id']}",
+            headers=headers(), json={"status": "completed", "note": "Reviewed and confirmed with the client."},
+        )
+        assert updated.status_code == 200, updated.text
+    submitted = client.post(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/submit-for-activation",
+        headers=headers(), json={
+            "project_name": "Approved project name", "budget_minor": 500000,
+            "estimated_hours": 80, "due_date": "2027-03-01T12:00:00+00:00",
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    approval_id = submitted.json()["approval_id"]
+    db = client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        approval.status = ApprovalStatus.approved
+        approval.decided_by = client.user_id
+        approval.decided_at = datetime.now(timezone.utc)
+        onboarding = db.query(ClientOnboarding).filter_by(id=onboarding_id).one()
+        onboarding.budget_minor = 700000
+        db.commit()
+    finally:
+        db.close()
+
+    activated = client.post(
+        f"/v1/orgs/{client.org_id}/operations/onboardings/{onboarding_id}/activate",
+        headers=headers(),
+    )
+    assert activated.status_code == 403
+    db = client.session_factory()
+    try:
+        onboarding = db.query(ClientOnboarding).filter_by(id=onboarding_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert onboarding.status == "pending_approval"
+        assert onboarding.project_id is None
+        assert approval.consumed_at is None
+        assert db.query(Project).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id, name="Approved project name"
+        ).count() == 0
+    finally:
+        db.close()
+
+
 def test_rejected_delivery_activation_returns_to_preparation_for_retry(client):
     contract_id = _create_executed_contract(client, "AG-2026-RETRY")
     created = client.post(

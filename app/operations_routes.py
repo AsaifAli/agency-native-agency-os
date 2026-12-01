@@ -683,6 +683,18 @@ def create_invoice_draft(
     return item
 
 
+def _delivery_activation_approval_payload(item: ClientOnboarding, contract: ContractRecord) -> dict:
+    """Return the activation plan and executed contract identity covered by approval."""
+    return {
+        "contract_id": contract.id,
+        "client_id": item.client_id,
+        "project_name": item.project_name,
+        "budget_minor": item.budget_minor,
+        "estimated_hours": item.estimated_hours,
+        "due_date": item.due_date.isoformat() if item.due_date else None,
+    }
+
+
 def _contract_execution_approval_payload(item: ContractRecord) -> dict:
     """Return the complete contract terms covered by execution approval."""
     return {
@@ -1170,6 +1182,7 @@ def activate_onboarding(
         db, approval_id=item.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="delivery.activate",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_delivery_activation_approval_payload(item, contract),
     )
     proposal = db.query(Proposal).filter_by(
         id=contract.proposal_id, org_id=org_id, workspace_id=item.workspace_id,
