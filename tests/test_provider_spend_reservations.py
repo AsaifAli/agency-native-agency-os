@@ -1037,3 +1037,75 @@ def test_provider_usage_read_failure_keeps_hold_and_obeys_retry_cooldown(spend_c
     assert runtime.calls == 2
     ctx["db"].expire_all()
     assert ctx["db"].query(ProviderSpendAccount).one().reserved_minor == 250
+
+
+def test_reconciler_scans_past_skipped_rows(spend_context):
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = spend_context
+    execution, first_attempt = _running_attempt(ctx)
+    checked_at = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    old_finished_at = checked_at - timedelta(days=1)
+    first_attempt.runtime = "claude_managed_agents"
+    first_attempt.status = ExecutionAttemptStatus.abandoned
+    first_attempt.external_run_id = "claude-session-recent-0000"
+    first_attempt.finished_at = old_finished_at
+    first_attempt.result = {
+        "usage_reconciliation": {
+            "status": "pending",
+            "checked_at": (checked_at - timedelta(seconds=60)).isoformat(),
+        },
+    }
+
+    attempts = []
+    for number in range(2, 1001):
+        attempts.append(ExecutionAttempt(
+            id=str(uuid.uuid4()),
+            execution_id=execution.id,
+            attempt_number=number,
+            runtime="claude_managed_agents",
+            status=ExecutionAttemptStatus.abandoned,
+            external_run_id=f"claude-session-recent-{number:04d}",
+            finished_at=old_finished_at,
+            result={
+                "usage_reconciliation": {
+                    "status": "pending",
+                    "checked_at": (checked_at - timedelta(seconds=60)).isoformat(),
+                },
+            },
+        ))
+
+    eligible_attempt = ExecutionAttempt(
+        id=str(uuid.uuid4()),
+        execution_id=execution.id,
+        attempt_number=1001,
+        runtime="claude_managed_agents",
+        status=ExecutionAttemptStatus.abandoned,
+        external_run_id="claude-session-eligible-after-scan-window",
+        finished_at=checked_at,
+        result={"detail": "no prior reconciliation marker"},
+    )
+    attempts.append(eligible_attempt)
+    execution.status = ExecutionStatus.failed
+    ctx["db"].add_all(attempts)
+    ctx["db"].commit()
+
+    class Runtime:
+        calls = []
+
+        def fetch_idle_session_usage(self, session_id):
+            self.calls.append(session_id)
+            return {
+                "input_tokens": 100,
+                "output_tokens": 25,
+                "list_cost_minor": 7,
+                "currency": "USD",
+            }
+
+    runtime = Runtime()
+    result = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=1, now=checked_at,
+    )
+
+    assert result == {"reconciled": 1, "pending": 0, "skipped": 0}
+    assert runtime.calls == ["claude-session-eligible-after-scan-window"]
