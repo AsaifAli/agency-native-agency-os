@@ -16,7 +16,7 @@ from app.models import (
     ProviderUsageObservation, Task, User, Workspace,
     ExecutionStatus, ExecutionAttemptStatus,
 )
-from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, fail_execution, recover_expired_execution_leases, start_execution
+from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, fail_execution, promote_due_retries, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
@@ -606,3 +606,97 @@ def test_claude_completion_without_provider_cost_keeps_reservation_held(spend_co
     assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
         reservation_id=reservation.id, event_type="settled",
     ).count() == 0
+
+
+
+def test_resumed_claude_attempt_settles_original_session_reservation(spend_context):
+    ctx = spend_context
+    execution, first_attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=first_attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=first_attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-resumed",
+    )
+    ctx["db"].commit()
+
+    # Simulate worker loss after the provider session ID was persisted.
+    first_attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+    assert recover_expired_execution_leases(ctx["db"]) == 1
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+    assert reservation.status == "unknown"
+    assert reservation.attempt_id == first_attempt.id
+    assert reservation.provider_session_id == "claude-session-resumed"
+
+    # Make the retry due, then claim a distinct attempt for the same execution.
+    execution.next_retry_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+    assert promote_due_retries(ctx["db"]) == 1
+    ctx["db"].commit()
+
+    claimed = claim_next_execution(ctx["db"], worker_id="spend-worker-retry")
+    assert claimed is not None
+    resumed_execution, resumed_attempt = claimed
+    assert resumed_execution.id == execution.id
+    assert resumed_attempt.id != first_attempt.id
+    start_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=resumed_attempt.id,
+        worker_id="spend-worker-retry",
+    )
+    ctx["db"].commit()
+
+    # The resumed worker attaches to the existing provider session; no second
+    # spend reservation is created for this attempt.
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=resumed_attempt.id,
+        worker_id="spend-worker-retry", external_run_id="claude-session-resumed",
+    )
+    ctx["db"].commit()
+    assert ctx["db"].query(ProviderSpendReservation).count() == 1
+
+    complete_execution(
+        ctx["db"], execution_id=execution.id, attempt_id=resumed_attempt.id,
+        worker_id="spend-worker-retry",
+        result={
+            "provider": "claude_managed_agents",
+            "external_run_id": "claude-session-resumed",
+            "status": "succeeded",
+            "detail": "resumed provider session completed",
+            "usage": {
+                "input_tokens": 3200,
+                "output_tokens": 900,
+                "list_cost_minor": 175,
+                "currency": "USD",
+            },
+        },
+    )
+    ctx["db"].commit()
+    ctx["db"].refresh(reservation)
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    settlement = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).one()
+    observation = ctx["db"].query(ProviderUsageObservation).filter_by(
+        execution_id=execution.id,
+        attempt_id=resumed_attempt.id,
+        provider_session_id="claude-session-resumed",
+    ).one()
+
+    assert reservation.status == "settled"
+    assert reservation.attempt_id == first_attempt.id
+    assert reservation.provider_session_id == "claude-session-resumed"
+    assert account.reserved_minor == 0
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 175
+    assert settlement.amount_minor == 175
+    assert settlement.observation_id == observation.id
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 1
