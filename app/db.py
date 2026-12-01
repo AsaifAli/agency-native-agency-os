@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -193,6 +195,81 @@ def verify_postgres_role(
                     f"found {inventory['present_count']} tables, "
                     f"{inventory['protected_count']} FORCE-RLS tables, "
                     f"{inventory['policy_table_count']} tables with policies)"
+                )
+
+            # pg_policies exposes the effective policy expressions and target
+            # roles. A policy for an unrelated role does not govern this
+            # connection; inherited role membership is evaluated by PostgreSQL.
+            policies = connection.execute(text("""
+                SELECT
+                    p.tablename,
+                    p.policyname,
+                    p.permissive,
+                    p.cmd,
+                    p.qual,
+                    p.with_check,
+                    EXISTS (
+                        SELECT 1
+                        FROM unnest(p.roles) AS policy_roles(role_name)
+                        WHERE policy_roles.role_name = 'public'::name
+                           OR pg_has_role(
+                                current_user,
+                                policy_roles.role_name,
+                                'USAGE'
+                           )
+                    ) AS applies_to_current_role
+                FROM pg_policies AS p
+                WHERE p.schemaname = 'public'
+                  AND p.tablename = ANY(:required_tables)
+            """), {"required_tables": required}).mappings().all()
+
+            unbounded_policies = []
+            for policy in policies:
+                if (
+                    not policy["applies_to_current_role"]
+                    or str(policy["permissive"]).upper() != "PERMISSIVE"
+                ):
+                    continue
+
+                command = str(policy["cmd"]).upper()
+                if command in {"SELECT", "DELETE"}:
+                    predicates = [("USING", policy["qual"])]
+                elif command == "INSERT":
+                    predicates = [("WITH CHECK", policy["with_check"])]
+                elif command in {"UPDATE", "ALL"}:
+                    effective_check = (
+                        policy["with_check"]
+                        if policy["with_check"] is not None
+                        else policy["qual"]
+                    )
+                    predicates = [
+                        ("USING", policy["qual"]),
+                        ("WITH CHECK", effective_check),
+                    ]
+                else:
+                    unbounded_policies.append(
+                        f"{policy['tablename']}.{policy['policyname']} "
+                        f"(unsupported command {command})"
+                    )
+                    continue
+
+                for clause, predicate in predicates:
+                    normalized = (
+                        re.sub(r"[\\s()]+", "", str(predicate)).lower()
+                        if predicate is not None
+                        else ""
+                    )
+                    if normalized in {"", "true", "true::boolean"}:
+                        unbounded_policies.append(
+                            f"{policy['tablename']}.{policy['policyname']} "
+                            f"({clause} is unbounded)"
+                        )
+
+            if unbounded_policies:
+                details = "; ".join(sorted(set(unbounded_policies))[:20])
+                raise RuntimeError(
+                    "PostgreSQL tenant RLS has unbounded permissive policies "
+                    f"applicable to role {expected_role}: {details}"
                 )
 
 
