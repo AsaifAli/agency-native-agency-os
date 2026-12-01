@@ -839,3 +839,27 @@ def test_postgres_role_verifier_rejects_unbounded_permissive_tenant_policy():
             ))
         app_engine.dispose()
         admin_engine.dispose()
+
+
+def test_postgres_role_verifier_rejects_runtime_truncate_privilege():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                "GRANT TRUNCATE ON TABLE public.tasks TO agency_os_test_app"
+            ))
+        with pytest.raises(RuntimeError, match="TRUNCATE"):
+            verify_postgres_role(
+                app_engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_test_app",
+            )
+    finally:
+        with admin_engine.begin() as connection:
+            connection.execute(text(
+                "REVOKE TRUNCATE ON TABLE public.tasks FROM agency_os_test_app"
+            ))
+        app_engine.dispose()
+        admin_engine.dispose()
