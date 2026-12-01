@@ -12,7 +12,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, func, or_
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import (
@@ -235,66 +236,92 @@ def reconcile_abandoned_managed_agent_usage(
 
     observed_at = _utc(now or datetime.now(timezone.utc))
     counts = {"reconciled": 0, "pending": 0, "skipped": 0}
-    with session_factory() as db:
-        rows = (
-            db.query(
-                ExecutionAttempt.id,
-                ExecutionAttempt.execution_id,
-                ExecutionAttempt.external_run_id,
-                ExecutionAttempt.result,
-                ExecutionAttempt.attempt_number,
-            )
-            .join(Execution, Execution.id == ExecutionAttempt.execution_id)
-            .filter(
-                Execution.runtime == "claude_managed_agents",
-                Execution.status.in_((ExecutionStatus.succeeded, ExecutionStatus.failed)),
-                ExecutionAttempt.runtime == "claude_managed_agents",
-                ExecutionAttempt.status.in_((
-                    ExecutionAttemptStatus.succeeded,
-                    ExecutionAttemptStatus.abandoned,
-                    ExecutionAttemptStatus.failed,
-                )),
-                ExecutionAttempt.external_run_id.is_not(None),
-            )
-            .order_by(ExecutionAttempt.finished_at.asc(), ExecutionAttempt.id.asc())
-            .limit(1000)
-            .all()
-        )
-
     candidates = []
-    latest_by_session = {}
-    for attempt_id, execution_id, external_run_id, raw_result, attempt_number in rows:
-        key = (execution_id, external_run_id)
-        current = latest_by_session.get(key)
-        if current is None or attempt_number > current[0]:
-            latest_by_session[key] = (
-                attempt_number, attempt_id, execution_id, external_run_id, raw_result,
+    scan_cursor = None
+    scan_page_size = 1000
+    latest_attempt = aliased(ExecutionAttempt)
+    sort_time = func.coalesce(ExecutionAttempt.finished_at, ExecutionAttempt.created_at)
+
+    # Page through the ordered candidate set. The correlated anti-join keeps
+    # only the latest terminal attempt for each provider session before paging,
+    # so a retry just beyond a page boundary cannot cause an older attempt to
+    # be selected. Each page uses a short DB scope; provider calls happen only
+    # after all selection scopes have closed.
+    while len(candidates) < limit:
+        with session_factory() as db:
+            newer_terminal_attempt = (
+                db.query(latest_attempt.id)
+                .filter(
+                    latest_attempt.execution_id == ExecutionAttempt.execution_id,
+                    latest_attempt.external_run_id == ExecutionAttempt.external_run_id,
+                    latest_attempt.attempt_number > ExecutionAttempt.attempt_number,
+                    latest_attempt.runtime == "claude_managed_agents",
+                    latest_attempt.status.in_((
+                        ExecutionAttemptStatus.succeeded,
+                        ExecutionAttemptStatus.abandoned,
+                        ExecutionAttemptStatus.failed,
+                    )),
+                )
+                .exists()
             )
-
-    # A successful completion may already have persisted authoritative usage
-    # and settled its reservation in the worker transaction. Such sessions are
-    # not reconciliation candidates, even when no reconciliation marker exists.
-    # Keep this lookup in a short DB scope; provider HTTP calls remain below and
-    # outside every database transaction.
-    with session_factory() as db:
-        for _number, attempt_id, execution_id, external_run_id, raw_result in latest_by_session.values():
-            settled = db.query(ProviderSpendReservation.id).filter_by(
-                execution_id=execution_id,
-                provider="claude_managed_agents",
-                provider_session_id=external_run_id,
-                status="settled",
-            ).first()
-            if settled is not None:
-                counts["skipped"] += 1
-                continue
-
-            result = raw_result if isinstance(raw_result, dict) else {}
-            if _recently_checked(result, observed_at):
-                counts["skipped"] += 1
-                continue
-            candidates.append((attempt_id, execution_id, external_run_id))
-            if len(candidates) >= limit:
+            query = (
+                db.query(
+                    ExecutionAttempt.id,
+                    ExecutionAttempt.execution_id,
+                    ExecutionAttempt.external_run_id,
+                    ExecutionAttempt.result,
+                    ExecutionAttempt.attempt_number,
+                    sort_time.label("scan_sort_time"),
+                )
+                .join(Execution, Execution.id == ExecutionAttempt.execution_id)
+                .filter(
+                    Execution.runtime == "claude_managed_agents",
+                    Execution.status.in_((ExecutionStatus.succeeded, ExecutionStatus.failed)),
+                    ExecutionAttempt.runtime == "claude_managed_agents",
+                    ExecutionAttempt.status.in_((
+                        ExecutionAttemptStatus.succeeded,
+                        ExecutionAttemptStatus.abandoned,
+                        ExecutionAttemptStatus.failed,
+                    )),
+                    ExecutionAttempt.external_run_id.is_not(None),
+                    ~newer_terminal_attempt,
+                )
+            )
+            if scan_cursor is not None:
+                cursor_time, cursor_id = scan_cursor
+                query = query.filter(or_(
+                    sort_time > cursor_time,
+                    and_(sort_time == cursor_time, ExecutionAttempt.id > cursor_id),
+                ))
+            rows = (
+                query
+                .order_by(sort_time.asc(), ExecutionAttempt.id.asc())
+                .limit(scan_page_size)
+                .all()
+            )
+            if not rows:
                 break
+
+            for attempt_id, execution_id, external_run_id, raw_result, _number, row_sort_time in rows:
+                scan_cursor = (row_sort_time, attempt_id)
+                settled = db.query(ProviderSpendReservation.id).filter_by(
+                    execution_id=execution_id,
+                    provider="claude_managed_agents",
+                    provider_session_id=external_run_id,
+                    status="settled",
+                ).first()
+                if settled is not None:
+                    counts["skipped"] += 1
+                    continue
+
+                result = raw_result if isinstance(raw_result, dict) else {}
+                if _recently_checked(result, observed_at):
+                    counts["skipped"] += 1
+                    continue
+
+                candidates.append((attempt_id, execution_id, external_run_id))
+                if len(candidates) >= limit:
+                    break
 
     for attempt_id, execution_id, external_run_id in candidates:
         try:
