@@ -88,3 +88,130 @@ def test_postgres_role_verification_requires_an_exact_expected_role():
             )
     finally:
         engine.dispose()
+
+
+def test_postgres_role_verification_rejects_public_schema_create_privilege():
+    from types import SimpleNamespace
+
+    class Result:
+        def __init__(self, mapping=None, scalar=None):
+            self.mapping = mapping
+            self.scalar = scalar
+
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return self.mapping
+
+        def one(self):
+            return self.mapping
+
+        def scalar_one_or_none(self):
+            return self.scalar
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement, parameters=None):
+            sql = str(statement)
+            if "FROM pg_roles r WHERE r.rolname=current_user" in sql:
+                return Result(mapping={
+                    "login_role": "agency_os_app",
+                    "role_name": "agency_os_app",
+                    "rolsuper": False,
+                    "rolbypassrls": False,
+                    "rolcreatedb": False,
+                    "rolcreaterole": False,
+                    "rolreplication": False,
+                    "owns_rls_tables": False,
+                })
+            if "WITH RECURSIVE role_memberships" in sql:
+                return Result(scalar=None)
+            if "has_schema_privilege" in sql:
+                return Result(mapping={
+                    "public_usage": True,
+                    "public_create": True,
+                    "private_usage": True,
+                    "private_create": False,
+                    "checkpoint_usage": False,
+                    "checkpoint_create": False,
+                    "database_create": False,
+                })
+            raise AssertionError(f"Unexpected SQL in fake role verification: {sql}")
+
+    class Engine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self):
+            return Connection()
+
+    with pytest.raises(RuntimeError, match="schema privileges"):
+        verify_postgres_role(
+            Engine(),
+            expected_bypassrls=False,
+            require_rls=False,
+            expected_role="agency_os_app",
+        )
+
+
+def test_postgres_role_verification_rejects_role_switch_from_privileged_login():
+    from types import SimpleNamespace
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return {
+                "login_role": "agency_os_migrator",
+                "role_name": "agency_os_app",
+                "rolsuper": False,
+                "rolbypassrls": False,
+                "rolcreatedb": False,
+                "rolcreaterole": False,
+                "rolreplication": False,
+                "owns_rls_tables": False,
+            }
+
+        def scalar_one_or_none(self):
+            return None
+
+        def one(self):
+            return {
+                "public_usage": True,
+                "public_create": False,
+                "private_usage": True,
+                "private_create": False,
+                "checkpoint_usage": False,
+                "checkpoint_create": False,
+                "database_create": False,
+            }
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, statement, parameters=None):
+            return Result()
+
+    class Engine:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def connect(self):
+            return Connection()
+
+    with pytest.raises(RuntimeError, match="exact agency_os_app"):
+        verify_postgres_role(
+            Engine(),
+            expected_bypassrls=False,
+            require_rls=False,
+            expected_role="agency_os_app",
+        )

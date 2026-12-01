@@ -147,7 +147,8 @@ def verify_postgres_role(
         raise RuntimeError("Production database role verification requires PostgreSQL")
     with database_engine.connect() as connection:
         role = connection.execute(text("""
-            SELECT r.rolname AS role_name, r.rolsuper, r.rolbypassrls,
+            SELECT session_user AS login_role, r.rolname AS role_name,
+                r.rolsuper, r.rolbypassrls,
                 r.rolcreatedb, r.rolcreaterole, r.rolreplication,
                 EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                     WHERE n.nspname='public' AND c.relrowsecurity AND c.relowner=r.oid) owns_rls_tables
@@ -155,6 +156,7 @@ def verify_postgres_role(
         """)).mappings().one_or_none()
         if (
             role is None
+            or role["login_role"] != expected_role
             or role["role_name"] != expected_role
             or role["rolsuper"]
             or role["rolcreatedb"]
@@ -220,6 +222,50 @@ def verify_postgres_role(
             raise RuntimeError(
                 f"PostgreSQL runtime role {expected_role} has privileged role membership: "
                 + ", ".join(privileged_memberships)
+            )
+
+        # Runtime identities need USAGE, never CREATE, in the application
+        # schemas. The checkpoint schema is reserved for its isolated worker.
+        # Check effective privileges so PUBLIC grants and inherited grants are
+        # detected as well as direct role grants.
+        schema_privileges = connection.execute(text("""
+            SELECT
+                pg_catalog.has_schema_privilege(
+                    current_user, 'public', 'USAGE'
+                ) AS public_usage,
+                pg_catalog.has_schema_privilege(
+                    current_user, 'public', 'CREATE'
+                ) AS public_create,
+                pg_catalog.has_schema_privilege(
+                    current_user, 'agency_os_private', 'USAGE'
+                ) AS private_usage,
+                pg_catalog.has_schema_privilege(
+                    current_user, 'agency_os_private', 'CREATE'
+                ) AS private_create,
+                pg_catalog.has_schema_privilege(
+                    current_user, 'agency_os_checkpoint', 'USAGE'
+                ) AS checkpoint_usage,
+                pg_catalog.has_schema_privilege(
+                    current_user, 'agency_os_checkpoint', 'CREATE'
+                ) AS checkpoint_create,
+                pg_catalog.has_database_privilege(
+                    current_user, current_database(), 'CREATE'
+                ) AS database_create
+        """)).mappings().one()
+        if (
+            not schema_privileges["public_usage"]
+            or schema_privileges["public_create"]
+            or not schema_privileges["private_usage"]
+            or schema_privileges["private_create"]
+            or schema_privileges["checkpoint_usage"]
+            or schema_privileges["checkpoint_create"]
+            or schema_privileges["database_create"]
+        ):
+            raise RuntimeError(
+                f"PostgreSQL runtime role {expected_role} schema privileges "
+                "differ from the reviewed policy "
+                "(requires public/private USAGE only; no schema or database CREATE; "
+                "no checkpoint-schema access)"
             )
 
         if require_rls:

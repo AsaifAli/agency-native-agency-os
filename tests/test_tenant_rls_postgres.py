@@ -3,7 +3,7 @@ import os
 import uuid
 from datetime import datetime, timedelta, timezone
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 from app.db import set_rls_context, verify_postgres_role
@@ -924,3 +924,74 @@ def test_postgres_role_verifier_rejects_privileged_role_membership():
             ))
         app_engine.dispose()
         role_admin_engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("grant_sql", "revoke_sql"),
+    [
+        (
+            "GRANT CREATE ON SCHEMA public TO agency_os_test_app",
+            "REVOKE CREATE ON SCHEMA public FROM agency_os_test_app",
+        ),
+        (
+            "GRANT CREATE ON SCHEMA agency_os_private TO agency_os_test_app",
+            "REVOKE CREATE ON SCHEMA agency_os_private FROM agency_os_test_app",
+        ),
+        (
+            "GRANT USAGE ON SCHEMA agency_os_checkpoint TO agency_os_test_app",
+            "REVOKE USAGE ON SCHEMA agency_os_checkpoint FROM agency_os_test_app",
+        ),
+        (
+            "GRANT CREATE ON DATABASE agency_os_worker_test TO agency_os_test_app",
+            "REVOKE CREATE ON DATABASE agency_os_worker_test FROM agency_os_test_app",
+        ),
+    ],
+)
+def test_postgres_role_verifier_rejects_runtime_schema_or_database_escalation(
+    grant_sql, revoke_sql,
+):
+    admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL") or ADMIN_URL
+    admin_engine = create_engine(admin_url, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    try:
+        with admin_engine.begin() as connection:
+            connection.execute(text(grant_sql))
+        with pytest.raises(RuntimeError, match="schema privileges"):
+            verify_postgres_role(
+                app_engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_test_app",
+            )
+    finally:
+        with admin_engine.begin() as connection:
+            connection.execute(text(revoke_sql))
+        app_engine.dispose()
+        admin_engine.dispose()
+
+
+
+def test_postgres_role_verifier_rejects_privileged_login_after_set_role():
+    # A superuser or migrator login must not pass verification merely because
+    # connection startup switched current_user to the expected runtime role.
+    role_admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL") or ADMIN_URL
+    engine = create_engine(role_admin_url, pool_pre_ping=True)
+
+    @event.listens_for(engine, "connect")
+    def set_runtime_role(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SET ROLE agency_os_app")
+        finally:
+            cursor.close()
+
+    try:
+        with pytest.raises(RuntimeError, match="exact agency_os_app"):
+            verify_postgres_role(
+                engine,
+                expected_bypassrls=False,
+                require_rls=True,
+                expected_role="agency_os_app",
+            )
+    finally:
+        engine.dispose()
