@@ -1,4 +1,6 @@
 from pathlib import Path
+import subprocess
+import sys
 
 import app.db as db
 from app.worker import runner
@@ -160,3 +162,19 @@ def test_ci_builds_and_executes_hardened_runtime_image():
     assert "os.geteuid()==10001" in workflow
     assert "NoNewPrivs:" in workflow
     assert "CapEff:" in workflow
+
+
+def test_importing_core_models_registers_workforce_tables_in_shared_metadata():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.db import Base; import app.models; "
+            "assert 'workforce_members' in Base.metadata.tables",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
