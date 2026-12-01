@@ -237,15 +237,17 @@ def reconcile_abandoned_managed_agent_usage(
     observed_at = _utc(now or datetime.now(timezone.utc))
     counts = {"reconciled": 0, "pending": 0, "skipped": 0}
     candidates = []
-    scan_cursor = None
+    scan_offset = 0
     scan_page_size = 1000
     latest_attempt = aliased(ExecutionAttempt)
+    sort_time = func.coalesce(ExecutionAttempt.finished_at, ExecutionAttempt.created_at)
 
     # Page through the ordered candidate set. The correlated anti-join keeps
     # only the latest terminal attempt for each provider session before paging,
     # so a retry just beyond a page boundary cannot cause an older attempt to
-    # be selected. Each page uses a short DB scope; provider calls happen only
-    # after all selection scopes have closed.
+    # be selected. Offset paging avoids relying on driver-specific round trips
+    # for the untyped COALESCE expression. Each page uses a short DB scope;
+    # provider calls happen only after all selection scopes have closed.
     while len(candidates) < limit:
         with session_factory() as db:
             newer_terminal_attempt = (
@@ -285,21 +287,18 @@ def reconcile_abandoned_managed_agent_usage(
                     ~newer_terminal_attempt,
                 )
             )
-            if scan_cursor is not None:
-                query = query.filter(ExecutionAttempt.id > scan_cursor)
             rows = (
                 query
-                .order_by(ExecutionAttempt.id.asc())
+                .order_by(sort_time.asc(), ExecutionAttempt.id.asc())
+                .offset(scan_offset)
                 .limit(scan_page_size)
                 .all()
             )
             if not rows:
                 break
+            scan_offset += len(rows)
 
             for attempt_id, execution_id, external_run_id, raw_result, _number in rows:
-                # A unique primary-key cursor is portable across SQLite and
-                # PostgreSQL and cannot lose rows to timestamp coercion.
-                scan_cursor = attempt_id
                 settled = db.query(ProviderSpendReservation.id).filter_by(
                     execution_id=execution_id,
                     provider="claude_managed_agents",
