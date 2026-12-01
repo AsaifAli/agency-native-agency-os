@@ -82,6 +82,24 @@ def _active_block(db: Session, org_id: str, workspace_id: str, contact_id: str, 
     ).with_for_update().first()
 
 
+def _message_approval_payload(item: OutboundMessage, sender: OutboundSender) -> dict:
+    """Bind founder approval to the exact outbound content and sender/consent snapshot."""
+    return {
+        "channel": item.channel,
+        "recipient": item.recipient,
+        "sender_id": sender.id,
+        "sender": sender.email_address,
+        "sender_snapshot": dict(item.sender_snapshot or {}),
+        "subject": item.subject,
+        "body": item.body,
+        "purpose": item.purpose,
+        "contact_id": item.contact_id,
+        "lead_id": item.lead_id,
+        "consent_id": item.consent_id,
+        "consent_snapshot": dict(item.consent_snapshot or {}),
+    }
+
+
 def _validate_message_sendability(db: Session, org_id: str, item: OutboundMessage, sender: OutboundSender):
     if sender.status != "active":
         raise HTTPException(409, "Outbound sender is not founder-approved and active")
@@ -423,11 +441,7 @@ def submit_message_for_approval(
         org_id=org_id, workspace_id=item.workspace_id,
         action_type="external_communication.sensitive", resource_id=item.id,
         idempotency_key=f"outreach-message:{item.id}:{uuid.uuid4()}",
-        request_payload={
-            "channel": item.channel, "recipient": item.recipient,
-            "sender_id": sender.id, "sender": sender.email_address,
-            "subject": item.subject, "contact_id": contact.id, "lead_id": item.lead_id,
-        },
+        request_payload=_message_approval_payload(item, sender),
         requested_by=p.user.id,
     )
     db.add(approval)
@@ -503,6 +517,7 @@ def queue_approved_message(
         db, approval_id=item.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="external_communication.sensitive",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_message_approval_payload(item, sender),
     )
     item.status = "queued"
     item.queued_at = datetime.now(timezone.utc)

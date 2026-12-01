@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
 from app.models import Approval, ApprovalStatus, FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant
+from app.telephony.models import OutboxEvent
 from app.domain_models import Contact, Lead
 import app.domain_models  # noqa: F401
 import app.operations_models  # noqa: F401
@@ -231,6 +232,42 @@ def _queue_message(client, message_id):
     assert queued.json()["provider_message_id"] is None
     return approval_id
 
+
+
+def test_outreach_queue_rejects_message_body_mutated_after_approval(client):
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+    message_id = _create_message(client, sender_id, "Approved subject")
+    approval_id = _approve_message(client, message_id)
+
+    db = client.session_factory()
+    try:
+        message = db.query(OutboundMessage).filter_by(id=message_id).one()
+        message.body = "Changed content that the founder did not approve."
+        db.commit()
+    finally:
+        db.close()
+
+    queued = client.post(
+        "/v1/orgs/" + client.org_id + "/outreach/messages/" + message_id + "/queue",
+        headers=auth(),
+    )
+    assert queued.status_code == 403, queued.text
+
+    db = client.session_factory()
+    try:
+        message = db.query(OutboundMessage).filter_by(id=message_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert message.status == "pending_approval"
+        assert message.queued_at is None
+        assert approval.consumed_at is None
+        assert db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="outreach.message_queued", aggregate_type="outbound_message",
+            aggregate_id=message_id,
+        ).count() == 0
+    finally:
+        db.close()
 
 def test_founder_approved_outreach_queue_and_reply_stop(client):
     sender_id = _create_sender(client)
