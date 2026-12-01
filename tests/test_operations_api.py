@@ -1533,7 +1533,16 @@ def test_scope_change_requires_single_use_founder_approval(client):
         approval = Approval(
             org_id=org, workspace_id=ws, action_type="scope.change.accept",
             resource_id=change_id, idempotency_key="scope-approval-1",
-            request_payload={"reason": "Founder-approved scope change"},
+            request_payload={
+                "project_id": project,
+                "title": "Add a second data source",
+                "description": "Include another internal repository",
+                "impact_summary": "Additional connector and regression coverage",
+                "estimated_hours_delta": 12,
+                "budget_delta_minor": 40000,
+                "contract_value_delta_minor": 90000,
+                "schedule_days_delta": 5,
+            },
             status=ApprovalStatus.approved, requested_by=client.user_id,
             decided_by=client.user_id, decision_note="Approved",
             decided_at=datetime.now(timezone.utc),
@@ -1560,6 +1569,71 @@ def test_scope_change_requires_single_use_founder_approval(client):
     )
     assert again.status_code == 409
 
+
+
+def test_scope_change_rejects_mutated_request_after_founder_approval(client):
+    org, ws, project_id = client.org_id, client.ws_id, client.project_id
+    created = client.post(
+        f"/v1/orgs/{org}/operations/scope-changes", headers=headers(), json={
+            "workspace_id": ws, "project_id": project_id,
+            "title": "Increase delivery capacity",
+            "description": "Add engineering capacity for the agreed scope",
+            "impact_summary": "More implementation hours",
+            "estimated_hours_delta": 8, "budget_delta_minor": 25000,
+            "contract_value_delta_minor": 30000, "schedule_days_delta": 2,
+        },
+    )
+    assert created.status_code == 201, created.text
+    change_id = created.json()["id"]
+
+    db = client.session_factory()
+    try:
+        project = db.query(Project).filter_by(id=project_id).one()
+        before = (project.budget_minor, project.contract_value_minor,
+                  project.estimated_hours, project.due_date)
+        approval = Approval(
+            org_id=org, workspace_id=ws, action_type="scope.change.accept",
+            resource_id=change_id, idempotency_key="scope-approval-mutated-request",
+            request_payload={
+                "project_id": project_id,
+                "title": "Increase delivery capacity",
+                "description": "Add engineering capacity for the agreed scope",
+                "impact_summary": "More implementation hours",
+                "estimated_hours_delta": 8,
+                "budget_delta_minor": 25000,
+                "contract_value_delta_minor": 30000,
+                "schedule_days_delta": 2,
+            },
+            status=ApprovalStatus.approved, requested_by=client.user_id,
+            decided_by=client.user_id, decision_note="Approved exact scope change",
+            decided_at=datetime.now(timezone.utc),
+        )
+        db.add(approval)
+        db.flush()
+        change = db.query(ScopeChangeRequest).filter_by(id=change_id).one()
+        change.budget_delta_minor = 250000
+        db.commit()
+        approval_id = approval.id
+    finally:
+        db.close()
+
+    response = client.post(
+        f"/v1/orgs/{org}/operations/scope-changes/{change_id}/approve",
+        headers=headers(), json={"approval_id": approval_id},
+    )
+    assert response.status_code == 403, response.text
+
+    db = client.session_factory()
+    try:
+        project = db.query(Project).filter_by(id=project_id).one()
+        assert (project.budget_minor, project.contract_value_minor,
+                project.estimated_hours, project.due_date) == before
+        change = db.query(ScopeChangeRequest).filter_by(id=change_id).one()
+        assert change.status == "pending_approval"
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert approval.consumed_at is None
+    finally:
+        db.close()
 
 def test_project_currency_must_match_cost_currency(client):
     r = client.post(f"/v1/orgs/{client.org_id}/operations/project-costs", headers=headers(), json={

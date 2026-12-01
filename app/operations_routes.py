@@ -747,6 +747,20 @@ def _proposal_pricing_approval_payload(item: Proposal) -> dict:
     }
 
 
+def _scope_change_approval_payload(item: ScopeChangeRequest) -> dict:
+    """Return the exact scope and commercial deltas covered by founder approval."""
+    return {
+        "project_id": item.project_id,
+        "title": item.title,
+        "description": item.description,
+        "impact_summary": item.impact_summary,
+        "estimated_hours_delta": item.estimated_hours_delta,
+        "budget_delta_minor": item.budget_delta_minor,
+        "contract_value_delta_minor": item.contract_value_delta_minor,
+        "schedule_days_delta": item.schedule_days_delta,
+    }
+
+
 def _invoice_issue_approval_payload(item: InvoiceRecord) -> dict:
     """Return the exact commercial invoice fields covered by issue approval."""
     return {
@@ -1678,6 +1692,7 @@ def approve_scope_change(
         db, approval_id=body.approval_id, org_id=org_id,
         workspace_id=item.workspace_id, action_type="scope.change.accept",
         resource_id=item.id, actor_user_id=p.user.id,
+        expected_request_payload=_scope_change_approval_payload(item),
     )
     new_budget = project.budget_minor + item.budget_delta_minor
     new_contract = project.contract_value_minor + item.contract_value_delta_minor
