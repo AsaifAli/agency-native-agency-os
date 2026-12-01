@@ -871,3 +871,72 @@ def test_reconciler_skips_provider_sessions_whose_reservation_was_settled_at_com
     assert runtime.calls == 0
     assert result == {"reconciled": 0, "pending": 0, "skipped": 1}
 
+
+
+
+def test_provider_usage_read_failure_keeps_hold_and_obeys_retry_cooldown(spend_context):
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-read-failure",
+    )
+    ctx["db"].commit()
+
+    execution.status = ExecutionStatus.failed
+    attempt.status = ExecutionAttemptStatus.abandoned
+    attempt.finished_at = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    ctx["db"].commit()
+
+    class Runtime:
+        calls = 0
+
+        def fetch_idle_session_usage(self, session_id):
+            self.calls += 1
+            assert session_id == "claude-session-read-failure"
+            raise RuntimeError("synthetic provider failure containing private metadata")
+
+    runtime = Runtime()
+    checked_at = datetime(2026, 11, 30, 13, tzinfo=timezone.utc)
+    first = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=5, now=checked_at,
+    )
+    assert first == {"reconciled": 0, "pending": 1, "skipped": 0}
+    assert runtime.calls == 1
+
+    ctx["db"].expire_all()
+    current_reservation = ctx["db"].get(ProviderSpendReservation, reservation.id)
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    current_attempt = ctx["db"].get(ExecutionAttempt, attempt.id)
+    marker = current_attempt.result["usage_reconciliation"]
+    assert current_reservation.status == "reserved"
+    assert account.reserved_minor == 250
+    assert account.unknown_minor == 0
+    assert account.settled_minor == 0
+    assert marker["status"] == "pending"
+    assert marker["reason"] == "provider_read_failed"
+    assert "private metadata" not in str(current_attempt.result)
+
+    during_cooldown = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=5,
+        now=checked_at + timedelta(seconds=299),
+    )
+    assert during_cooldown == {"reconciled": 0, "pending": 0, "skipped": 1}
+    assert runtime.calls == 1
+
+    after_cooldown = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=5,
+        now=checked_at + timedelta(seconds=301),
+    )
+    assert after_cooldown == {"reconciled": 0, "pending": 1, "skipped": 0}
+    assert runtime.calls == 2
+    ctx["db"].expire_all()
+    assert ctx["db"].query(ProviderSpendAccount).one().reserved_minor == 250
