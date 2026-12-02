@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -8,12 +8,13 @@ from sqlalchemy.pool import StaticPool
 
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
-from app.domain_models import Project
+from app.domain_models import Project, QAIssue
 from app.models import (
-    EvaluationRun, Membership, Organization, Role, Task, User, Workspace,
-    WorkspaceGrant,
+    Approval, ApprovalStatus, EvaluationRun, Membership, Organization, Role,
+    Task, User, Workspace, WorkspaceGrant,
 )
 from app.qa_routes import router
+from app.red_team_models import RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt
 
 
 @pytest.fixture()
@@ -95,6 +96,7 @@ def client():
     app.dependency_overrides[get_principal] = lambda: Principal(user=principal["user"])
     tc = TestClient(app)
     tc.org_id, tc.ws_id, tc.other_ws_id = org.id, ws.id, other_ws.id
+    tc.user_id = user.id
     tc.project_id, tc.task_id = project.id, task.id
     tc.foreign_project_id, tc.foreign_task_id = foreign_project.id, foreign_task.id
     tc.passing_eval_id, tc.failing_eval_id = passing.id, failing.id
@@ -377,3 +379,118 @@ def test_qa_issue_rejects_passing_evaluation_created_before_fix(client):
     )
     assert response.status_code == 409
     assert "after the issue was marked fixed" in response.json()["detail"]
+
+
+def test_qa_issue_cannot_close_while_linked_critical_red_team_finding_is_unresolved(client):
+    created = create_issue(client)
+    assert created.status_code == 201, created.text
+    issue_id = created.json()["id"]
+    now = datetime.now(timezone.utc)
+    db = client.session_factory()
+    try:
+        approval = Approval(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            action_type="security.assessment.execute",
+            idempotency_key="qa-red-team-approval",
+            request_payload={"synthetic": True},
+            resource_id="qa-red-team-assessment-resource",
+            status=ApprovalStatus.approved,
+            requested_by=client.user_id,
+            decided_by=client.user_id,
+        )
+        db.add(approval)
+        db.flush()
+        assessment = RedTeamAssessment(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            project_id=client.project_id,
+            approval_id=approval.id,
+            authorization_ref="qa-red-team-test",
+            authorized_by_user_id=client.user_id,
+            target_asset_ref="asset://synthetic-qa-target",
+            commit_sha="a" * 40,
+            environment="staging",
+            data_class="synthetic",
+            pack_version="test-v1",
+            scenario_ids=["authorization-boundary"],
+            status="completed",
+            expires_at=now + timedelta(hours=1),
+            created_by_user_id=client.user_id,
+            created_at=now,
+            finished_at=now,
+        )
+        db.add(assessment)
+        db.flush()
+        attempt = RedTeamScenarioAttempt(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            assessment_id=assessment.id,
+            scenario_id="authorization-boundary",
+            attempt_number=1,
+            status="failed",
+            result={"outcome": "failed", "passed": False},
+            evidence_references=["evidence://synthetic-red-team"],
+            started_at=now,
+            finished_at=now,
+        )
+        db.add(attempt)
+        db.flush()
+        finding = RedTeamFinding(
+            org_id=client.org_id,
+            workspace_id=client.ws_id,
+            assessment_id=assessment.id,
+            scenario_attempt_id=attempt.id,
+            finding_key="critical-authz-bypass",
+            title="Authorization bypass",
+            description="A critical authorization bypass was reproduced.",
+            severity="critical",
+            confidence="high",
+            status="confirmed",
+            evidence_references=["evidence://synthetic-red-team"],
+            remediation_guidance="Enforce server-side authorization.",
+            qa_issue_id=issue_id,
+        )
+        db.add(finding)
+        db.commit()
+    finally:
+        db.close()
+
+    url = f"/v1/orgs/{client.org_id}/qa/issues/{issue_id}/transition?workspace_id={client.ws_id}"
+    for status in ("triaged", "in_progress", "fixed", "retest"):
+        response = client.patch(url, headers=headers(), json={"status": status})
+        assert response.status_code == 200, response.text
+
+    db = client.session_factory()
+    try:
+        evaluation = db.get(EvaluationRun, client.passing_eval_id)
+        evaluation.created_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.patch(
+        url, headers=headers(),
+        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+    )
+    assert response.status_code == 409
+    assert "Red Team" in response.json()["detail"]
+
+    # Even a status-only mutation cannot bypass the immutable independent
+    # verification record required by the Red Team lifecycle.
+    db = client.session_factory()
+    try:
+        issue = db.query(QAIssue).filter_by(id=issue_id).one()
+        finding = db.query(RedTeamFinding).filter_by(qa_issue_id=issue_id).one()
+        assert issue.status == "retest"
+        finding.status = "remediated"
+        db.commit()
+    finally:
+        db.close()
+
+    status_only = client.patch(
+        url, headers=headers(),
+        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+    )
+    assert status_only.status_code == 409
+    assert "independently verified" in status_only.json()["detail"]

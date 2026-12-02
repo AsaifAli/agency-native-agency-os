@@ -17,6 +17,7 @@ from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.domain_models import Milestone, Project, QAIssue
 from app.models import AuditEvent, EvaluationRun, Membership, Role, Task, WorkspaceGrant
+from app.red_team_models import RedTeamFinding, RedTeamFindingVerification
 
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/qa", tags=["quality-assurance"])
@@ -236,6 +237,25 @@ def transition_qa_issue(
             raise HTTPException(409, "A failed evaluation cannot close a QA issue")
         if issue.fixed_at is None or _utc(evaluation.created_at) <= _utc(issue.fixed_at):
             raise HTTPException(409, "Retest evaluation must be created after the issue was marked fixed")
+        passed_verification_exists = db.query(RedTeamFindingVerification.id).filter(
+            RedTeamFindingVerification.org_id == RedTeamFinding.org_id,
+            RedTeamFindingVerification.workspace_id == RedTeamFinding.workspace_id,
+            RedTeamFindingVerification.finding_id == RedTeamFinding.id,
+            RedTeamFindingVerification.outcome == "passed",
+        ).exists()
+        unresolved_red_team_blocker = db.query(RedTeamFinding.id).filter(
+            RedTeamFinding.org_id == org_id,
+            RedTeamFinding.workspace_id == workspace_id,
+            RedTeamFinding.qa_issue_id == issue.id,
+            RedTeamFinding.severity.in_({"critical", "high"}),
+        ).filter(
+            (RedTeamFinding.status != "remediated") | (~passed_verification_exists)
+        ).first()
+        if unresolved_red_team_blocker is not None:
+            raise HTTPException(
+                409,
+                "Linked critical/high Red Team findings require an independently verified remediation before QA issue closure",
+            )
     elif previous == "retest" and body.status == "in_progress" and body.retest_evaluation_run_id:
         evaluation = db.query(EvaluationRun).filter_by(
             id=body.retest_evaluation_run_id,

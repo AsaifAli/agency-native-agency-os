@@ -1,6 +1,6 @@
 # AI Red Team and Client Voice Agent — Implementation Contract
 
-**Status:** Red-team skill, bounded synthetic scenario engine, persisted assessment/attempt/finding workflow, private evidence storage and evidence-based Evaluation Harness pack are implemented in source. A worker processor supports injected reviewed runners, evidence persistence and lease heartbeats, but the production runner registry remains empty, so real assessment attempts are not executed. A deterministic voice-session policy guard and its test contract are also implemented. Trusted runner attestation, remediation/retest workflow, real-time voice runtime and live telephony remain unimplemented and disabled. Runtime/test status must be confirmed from CI; no live client scan or call is claimed.
+**Status:** Red-team skill, bounded synthetic scenario engine, persisted assessment/attempt/finding workflow, private evidence storage and evidence-based Evaluation Harness pack are implemented in source. A worker processor supports injected reviewed runners, evidence persistence and lease heartbeats, but the production runner registry remains empty, so real assessment attempts are not executed. The append-only remediation/retest workflow is implemented, and QA issue closure now blocks linked critical/high findings until a passed independent verification is persisted. A deterministic voice-session policy guard and its test contract are also implemented. Trusted runner attestation, the complete commit-bound production release gate, real-time voice runtime and live telephony remain unimplemented and disabled. Runtime/test status must be confirmed from CI; no live client scan or call is claimed.
 
 This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
 
@@ -75,7 +75,7 @@ Use CVSS where applicable alongside an agency severity. Critical findings includ
 
 - Wire only reviewed, version-pinned scenario adapters and a private evidence provider into a controlled worker deployment; keep the registry disabled until sandboxing, egress denial, resource limits, data policy and authorization checks are independently reviewed.
 - Complete runner identity/attestation and bind evidence to immutable commit, runner identity, scenario/tool versions and artifact hashes before any release gate.
-- Connect the existing QA issue handoff to remediation submissions and verified retest records, including assignment/ownership and due-date tracking; add a non-bypassable critical/high release gate.
+- Extend the QA issue handoff with assignment/ownership and due-date tracking; add a non-bypassable commit-bound critical/high release gate and founder-authorized, expiring high-risk acceptance. Critical findings must never be waived.
 - Verify retention/deletion and orphan-evidence reconciliation across database records, object versions, logs and backups.
 - Confirm the founder-authorized scope API and approval consumption remain atomic under concurrency; never accept caller-supplied authorization booleans.
 
@@ -207,7 +207,7 @@ Before live calls, implement:
 
 - Runtime provisioning/activation of these agents and production registration of reviewed scanner adapters.
 - External scanner integrations (Promptfoo/Garak/PyRIT/Semgrep/Trivy), isolated execution environment and trusted runner attestation.
-- Remediation ticket lifecycle, independent retest workflow and non-bypassable release gate.
+- QA closure enforcement for independently verified critical/high findings; complete commit-bound release gate and expiring risk-acceptance workflow remain outstanding.
 - Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification integration, signed webhook adapter or executed human transfer.
 - Client-facing production calls, recording or transcription provider execution.
 
