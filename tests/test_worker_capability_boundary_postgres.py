@@ -46,6 +46,7 @@ from app.provider_spend import (
     ProviderSpendLimitExceeded, ProviderSpendReservationError,
     reserve_claude_provider_session, release_claude_provider_session_reservation,
 )
+from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
 from app.models import Agent, DataClass, Organization, Task, User, Workspace
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
@@ -2283,3 +2284,108 @@ def test_worker_can_release_only_unlinked_provider_spend_with_live_capability(mo
         worker_engine.dispose()
         admin_engine.dispose()
 
+
+
+
+def test_postgres_reconciler_selects_latest_terminal_attempt_for_shared_session(monkeypatch):
+    """The production PostgreSQL query must reconcile only the newest retry."""
+    import app.execution_service as execution_service
+
+    monkeypatch.setattr(
+        execution_service, "is_runtime_available",
+        lambda runtime: runtime == "claude_managed_agents",
+    )
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex[:12]
+    user = User(email=f"usage-reconcile-{suffix}@example.test")
+    org = Organization(name=f"Usage reconciliation {suffix}")
+    session_id = f"claude-reconcile-{suffix}"
+    try:
+        with Admin() as db:
+            db.add_all([user, org])
+            db.flush()
+            workspace_id, _, _ = _next_workspace_fixture_ids(db)
+            workspace = Workspace(
+                id=workspace_id, org_id=org.id, name="Usage reconciliation",
+            )
+            db.add(workspace)
+            db.flush()
+            agent = Agent(
+                org_id=org.id, workspace_id=workspace.id,
+                name=f"Claude reconciliation {suffix}",
+                runtime="claude_managed_agents",
+                data_class=DataClass.synthetic, enabled=True,
+            )
+            task = Task(
+                org_id=org.id, workspace_id=workspace.id,
+                title="Reconcile provider usage", description="Synthetic",
+                created_by=user.id,
+            )
+            db.add_all([agent, task])
+            db.flush()
+            execution = create_execution(
+                db, org_id=org.id, workspace_id=workspace.id,
+                task_id=task.id, agent_id=agent.id, requested_by=user.id,
+                idempotency_key=f"usage-reconcile-{suffix}",
+            )
+            execution.status = ExecutionStatus.failed
+            older = ExecutionAttempt(
+                execution_id=execution.id,
+                attempt_number=1,
+                runtime="claude_managed_agents",
+                status=ExecutionAttemptStatus.abandoned,
+                external_run_id=session_id,
+                finished_at=datetime.now(timezone.utc) - timedelta(minutes=2),
+            )
+            latest = ExecutionAttempt(
+                execution_id=execution.id,
+                attempt_number=2,
+                runtime="claude_managed_agents",
+                status=ExecutionAttemptStatus.abandoned,
+                external_run_id=session_id,
+                finished_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            )
+            db.add_all([older, latest])
+            db.commit()
+            execution_id = execution.id
+            older_id = older.id
+            latest_id = latest.id
+            org_id = org.id
+
+        class SyntheticUsageRuntime:
+            def __init__(self):
+                self.session_ids = []
+
+            def fetch_idle_session_usage(self, provider_session_id):
+                self.session_ids.append(provider_session_id)
+                return {
+                    "input_tokens": 10,
+                    "output_tokens": 2,
+                    "list_cost_minor": 9,
+                    "currency": "USD",
+                }
+
+        runtime = SyntheticUsageRuntime()
+        result = reconcile_abandoned_managed_agent_usage(
+            Admin, runtime=runtime, limit=1,
+            now=datetime.now(timezone.utc),
+        )
+
+        assert result == {"reconciled": 1, "pending": 0, "skipped": 0}
+        assert runtime.session_ids == [session_id]
+        with Admin() as db:
+            older = db.get(ExecutionAttempt, older_id)
+            latest = db.get(ExecutionAttempt, latest_id)
+            assert older.result is None
+            assert latest.result["usage"]["list_cost_minor"] == 9
+            observation = db.query(ProviderUsageObservation).filter_by(
+                org_id=org_id,
+                execution_id=execution_id,
+                attempt_id=latest_id,
+                provider_session_id=session_id,
+                source="provider_session_reconciliation",
+            ).one()
+            assert observation.usage["list_cost_minor"] == 9
+    finally:
+        admin_engine.dispose()
