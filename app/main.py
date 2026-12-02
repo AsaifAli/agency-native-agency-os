@@ -20,6 +20,7 @@ from app.workforce_service import initialize_workforce
 from app.auth import (
     get_principal,
     require_membership,
+    require_workspace_access,
     require_workspace_access_from_context,
     require_role,
     require_founder_authority,
@@ -1070,8 +1071,9 @@ def list_audit(
     p: Principal = Depends(get_principal),
 ):
     role = require_membership(org_id, p, db)
-    require_role(role, {Role.owner, Role.admin, Role.reviewer})
-    workspace_in_org(db, org_id, workspace_id)
+    require_workspace_access(org_id, workspace_id, p, db)
+    if not has_founder_authority(db, org_id, p.user.id):
+        require_role(role, {Role.owner, Role.admin, Role.reviewer})
 
     return (
         db.query(AuditEvent)

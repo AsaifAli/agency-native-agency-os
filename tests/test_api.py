@@ -1135,3 +1135,90 @@ def test_provider_spend_summary_reports_monthly_buckets_and_remaining_cap():
     assert response.json()["unknown_minor"] == 100
     assert response.json()["committed_minor"] == 1600
     assert response.json()["remaining_minor"] == 3400
+
+
+def test_founder_authority_can_read_workspace_audit_without_privileged_org_role():
+    from app.models import AuditEvent, FounderAuthority
+
+    org_id = _grant_test_founder_authority()
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        membership = db.query(Membership).filter_by(org_id=org_id, user_id=user.id).one()
+        membership.role = Role.viewer
+        db.add(AuditEvent(
+            org_id=org_id,
+            workspace_id="ws-test",
+            actor_user_id=user.id,
+            event_type="provider_spend.policy_updated",
+            resource_type="provider_spend_policy",
+            resource_id="policy-test",
+            payload={"after": {"version": 1}},
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    response = TestClient(app).get(
+        f"/v1/orgs/{org_id}/audit",
+        params={"workspace_id": "ws-test"},
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+    )
+
+    assert response.status_code == 200
+    matching = [event for event in response.json() if event["event_type"] == "provider_spend.policy_updated"]
+    assert matching
+    assert matching[0]["actor_user_id"] is not None
+
+
+def test_workspace_audit_still_rejects_member_without_founder_authority():
+    from app.models import FounderAuthority
+
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        org = db.query(Organization).filter_by(name="Test Org").one()
+        membership = db.query(Membership).filter_by(org_id=org.id, user_id=user.id).one()
+        membership.role = Role.viewer
+        grant = db.query(FounderAuthority).filter_by(org_id=org.id, user_id=user.id).one_or_none()
+        if grant is not None:
+            grant.active = False
+        db.commit()
+        org_id = org.id
+    finally:
+        db.close()
+
+    response = TestClient(app).get(
+        f"/v1/orgs/{org_id}/audit",
+        params={"workspace_id": "ws-test"},
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+    )
+
+    assert response.status_code == 403
+
+
+
+def test_founder_audit_access_remains_limited_to_granted_workspace():
+    org_id = _grant_test_founder_authority()
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        foreign = Workspace(
+            id=f"ws-audit-{uuid.uuid4().hex[:8]}",
+            org_id=org_id,
+            name="Audit isolation test workspace",
+            created_by=user.id,
+        )
+        db.add(foreign)
+        db.commit()
+        foreign_workspace_id = foreign.id
+    finally:
+        db.close()
+
+    response = TestClient(app).get(
+        f"/v1/orgs/{org_id}/audit",
+        params={"workspace_id": foreign_workspace_id},
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+    )
+
+    assert response.status_code == 404

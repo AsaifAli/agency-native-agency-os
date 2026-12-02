@@ -52,6 +52,7 @@ class AuditOut(BaseModel):
     event_type: str
     resource_type: str
     resource_id: str
+    actor_user_id: str | None
     payload: dict
     created_at: datetime
 
