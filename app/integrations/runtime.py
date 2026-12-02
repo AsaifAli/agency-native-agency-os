@@ -41,6 +41,8 @@ class ExecutionRequest:
     revoke_mcp_session_credential: Callable[[str, str], None] | None = None
     mark_mcp_provider_credential_archived: Callable[[str, str], None] | None = None
     control_check: Callable[[], str | None] | None = None
+    # A false result means the worker no longer owns a valid execution lease.
+    lease_check: Callable[[], bool] | None = None
     request_metadata: dict = field(default_factory=dict)
 
 
@@ -83,6 +85,10 @@ class RuntimeCancelled(RuntimeExecutionError):
 
 class RuntimePaused(RuntimeExecutionError):
     """The provider acknowledged a durable OS pause request and is idle."""
+
+
+class RuntimeLeaseLost(RuntimeExecutionError):
+    """The provider session was interrupted after the worker lost its lease."""
 
 
 class RuntimeToolRejected(Exception):

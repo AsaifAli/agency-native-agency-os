@@ -1340,6 +1340,8 @@ def test_processor_does_not_persist_after_heartbeat_failure(
     class WaitingRuntime:
         def start(self, request):
             assert heartbeat_failed.wait(timeout=2)
+            assert request.lease_check is not None
+            assert request.lease_check() is False
 
             if runtime_raises:
                 raise RuntimeError("Simulated runtime failure")

@@ -319,6 +319,13 @@ def process_one_execution(
                 )
                 callback_db.commit()
 
+        def check_worker_lease() -> bool:
+            try:
+                heartbeat.assert_healthy()
+                return True
+            except Exception:
+                return False
+
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
@@ -334,6 +341,7 @@ def process_one_execution(
             attempt_number=attempt_number,
             persist_external_run_id=persist_provider_run,
             request_metadata=execution.request_metadata or {},
+            lease_check=check_worker_lease,
         )
         if execution.runtime == "claude_managed_agents":
             def reserve_claude_session_spend() -> None:

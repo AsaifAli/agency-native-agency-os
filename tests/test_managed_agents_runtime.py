@@ -13,6 +13,7 @@ from app.integrations.runtime import (
     RuntimeManualReviewRequired,
     RuntimeNotConfiguredError,
     RuntimePaused,
+    RuntimeLeaseLost,
     RuntimeTransientError,
 )
 from app.models import DataClass
@@ -584,6 +585,59 @@ def test_managed_agents_interrupts_and_drains_session_on_os_cancellation():
 
     assert state["interrupts"] == 1
     assert state["control_checks"] >= 2
+
+
+def test_managed_agents_interrupts_and_drains_session_after_worker_lease_loss():
+    calls = []
+    control_checks = []
+    lease_checks = iter([True, False])
+    interrupt_id = "sevt_lease_lost"
+
+    def control_check():
+        control_checks.append(True)
+        if len(control_checks) > 1:
+            raise AssertionError("control check must not use a lost lease capability")
+        return None
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_lease_lost"})
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_lease_lost/events":
+            assert json.loads(req.content)["events"] == [{"type": "user.interrupt"}]
+            return httpx.Response(200, json={"data": [{"id": interrupt_id}]})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_lease_lost":
+            return httpx.Response(200, json={"id": "sesn_lease_lost", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_lease_lost/events":
+            return httpx.Response(200, json={"data": [{
+                "id": interrupt_id, "type": "user.interrupt",
+                "processed_at": "2026-12-02T10:00:00Z",
+            }]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeLeaseLost):
+        runtime.start(request(
+            lease_check=lambda: next(lease_checks),
+            control_check=control_check,
+        ))
+
+    assert len(control_checks) == 1
+    assert calls.count(("POST", "/v1/sessions/sesn_lease_lost/events")) == 1
+    assert calls.count(("GET", "/v1/sessions/sesn_lease_lost")) == 1
 
 
 

@@ -25,6 +25,7 @@ from app.integrations.runtime import (
     ExecutionResult,
     RuntimeExecutionError,
     RuntimeCancelled,
+    RuntimeLeaseLost,
     RuntimePaused,
     RuntimeManualReviewRequired,
     RuntimeNotConfiguredError,
@@ -800,6 +801,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "Claude Managed Agents is not fully configured."
             )
 
+        if request.lease_check is not None and request.lease_check() is not True:
+            raise RuntimeLeaseLost("Worker execution lease was lost before provider access.")
+
         initial_control = request.control_check() if request.control_check is not None else None
         if initial_control in {"cancel", "pause"} and not request.external_run_id:
             if request.attempt_number > 1:
@@ -1128,17 +1132,25 @@ class ManagedAgentsRuntime(AgentRuntime):
             interrupt_sent = isinstance(persisted_interrupt_id, str) and bool(persisted_interrupt_id)
             interrupt_action: str | None = persisted_control.get("action") if interrupt_sent else None
             interrupt_event_id: str | None = persisted_interrupt_id if interrupt_sent else None
+            lease_lost = False
             while self.clock() < deadline:
+                if not lease_lost and request.lease_check is not None:
+                    lease_lost = request.lease_check() is not True
                 control_action = (
                     request.control_check()
-                    if request.control_check is not None
+                    if request.control_check is not None and not lease_lost
                     else None
                 )
-                if interrupt_sent and control_action == "cancel":
+                if lease_lost:
+                    # Lease loss is not a business cancellation: do not write
+                    # control state through a capability that may already be revoked.
+                    interrupt_action = "lease_lost"
+                elif interrupt_sent and control_action == "cancel":
                     # Cancellation supersedes an in-flight pause request.
                     interrupt_action = "cancel"
-                if control_action in {"cancel", "pause"} and not interrupt_sent:
-                    interrupt_action = control_action
+                if (lease_lost or control_action in {"cancel", "pause"}) and not interrupt_sent:
+                    if not lease_lost:
+                        interrupt_action = control_action
                     # Managed Agents acknowledges interruption asynchronously.
                     # Do not mark the OS execution cancelled until the provider
                     # session is idle and every workflow run has ended.
@@ -1174,6 +1186,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                 if status in {"failed", "error", "archived", "terminated"}:
                     cleanup_mcp("MCP_SESSION_TERMINAL_FAILURE")
                     if interrupt_sent and status == "terminated":
+                        if interrupt_action == "lease_lost":
+                            raise RuntimeLeaseLost("Managed Agents session terminated after worker lease loss.")
                         if interrupt_action == "pause":
                             raise RuntimeManualReviewRequired("Provider terminated the session during a pause request; resume is not safe.")
                         raise RuntimeCancelled("Claude Managed Agents session terminated after cancellation.")
@@ -1200,6 +1214,11 @@ class ManagedAgentsRuntime(AgentRuntime):
                         and status == "idle"
                         and not self._open_workflow_runs(events)
                     ):
+                        if interrupt_action == "lease_lost":
+                            cleanup_mcp("MCP_SESSION_WORKER_LEASE_LOST")
+                            raise RuntimeLeaseLost(
+                                "Managed Agents acknowledged interruption after worker lease loss."
+                            )
                         if interrupt_action == "pause":
                             raise RuntimePaused("Claude Managed Agents acknowledged the pause.")
                         cleanup_mcp("MCP_SESSION_CANCELLED")
