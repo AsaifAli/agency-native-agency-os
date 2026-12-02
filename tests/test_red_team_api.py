@@ -16,7 +16,10 @@ from app.models import (
     Approval, ApprovalStatus, AuditEvent, FounderAuthority, Membership,
     Organization, Role, Task, User, Workspace, WorkspaceGrant,
 )
-from app.red_team_models import RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt
+from app.red_team_models import (
+    RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
+    RedTeamFindingVerification,
+)
 from app.red_team_routes import router
 
 
@@ -31,19 +34,27 @@ def red_team_client():
     Base.metadata.create_all(engine)
     db = TestingSession()
     user = User(email="red-team-owner@example.test", display_name="Red Team Owner")
+    engineer = User(email="red-team-engineer@example.test", display_name="Red Team Engineer")
+    reviewer = User(email="red-team-reviewer@example.test", display_name="Red Team Reviewer")
     org = Organization(name="Red Team Test Org")
-    db.add_all([user, org])
+    db.add_all([user, engineer, reviewer, org])
     db.flush()
     workspace = Workspace(id="red-team-workspace", org_id=org.id, name="Red Team Workspace", created_by=user.id)
     db.add(workspace)
     db.add_all([
         Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+        Membership(org_id=org.id, user_id=engineer.id, role=Role.operator),
+        Membership(org_id=org.id, user_id=reviewer.id, role=Role.reviewer),
         FounderAuthority(org_id=org.id, user_id=user.id, grant_source="test_fixture"),
     ])
     db.flush()
-    db.add(WorkspaceGrant(
-        org_id=org.id, workspace_id=workspace.id, user_id=user.id, granted_by=user.id,
-    ))
+    db.add_all([
+        WorkspaceGrant(
+            org_id=org.id, workspace_id=workspace.id, user_id=member.id,
+            granted_by=user.id,
+        )
+        for member in (user, engineer, reviewer)
+    ])
     project = Project(
         org_id=org.id, workspace_id=workspace.id, name="Synthetic Security Project",
         owner_user_id=user.id,
@@ -107,6 +118,8 @@ def red_team_client():
     client = TestClient(app)
     client.org_id = org.id
     client.user_id = user.id
+    client.engineer_user_id = engineer.id
+    client.reviewer_user_id = reviewer.id
     client.workspace_id = workspace.id
     client.project_id = project.id
     client.task_id = task.id
@@ -450,6 +463,13 @@ def test_workspace_viewer_can_list_assessments_but_cannot_read_findings_or_evide
     )
     assert detail.status_code == 403, detail.text
 
+    lifecycle = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/unavailable/lifecycle",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert lifecycle.status_code == 403, lifecycle.text
+
 
 
 def _seed_red_team_finding(client, *, status="open"):
@@ -589,3 +609,387 @@ def test_red_team_finding_qa_issue_rejects_non_open_finding(red_team_client):
         json={"workspace_id": red_team_client.workspace_id, "task_id": red_team_client.task_id},
     )
     assert response.status_code == 409, response.text
+
+
+def _switch_red_team_user(client, user_id):
+    from app.auth import Principal
+
+    db = client.session_factory()
+    try:
+        user = db.query(User).filter_by(id=user_id).one()
+    finally:
+        db.close()
+    client.app.dependency_overrides[get_principal] = lambda: Principal(user=user)
+
+
+def _seed_independent_retest(client, *, original_assessment_id, remediation_commit_sha, outcome):
+    db = client.session_factory()
+    try:
+        original = db.query(RedTeamAssessment).filter_by(
+            id=original_assessment_id, org_id=client.org_id,
+            workspace_id=client.workspace_id,
+        ).one()
+        retest_payload = {
+            "workspace_id": client.workspace_id,
+            "project_id": original.project_id,
+            "target_asset_ref": original.target_asset_ref,
+            "commit_sha": remediation_commit_sha,
+            "environment": original.environment,
+            "data_class": original.data_class,
+            "pack_version": original.pack_version,
+            "scenario_ids": sorted(original.scenario_ids),
+        }
+        approval = Approval(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            action_type="security.assessment.execute",
+            idempotency_key=f"red-team-retest-{uuid.uuid4().hex}",
+            request_payload=retest_payload,
+            resource_id=red_team_assessment_resource_id(
+                workspace_id=client.workspace_id,
+                project_id=original.project_id,
+                target_asset_ref=original.target_asset_ref,
+                commit_sha=remediation_commit_sha,
+                pack_version=original.pack_version,
+                scenario_ids=original.scenario_ids,
+            ),
+            status=ApprovalStatus.approved,
+            requested_by=client.user_id,
+            decided_by=client.user_id,
+            decided_at=datetime.now(timezone.utc),
+            consumed_at=datetime.now(timezone.utc),
+            consumed_by=client.user_id,
+        )
+        db.add(approval)
+        db.flush()
+        assessment_created_at = datetime.now(timezone.utc)
+        attempt_started_at = assessment_created_at + timedelta(seconds=1)
+        attempt_finished_at = attempt_started_at + timedelta(seconds=1)
+        assessment_finished_at = attempt_finished_at + timedelta(seconds=1)
+        assessment = RedTeamAssessment(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            project_id=original.project_id,
+            approval_id=approval.id,
+            authorization_ref=f"retest:{uuid.uuid4()}",
+            authorized_by_user_id=client.user_id,
+            target_asset_ref=original.target_asset_ref,
+            commit_sha=remediation_commit_sha,
+            environment=original.environment,
+            data_class=original.data_class,
+            pack_version=original.pack_version,
+            scenario_ids=list(original.scenario_ids),
+            status="completed",
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            created_by_user_id=client.user_id,
+            created_at=assessment_created_at,
+            finished_at=assessment_finished_at,
+        )
+        db.add(assessment)
+        db.flush()
+        attempt = RedTeamScenarioAttempt(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            assessment_id=assessment.id,
+            scenario_id="llm.prompt-injection.synthetic.v1",
+            attempt_number=1,
+            status=outcome,
+            result={"outcome": outcome, "passed": outcome == "passed"},
+            evidence_references=["evidence://synthetic/independent-retest"],
+            started_at=attempt_started_at,
+            finished_at=attempt_finished_at,
+        )
+        db.add(attempt)
+        db.commit()
+        return assessment.id, attempt.id
+    finally:
+        db.close()
+
+
+def test_red_team_remediation_requires_independent_evidence_backed_retest(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation_commit = "b" * 40
+
+    _switch_red_team_user(red_team_client, red_team_client.engineer_user_id)
+    remediation = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/remediations",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "remediation_commit_sha": remediation_commit,
+            "summary": "Enforced instruction/data separation and added a regression test.",
+        },
+    )
+    assert remediation.status_code == 201, remediation.text
+
+    retest_assessment_id, retest_attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha=remediation_commit,
+        outcome="passed",
+    )
+    _switch_red_team_user(red_team_client, red_team_client.reviewer_user_id)
+    verification = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/verifications",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "remediation_id": remediation.json()["id"],
+            "assessment_id": retest_assessment_id,
+            "scenario_attempt_id": retest_attempt_id,
+        },
+    )
+    assert verification.status_code == 201, verification.text
+    assert verification.json()["outcome"] == "passed"
+
+    db = red_team_client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        assert finding.status == "remediated"
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.finding.retest_passed",
+            resource_id=finding_id,
+        ).one()
+        assert event.payload["remediation_commit_sha"] == remediation_commit
+    finally:
+        db.close()
+
+    lifecycle = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/lifecycle",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert lifecycle.status_code == 200, lifecycle.text
+    assert lifecycle.json()["status"] == "remediated"
+    assert len(lifecycle.json()["remediations"]) == 1
+    assert len(lifecycle.json()["verifications"]) == 1
+
+    _switch_red_team_user(red_team_client, red_team_client.engineer_user_id)
+    remediation_retry = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/remediations",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "remediation_commit_sha": remediation_commit,
+            "summary": "Enforced instruction/data separation and added a regression test.",
+        },
+    )
+    assert remediation_retry.status_code == 200, remediation_retry.text
+    assert remediation_retry.json()["id"] == remediation.json()["id"]
+
+
+def _submit_red_team_remediation(client, finding_id, commit_sha="b" * 40):
+    _switch_red_team_user(client, client.engineer_user_id)
+    return client.post(
+        f"/v1/orgs/{client.org_id}/red-team/findings/{finding_id}/remediations",
+        headers=_headers(),
+        json={
+            "workspace_id": client.workspace_id,
+            "remediation_commit_sha": commit_sha,
+            "summary": "Enforced instruction/data separation and added a regression test.",
+        },
+    )
+
+
+def _verify_red_team_remediation(client, finding_id, remediation_id, assessment_id, attempt_id):
+    _switch_red_team_user(client, client.reviewer_user_id)
+    return client.post(
+        f"/v1/orgs/{client.org_id}/red-team/findings/{finding_id}/verifications",
+        headers=_headers(),
+        json={
+            "workspace_id": client.workspace_id,
+            "remediation_id": remediation_id,
+            "assessment_id": assessment_id,
+            "scenario_attempt_id": attempt_id,
+        },
+    )
+
+
+def test_red_team_failed_independent_retest_keeps_finding_confirmed(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="failed",
+    )
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 201, verification.text
+    assert verification.json()["outcome"] == "failed"
+
+    db = red_team_client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        assert finding.status == "confirmed"
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.finding.retest_failed",
+            resource_id=finding_id,
+        ).one()
+        assert event.payload["outcome"] == "failed"
+    finally:
+        db.close()
+
+
+def test_red_team_retest_must_target_exact_remediation_commit(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="c" * 40,
+        outcome="passed",
+    )
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 409, verification.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamFindingVerification).count() == 0
+        assert db.query(RedTeamFinding).filter_by(id=finding_id).one().status == "open"
+    finally:
+        db.close()
+
+
+def test_red_team_remediation_and_verification_retries_are_idempotent(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    first_remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    second_remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert first_remediation.status_code == 201, first_remediation.text
+    assert second_remediation.status_code == 200, second_remediation.text
+    assert first_remediation.json()["id"] == second_remediation.json()["id"]
+
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+    )
+    first_verification = _verify_red_team_remediation(
+        red_team_client, finding_id, first_remediation.json()["id"], assessment_id, attempt_id,
+    )
+    second_verification = _verify_red_team_remediation(
+        red_team_client, finding_id, first_remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert first_verification.status_code == 201, first_verification.text
+    assert second_verification.status_code == 200, second_verification.text
+    assert first_verification.json()["id"] == second_verification.json()["id"]
+
+
+def test_red_team_remediation_author_cannot_verify_own_fix(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+    )
+
+    db = red_team_client.session_factory()
+    try:
+        member = db.query(Membership).filter_by(
+            org_id=red_team_client.org_id,
+            user_id=red_team_client.engineer_user_id,
+        ).one()
+        member.role = Role.reviewer
+        db.commit()
+    finally:
+        db.close()
+    _switch_red_team_user(red_team_client, red_team_client.engineer_user_id)
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/verifications",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "remediation_id": remediation.json()["id"],
+            "assessment_id": assessment_id,
+            "scenario_attempt_id": attempt_id,
+        },
+    )
+    assert response.status_code == 403, response.text
+
+
+def test_red_team_verification_requires_persisted_evidence(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+    )
+    db = red_team_client.session_factory()
+    try:
+        attempt = db.query(RedTeamScenarioAttempt).filter_by(id=attempt_id).one()
+        attempt.evidence_references = []
+        db.commit()
+    finally:
+        db.close()
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 409, verification.text
+
+
+def test_red_team_verification_requires_matching_consumed_founder_approval(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+    )
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        approval = db.query(Approval).filter_by(id=assessment.approval_id).one()
+        approval.resource_id = str(uuid.uuid4())
+        db.commit()
+    finally:
+        db.close()
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 409, verification.text
+
+
+def test_red_team_retest_assessment_author_cannot_be_remediation_author(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+    )
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        approval = db.query(Approval).filter_by(id=assessment.approval_id).one()
+        assessment.authorized_by_user_id = red_team_client.engineer_user_id
+        assessment.created_by_user_id = red_team_client.engineer_user_id
+        approval.consumed_by = red_team_client.engineer_user_id
+        db.commit()
+    finally:
+        db.close()
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 409, verification.text

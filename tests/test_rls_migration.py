@@ -43,6 +43,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_assessments", None)
     expected.pop("red_team_scenario_attempts", None)
     expected.pop("red_team_findings", None)
+    expected.pop("red_team_finding_remediations", None)
+    expected.pop("red_team_finding_verifications", None)
     expected.pop("provider_usage_observations", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
@@ -151,6 +153,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
+        "red_team_finding_remediations", "red_team_finding_verifications",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
@@ -193,6 +196,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
+        "red_team_finding_remediations", "red_team_finding_verifications",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
@@ -685,3 +689,22 @@ def test_application_founder_authorization_uses_definer_lookup_not_table_model()
     assert "FounderAuthority" not in postgresql_path
     assert "agency_os_private.user_has_founder_authority" in postgresql_path
     assert 'if db.get_bind().dialect.name != "postgresql":' in function_body
+
+
+
+def test_red_team_finding_lifecycle_migration_is_append_only_and_actor_bound():
+    from app.db import REQUIRED_RLS_TABLES
+
+    path = PATH.with_name("e9b1d3f5a7c2_red_team_finding_lifecycle.py")
+    source = path.read_text()
+    assert {
+        "red_team_finding_remediations",
+        "red_team_finding_verifications",
+    } <= REQUIRED_RLS_TABLES
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "submitted_by_user_id" in source
+    assert "verified_by_user_id" in source
+    assert "GRANT SELECT, INSERT ON TABLE public.{table} TO agency_os_app" in source
+    assert "REVOKE ALL ON TABLE public.{table} FROM PUBLIC, agency_os_worker" in source

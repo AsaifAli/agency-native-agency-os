@@ -54,17 +54,18 @@ These are role definitions, not provisioned runtime agents. Agent Registry must 
 
 ### Findings and engineering handoff
 
-A finding must include stable ID, assessment ID, title, category, severity, confidence, affected client/workspace/asset/commit, preconditions, minimal reproduction, expected and observed behavior, redacted evidence references, impact, remediation, owner, due date, fix commit and independent retest result.
+A finding must include stable ID, assessment ID, title, category, severity, confidence, affected client/workspace/asset/commit, preconditions, minimal reproduction, expected and observed behavior, redacted evidence references, impact, remediation, owner, due date, fix commit and independent retest result. Remediation submissions and retest verification are append-only records. Only a completed, separately founder-approved assessment of the exact remediation commit and original scenario, with persisted evidence and a distinct reviewer, can mark a finding remediated.
 
 Use CVSS where applicable alongside an agency severity. Critical findings include confirmed cross-tenant exposure, credential compromise or unauthorized privileged action and block client handover. High findings block handover unless the founder explicitly accepts the documented risk. No agent may self-approve a finding or release.
 
-### Implemented first increment (source; runtime verification pending)
+### Implemented first increment (source; CI verification pending)
 
 - `app/red_team_engine.py` defines an immutable catalog of six synthetic, non-destructive, network-disabled scenarios and a scope validator.
 - Assessment manifests must identify organization, workspace, asset, immutable commit SHA, authorizing reference, authorizing principal, bounded validity window, eligible data class and exact scenario IDs.
 - Production environments, confidential/regulated data, expired or future authorization, invalid commit IDs, unknown scenarios and oversized campaigns are rejected.
 - Scenario runners are injected by trusted application code. The module has no built-in network, shell, filesystem or provider access. Missing runners and runner errors are reported as `not_tested`/`incomplete`, never as a pass; exception details are not exposed.
 - `app/red_team_models.py` and the Red Team migrations persist workspace-scoped assessment manifests, scenario attempts and findings. Attempt claims, lease renewal, expiry recovery and completion are persisted through scoped worker capabilities and database functions.
+- The finding lifecycle now records append-only remediation submissions (author, sanitized summary and immutable fix commit) and append-only verification records (reviewer, separately approved assessment, exact scenario attempt, outcome and evidence references). The verification API requires the retest to target the exact remediation commit and original target/scenario, requires a consumed approval bound to that assessment manifest, and separates remediation author, assessment authorizer and reviewer. Only an evidence-backed passed attempt marks the finding remediated; a failed attempt leaves it confirmed. Lifecycle history is available through a workspace-authorized read endpoint. RLS write policies bind the recorded actor to the authenticated transaction identity; the API role has SELECT/INSERT only on the lifecycle tables.
 - `app/red_team_evidence.py` writes private, versioned evidence objects and verifies exact object version, digest, size and assessment/attempt scope before evidence can support a result.
 - `app/worker/red_team_processor.py` supports injected scenario runners, evidence storage, lease heartbeats and evidence-backed finding creation. The default runner registry is immutable and empty; the production worker currently injects neither a runner registry nor an evidence provider, so queued attempts remain untouched.
 - `app/evaluation/packs/red_team.py` adds the `ai_red_team` evidence evaluation pack to the existing Evaluation Harness. It fails closed on missing scenario coverage/evidence, failed scenarios and unresolved critical/high findings. It evaluates supplied evidence; it does not run attacks.
@@ -74,7 +75,7 @@ Use CVSS where applicable alongside an agency severity. Critical findings includ
 
 - Wire only reviewed, version-pinned scenario adapters and a private evidence provider into a controlled worker deployment; keep the registry disabled until sandboxing, egress denial, resource limits, data policy and authorization checks are independently reviewed.
 - Complete runner identity/attestation and bind evidence to immutable commit, runner identity, scenario/tool versions and artifact hashes before any release gate.
-- Implement remediation tickets, independent retest ownership and persisted retest outcomes; enforce that the implementation author cannot close their own finding.
+- Connect the existing QA issue handoff to remediation submissions and verified retest records, including assignment/ownership and due-date tracking; add a non-bypassable critical/high release gate.
 - Verify retention/deletion and orphan-evidence reconciliation across database records, object versions, logs and backups.
 - Confirm the founder-authorized scope API and approval consumption remain atomic under concurrency; never accept caller-supplied authorization booleans.
 

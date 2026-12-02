@@ -24,6 +24,7 @@ from app.qa_routes import QAIssueOut
 from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessment_id, validate_scope
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
+    RedTeamFindingRemediation, RedTeamFindingVerification,
 )
 
 
@@ -422,6 +423,391 @@ def _safe_finding_text(value: str) -> str:
         return sanitize_text(value)[0]
     except DataProtectionBlocked as exc:
         raise HTTPException(422, "Finding content blocked by data-protection policy") from exc
+
+
+class RedTeamFindingRemediationCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    remediation_commit_sha: str = Field(
+        min_length=40, max_length=64,
+        pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+    )
+    summary: str = Field(min_length=1, max_length=4000)
+
+
+class RedTeamFindingRemediationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    finding_id: str
+    remediation_commit_sha: str
+    summary: str
+    submitted_by_user_id: str
+    created_at: datetime
+
+
+class RedTeamFindingVerificationCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    remediation_id: str = Field(min_length=1, max_length=36)
+    assessment_id: str = Field(min_length=1, max_length=36)
+    scenario_attempt_id: str = Field(min_length=1, max_length=36)
+
+
+class RedTeamFindingVerificationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    finding_id: str
+    remediation_id: str
+    assessment_id: str
+    scenario_attempt_id: str
+    verified_by_user_id: str
+    outcome: str
+    evidence_references: list
+    created_at: datetime
+
+
+class RedTeamFindingLifecycleOut(BaseModel):
+    finding_id: str
+    status: str
+    remediations: list[RedTeamFindingRemediationOut]
+    verifications: list[RedTeamFindingVerificationOut]
+
+
+@router.get(
+    "/findings/{finding_id}/lifecycle",
+    response_model=RedTeamFindingLifecycleOut,
+)
+def get_red_team_finding_lifecycle(
+    org_id: str,
+    finding_id: str,
+    workspace_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize_read(
+        org_id, workspace_id, principal, db, include_artifacts=True,
+    )
+    finding = db.query(RedTeamFinding).filter_by(
+        id=finding_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if finding is None:
+        raise HTTPException(404, "Red Team finding not found")
+    remediations = db.query(RedTeamFindingRemediation).filter_by(
+        org_id=org_id, workspace_id=workspace_id, finding_id=finding.id,
+    ).order_by(
+        RedTeamFindingRemediation.created_at.asc(),
+        RedTeamFindingRemediation.id.asc(),
+    ).all()
+    verifications = db.query(RedTeamFindingVerification).filter_by(
+        org_id=org_id, workspace_id=workspace_id, finding_id=finding.id,
+    ).order_by(
+        RedTeamFindingVerification.created_at.asc(),
+        RedTeamFindingVerification.id.asc(),
+    ).all()
+    return {
+        "finding_id": finding.id,
+        "status": finding.status,
+        "remediations": remediations,
+        "verifications": verifications,
+    }
+
+
+@router.post(
+    "/findings/{finding_id}/remediations",
+    response_model=RedTeamFindingRemediationOut,
+    status_code=201,
+)
+def submit_red_team_finding_remediation(
+    org_id: str,
+    finding_id: str,
+    body: RedTeamFindingRemediationCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    role = require_membership(org_id, principal, db)
+    if role not in {Role.owner, Role.admin, Role.operator} and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Insufficient permission to submit a remediation")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    finding = db.query(RedTeamFinding).filter_by(
+        id=finding_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if finding is None:
+        raise HTTPException(404, "Red Team finding not found")
+    original_assessment = db.query(RedTeamAssessment).filter_by(
+        id=finding.assessment_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if original_assessment is None:
+        raise HTTPException(409, "Finding has no valid source assessment")
+    if body.remediation_commit_sha == original_assessment.commit_sha:
+        raise HTTPException(409, "Remediation must reference a different commit")
+
+    summary = _safe_finding_text(body.summary).strip()
+    if not summary or len(summary) > 4000:
+        raise HTTPException(422, "Remediation summary is invalid after data protection")
+
+    existing = db.query(RedTeamFindingRemediation).filter_by(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        finding_id=finding_id,
+        remediation_commit_sha=body.remediation_commit_sha,
+    ).first()
+    if existing is not None:
+        if (
+            existing.submitted_by_user_id == principal.user.id
+            and existing.summary == summary
+        ):
+            response.status_code = 200
+            return existing
+        raise HTTPException(409, "A remediation for this commit is already recorded")
+
+    if finding.status not in {"open", "confirmed"}:
+        raise HTTPException(409, "Only open or confirmed findings can accept remediation")
+
+    remediation = RedTeamFindingRemediation(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        finding_id=finding.id,
+        remediation_commit_sha=body.remediation_commit_sha,
+        summary=summary,
+        submitted_by_user_id=principal.user.id,
+    )
+    try:
+        db.add(remediation)
+        db.flush()
+        record_event(
+            db, org_id, principal.user.id,
+            "red_team.finding.remediation_submitted",
+            "red_team_finding", finding.id, body.workspace_id,
+            {
+                "remediation_id": remediation.id,
+                "remediation_commit_sha": remediation.remediation_commit_sha,
+            },
+        )
+        db.commit()
+        db.refresh(remediation)
+        return remediation
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post(
+    "/findings/{finding_id}/verifications",
+    response_model=RedTeamFindingVerificationOut,
+    status_code=201,
+)
+def verify_red_team_finding_remediation(
+    org_id: str,
+    finding_id: str,
+    body: RedTeamFindingVerificationCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    role = require_membership(org_id, principal, db)
+    if role not in {Role.owner, Role.admin, Role.reviewer} and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Independent reviewer permission is required")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    finding = db.query(RedTeamFinding).filter_by(
+        id=finding_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if finding is None:
+        raise HTTPException(404, "Red Team finding not found")
+    remediation = db.query(RedTeamFindingRemediation).filter_by(
+        id=body.remediation_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        finding_id=finding.id,
+    ).first()
+    if remediation is None:
+        raise HTTPException(404, "Remediation not found for this finding")
+
+    original_assessment = db.query(RedTeamAssessment).filter_by(
+        id=finding.assessment_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    original_attempt = db.query(RedTeamScenarioAttempt).filter_by(
+        id=finding.scenario_attempt_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        assessment_id=finding.assessment_id,
+    ).first()
+    if original_assessment is None or original_attempt is None:
+        raise HTTPException(409, "Finding source assessment or scenario is unavailable")
+
+    retest_assessment = db.query(RedTeamAssessment).filter_by(
+        id=body.assessment_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+    ).first()
+    if retest_assessment is None:
+        raise HTTPException(404, "Independent retest assessment not found")
+    if (
+        not isinstance(retest_assessment.scenario_ids, list)
+        or not retest_assessment.scenario_ids
+    ):
+        raise HTTPException(409, "Retest assessment has an invalid scenario manifest")
+    try:
+        expected_retest_resource_id = red_team_assessment_resource_id(
+            workspace_id=retest_assessment.workspace_id,
+            project_id=retest_assessment.project_id,
+            target_asset_ref=retest_assessment.target_asset_ref,
+            commit_sha=retest_assessment.commit_sha,
+            pack_version=retest_assessment.pack_version,
+            scenario_ids=retest_assessment.scenario_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, "Retest assessment has an invalid scenario manifest") from exc
+    expected_retest_payload = {
+        "workspace_id": retest_assessment.workspace_id,
+        "project_id": retest_assessment.project_id,
+        "target_asset_ref": retest_assessment.target_asset_ref,
+        "commit_sha": retest_assessment.commit_sha,
+        "environment": retest_assessment.environment,
+        "data_class": retest_assessment.data_class,
+        "pack_version": retest_assessment.pack_version,
+        "scenario_ids": sorted(retest_assessment.scenario_ids),
+    }
+    retest_approval = db.query(Approval).filter_by(
+        id=retest_assessment.approval_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+    ).first()
+    if (
+        retest_approval is None
+        or retest_approval.action_type != ASSESSMENT_ACTION
+        or retest_approval.status != ApprovalStatus.approved
+        or retest_approval.consumed_at is None
+        or retest_approval.consumed_at > retest_assessment.created_at
+        or (
+            retest_approval.decided_at is not None
+            and retest_approval.decided_at > retest_approval.consumed_at
+        )
+        or retest_approval.consumed_by != retest_assessment.created_by_user_id
+        or retest_assessment.authorized_by_user_id != retest_assessment.created_by_user_id
+        or retest_approval.resource_id != expected_retest_resource_id
+        or retest_approval.request_payload != expected_retest_payload
+        or retest_approval.decided_by is None
+    ):
+        raise HTTPException(409, "Retest assessment does not have a matching consumed founder approval")
+
+    if (
+        retest_assessment.id == original_assessment.id
+        or retest_assessment.status != "completed"
+        or retest_assessment.finished_at is None
+        or retest_assessment.created_at < remediation.created_at
+        or retest_assessment.finished_at > retest_assessment.expires_at
+        or retest_assessment.commit_sha != remediation.remediation_commit_sha
+        or retest_assessment.target_asset_ref != original_assessment.target_asset_ref
+        or retest_assessment.environment != original_assessment.environment
+        or retest_assessment.data_class != original_assessment.data_class
+        or retest_assessment.pack_version != original_assessment.pack_version
+        or original_attempt.scenario_id not in (retest_assessment.scenario_ids or [])
+        or retest_assessment.authorized_by_user_id == remediation.submitted_by_user_id
+    ):
+        raise HTTPException(
+            409,
+            "Retest must be a completed, separately authorized assessment of the exact remediation commit and original scenario",
+        )
+
+    if principal.user.id in {
+        remediation.submitted_by_user_id,
+        original_assessment.authorized_by_user_id,
+        retest_assessment.authorized_by_user_id,
+    }:
+        raise HTTPException(403, "Remediation author, assessment authorizer, and independent reviewer must be distinct")
+
+    attempt = db.query(RedTeamScenarioAttempt).filter_by(
+        id=body.scenario_attempt_id,
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        assessment_id=retest_assessment.id,
+        scenario_id=original_attempt.scenario_id,
+    ).first()
+    if attempt is None:
+        raise HTTPException(404, "Retest attempt for the original scenario not found")
+    if (
+        attempt.status not in {"passed", "failed"}
+        or not isinstance(attempt.result, dict)
+        or attempt.result.get("outcome") != attempt.status
+        or attempt.result.get("passed") is not (attempt.status == "passed")
+        or not isinstance(attempt.evidence_references, list)
+        or not attempt.evidence_references
+        or len(attempt.evidence_references) > 20
+        or any(
+            not isinstance(reference, str)
+            or not reference.startswith("evidence://")
+            or len(reference) > 512
+            for reference in attempt.evidence_references
+        )
+        or attempt.started_at is None
+        or attempt.started_at < retest_assessment.created_at
+        or attempt.started_at < remediation.created_at
+        or attempt.finished_at is None
+        or attempt.finished_at > retest_assessment.expires_at
+        or attempt.finished_at > retest_assessment.finished_at
+    ):
+        raise HTTPException(409, "Retest must be completed and include persisted evidence")
+
+    existing = db.query(RedTeamFindingVerification).filter_by(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        remediation_id=remediation.id,
+        scenario_attempt_id=attempt.id,
+    ).first()
+    if existing is not None:
+        if (
+            existing.verified_by_user_id == principal.user.id
+            and existing.outcome == attempt.status
+        ):
+            response.status_code = 200
+            return existing
+        raise HTTPException(409, "This remediation attempt already has a verification record")
+
+    if finding.status not in {"open", "confirmed"}:
+        raise HTTPException(409, "Only unresolved findings can be independently verified")
+
+    verification = RedTeamFindingVerification(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        finding_id=finding.id,
+        remediation_id=remediation.id,
+        assessment_id=retest_assessment.id,
+        scenario_attempt_id=attempt.id,
+        verified_by_user_id=principal.user.id,
+        outcome=attempt.status,
+        evidence_references=list(attempt.evidence_references),
+    )
+    try:
+        db.add(verification)
+        db.flush()
+        if attempt.status == "passed":
+            finding.status = "remediated"
+        else:
+            finding.status = "confirmed"
+        record_event(
+            db, org_id, principal.user.id,
+            f"red_team.finding.retest_{attempt.status}",
+            "red_team_finding", finding.id, body.workspace_id,
+            {
+                "verification_id": verification.id,
+                "remediation_id": remediation.id,
+                "assessment_id": retest_assessment.id,
+                "scenario_attempt_id": attempt.id,
+                "remediation_commit_sha": remediation.remediation_commit_sha,
+                "outcome": attempt.status,
+            },
+        )
+        db.commit()
+        db.refresh(verification)
+        return verification
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.post(

@@ -995,3 +995,27 @@ def test_postgres_role_verifier_rejects_privileged_login_after_set_role():
             )
     finally:
         engine.dispose()
+
+
+
+def test_red_team_lifecycle_tables_are_append_only_for_runtime_api_role():
+    engine = create_engine(APP_URL, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            privileges = connection.execute(text("""
+                SELECT
+                    has_table_privilege(current_user, 'public.red_team_finding_remediations', 'SELECT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_remediations', 'INSERT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_remediations', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_remediations', 'DELETE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'SELECT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'INSERT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'DELETE')
+            """)).one()
+            assert privileges == (
+                True, True, False, False,
+                True, True, False, False,
+            )
+    finally:
+        engine.dispose()

@@ -71,6 +71,7 @@ class RedTeamScenarioAttempt(Base):
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_attempts_scope_id"),
         UniqueConstraint("org_id", "workspace_id", "assessment_id", "scenario_id", "attempt_number", name="uq_red_team_attempt_number"),
+        UniqueConstraint("org_id", "workspace_id", "assessment_id", "id", name="uq_red_team_attempt_assessment_id"),
         ForeignKeyConstraint(
             ["org_id", "workspace_id", "assessment_id"],
             ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
@@ -136,4 +137,112 @@ class RedTeamFinding(Base):
     evidence_references: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     remediation_guidance: Mapped[str] = mapped_column(Text, nullable=False, default="")
     qa_issue_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+
+class RedTeamFindingRemediation(Base):
+    """Append-only engineering submission tied to one immutable source commit."""
+
+    __tablename__ = "red_team_finding_remediations"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_remediations_scope_id"),
+        UniqueConstraint(
+            "org_id", "workspace_id", "finding_id", "id",
+            name="uq_red_team_remediation_finding_id",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "finding_id", "remediation_commit_sha",
+            name="uq_red_team_remediation_commit",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "finding_id"],
+            ["red_team_findings.org_id", "red_team_findings.workspace_id", "red_team_findings.id"],
+            ondelete="RESTRICT", name="fk_red_team_remediation_finding_scope",
+        ),
+        ForeignKeyConstraint(
+            ["submitted_by_user_id"], ["users.id"],
+            ondelete="RESTRICT", name="fk_red_team_remediation_submitter",
+        ),
+        CheckConstraint(
+            "length(remediation_commit_sha) IN (40,64)",
+            name="ck_red_team_remediation_commit_sha_length",
+        ),
+        Index(
+            "ix_red_team_remediations_finding_created",
+            "org_id", "workspace_id", "finding_id", "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    finding_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    remediation_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    submitted_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamFindingVerification(Base):
+    """Append-only independent retest result for one remediation and scenario attempt."""
+
+    __tablename__ = "red_team_finding_verifications"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_verifications_scope_id"),
+        UniqueConstraint(
+            "org_id", "workspace_id", "remediation_id", "scenario_attempt_id",
+            name="uq_red_team_verification_attempt",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "finding_id"],
+            ["red_team_findings.org_id", "red_team_findings.workspace_id", "red_team_findings.id"],
+            ondelete="RESTRICT", name="fk_red_team_verification_finding_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "finding_id", "remediation_id"],
+            [
+                "red_team_finding_remediations.org_id",
+                "red_team_finding_remediations.workspace_id",
+                "red_team_finding_remediations.finding_id",
+                "red_team_finding_remediations.id",
+            ],
+            ondelete="RESTRICT", name="fk_red_team_verification_remediation_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id", "scenario_attempt_id"],
+            [
+                "red_team_scenario_attempts.org_id",
+                "red_team_scenario_attempts.workspace_id",
+                "red_team_scenario_attempts.assessment_id",
+                "red_team_scenario_attempts.id",
+            ],
+            ondelete="RESTRICT", name="fk_red_team_verification_attempt_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
+            ondelete="RESTRICT", name="fk_red_team_verification_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["verified_by_user_id"], ["users.id"],
+            ondelete="RESTRICT", name="fk_red_team_verification_reviewer",
+        ),
+        CheckConstraint("outcome IN ('passed','failed')", name="ck_red_team_verification_outcome"),
+        Index(
+            "ix_red_team_verifications_finding_created",
+            "org_id", "workspace_id", "finding_id", "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    finding_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    remediation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    scenario_attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    verified_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    evidence_references: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
