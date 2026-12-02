@@ -601,10 +601,19 @@ def process_one_execution(
             "RUNTIME_UNSUCCESSFUL",
             "The runtime did not complete successfully.", True,
         )
-    except Exception:
-        runtime_error = (
-            "RUNTIME_ERROR", "The runtime encountered an execution error.", True,
-        )
+    except Exception as exc:
+        from app.provider_spend import ProviderSpendDispatchDisabled
+
+        if isinstance(exc, ProviderSpendDispatchDisabled):
+            runtime_error = (
+                "PROVIDER_DISPATCH_DISABLED",
+                "New Claude provider session creation is disabled by founder policy.",
+                False,
+            )
+        else:
+            runtime_error = (
+                "RUNTIME_ERROR", "The runtime encountered an execution error.", True,
+            )
     finally:
         heartbeat.stop()
 

@@ -44,6 +44,7 @@ from app.worker_service import (
 )
 from app.provider_spend import (
     ProviderSpendLimitExceeded, ProviderSpendReservationError,
+    lock_provider_spend_policy_scope,
     reserve_claude_provider_session, release_claude_provider_session_reservation,
 )
 from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
@@ -69,6 +70,12 @@ def test_worker_has_only_required_provider_spend_accounting_grants():
                         current_user, 'public.provider_spend_policies', 'SELECT'
                     ),
                     has_table_privilege(
+                        current_user, 'public.provider_spend_policies', 'INSERT'
+                    ),
+                    has_table_privilege(
+                        current_user, 'public.provider_spend_policies', 'UPDATE'
+                    ),
+                    has_table_privilege(
                         current_user, 'public.provider_spend_accounts',
                         'SELECT,INSERT,UPDATE'
                     ),
@@ -89,9 +96,71 @@ def test_worker_has_only_required_provider_spend_accounting_grants():
                         'DELETE'
                     )
             """)).one()
-        assert tuple(privileges) == (True, True, True, True, False, False)
+        assert tuple(privileges) == (True, False, False, True, True, True, False, False)
     finally:
         worker_engine.dispose()
+
+
+def test_provider_spend_policy_write_grants_are_founder_only():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    try:
+        with admin_engine.connect() as connection:
+            privileges = connection.execute(text("""
+                SELECT
+                    has_table_privilege('agency_os_app', 'public.provider_spend_policies', 'SELECT,INSERT,UPDATE'),
+                    has_table_privilege('agency_os_app', 'public.provider_spend_policies', 'DELETE'),
+                    has_table_privilege('agency_os_worker', 'public.provider_spend_policies', 'SELECT'),
+                    has_table_privilege('agency_os_worker', 'public.provider_spend_policies', 'INSERT,UPDATE,DELETE')
+            """)).one()
+            assert tuple(privileges) == (True, False, True, False)
+            policy_commands = {
+                row[0]: row[1]
+                for row in connection.execute(text("""
+                    SELECT policyname, cmd
+                    FROM pg_policies
+                    WHERE schemaname = 'public'
+                      AND tablename = 'provider_spend_policies'
+                """)).all()
+            }
+            assert policy_commands == {
+                "tenant_isolation": "SELECT",
+                "founder_policy_insert": "INSERT",
+                "founder_policy_update": "UPDATE",
+            }
+    finally:
+        admin_engine.dispose()
+
+
+
+def test_provider_spend_policy_scope_lock_serializes_founder_and_worker_transactions():
+    engine = create_engine(ADMIN_URL, pool_size=2, max_overflow=0, pool_pre_ping=True)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+    first = Session()
+    second = Session()
+    lock_key = "provider-spend-policy:synthetic-org:synthetic-workspace:claude_managed_agents"
+    try:
+        lock_provider_spend_policy_scope(
+            first,
+            org_id="synthetic-org",
+            workspace_id="synthetic-workspace",
+            provider="claude_managed_agents",
+        )
+        blocked = second.execute(text(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key, 0))"
+        ), {"lock_key": lock_key}).scalar_one()
+        assert blocked is False
+
+        first.commit()
+        acquired = second.execute(text(
+            "SELECT pg_try_advisory_xact_lock(hashtextextended(:lock_key, 0))"
+        ), {"lock_key": lock_key}).scalar_one()
+        assert acquired is True
+        second.rollback()
+    finally:
+        first.close()
+        second.close()
+        engine.dispose()
+
 
 def _next_workspace_fixture_ids(db):
     """Allocate two adjacent 36-character IDs after retained workspaces.

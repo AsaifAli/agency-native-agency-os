@@ -13,11 +13,12 @@ import app.domain_models  # noqa: F401
 from app.models import (
     Agent, DataClass, Organization, ProviderSpendAccount,
     ProviderSpendLedgerEntry, ProviderSpendPolicy, ProviderSpendReservation,
-    ProviderUsageObservation, Task, User, Workspace,
+    ProviderUsageObservation, Task, User, Workspace, Execution,
     ExecutionStatus, ExecutionAttempt, ExecutionAttemptStatus, AuditEvent,
 )
 from app.worker_service import InvalidExecutionState, attach_external_run_id, claim_next_execution, complete_execution, fail_execution, promote_due_retries, recover_expired_execution_leases, start_execution
 from app.provider_spend import (
+    ProviderSpendDispatchDisabled,
     ProviderSpendLimitExceeded,
     ProviderSpendReservationError,
     reserve_claude_provider_session,
@@ -1166,3 +1167,67 @@ def test_reconciler_scans_past_skipped_rows(spend_context):
 
     assert result == {"reconciled": 1, "pending": 0, "skipped": 0}
     assert runtime.calls == ["claude-session-eligible-after-scan-window"]
+
+
+
+def test_emergency_dispatch_stop_blocks_new_claude_session_reservations(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    ctx["db"].add(ProviderSpendPolicy(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        provider="claude_managed_agents", currency="USD",
+        period_kind="calendar_month", limit_minor=None, enabled=False,
+        dispatch_enabled=False, created_by=ctx["user_id"],
+    ))
+    ctx["db"].commit()
+
+    with pytest.raises(ProviderSpendDispatchDisabled):
+        reserve_claude_provider_session(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="spend-worker", amount_minor=250,
+            now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+        )
+
+    ctx["db"].rollback()
+    assert ctx["db"].query(ProviderSpendReservation).count() == 0
+    assert ctx["db"].query(ProviderSpendAccount).count() == 0
+
+
+
+def test_emergency_dispatch_stop_fails_execution_without_retry_or_provider_call(
+    spend_context, monkeypatch,
+):
+    ctx = spend_context
+    execution = create_execution(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        task_id=ctx["task_id"], agent_id=ctx["agent_id"],
+        requested_by=ctx["user_id"], idempotency_key=f"stop-{uuid.uuid4().hex}",
+    )
+    ctx["db"].add(ProviderSpendPolicy(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        provider="claude_managed_agents", currency="USD",
+        period_kind="calendar_month", limit_minor=None, enabled=False,
+        dispatch_enabled=False, created_by=ctx["user_id"],
+    ))
+    ctx["db"].commit()
+
+    import app.worker.processor as processor
+
+    class Runtime:
+        def start(self, request):
+            request.reserve_provider_session()
+            raise AssertionError("provider session creation must not be reached")
+
+    monkeypatch.setattr(processor, "get_runtime", lambda runtime_name: Runtime())
+    processed = processor.process_one_execution(
+        worker_id="spend-worker", session_factory=ctx["Session"],
+    )
+
+    assert processed == execution.id
+    ctx["db"].expire_all()
+    saved = ctx["db"].get(Execution, execution.id)
+    assert saved.status == ExecutionStatus.failed
+    assert saved.error_code == "PROVIDER_DISPATCH_DISABLED"
+    assert saved.next_retry_at is None
+    assert ctx["db"].query(ProviderSpendReservation).count() == 0
+    assert ctx["db"].query(ProviderSpendAccount).count() == 0

@@ -639,6 +639,7 @@ class ProviderSpendPolicy(Base):
         CheckConstraint("limit_minor IS NULL OR limit_minor > 0", name="ck_provider_spend_policy_limit_positive"),
         CheckConstraint("length(provider) BETWEEN 1 AND 80", name="ck_provider_spend_policy_provider_nonempty"),
         CheckConstraint("NOT enabled OR limit_minor IS NOT NULL", name="ck_provider_spend_policy_enabled_requires_limit"),
+        CheckConstraint("version >= 1", name="ck_provider_spend_policy_version_positive"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -649,6 +650,8 @@ class ProviderSpendPolicy(Base):
     period_kind: Mapped[str] = mapped_column(String(32), default="calendar_month", server_default="calendar_month", nullable=False)
     limit_minor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)
+    dispatch_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
     updated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)

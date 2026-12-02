@@ -1275,3 +1275,8 @@ app.include_router(qa_router)
 # Founder-only durable operational alert lifecycle controls.
 from app.operational_alert_routes import router as operational_alert_router
 app.include_router(operational_alert_router)
+
+
+# Founder-governed Claude provider spend controls and monthly accounting summary.
+from app.provider_spend_routes import router as provider_spend_router
+app.include_router(provider_spend_router)

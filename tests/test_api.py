@@ -967,3 +967,171 @@ def test_org_member_with_one_workspace_grant_cannot_read_or_write_another_worksp
     )
     assert authorized_list.status_code == 200
     assert foreign_task_id not in {item["id"] for item in authorized_list.json()}
+
+
+def _grant_test_founder_authority():
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        org = db.query(Organization).filter_by(name="Test Org").one()
+        grant = db.query(FounderAuthority).filter_by(
+            org_id=org.id, user_id=user.id,
+        ).one_or_none()
+        if grant is None:
+            db.add(FounderAuthority(
+                org_id=org.id, user_id=user.id, active=True,
+                grant_source="test_fixture",
+            ))
+        else:
+            grant.active = True
+        db.commit()
+        return org.id
+    finally:
+        db.close()
+
+
+def test_provider_spend_policy_requires_explicit_founder_authority():
+    db = SessionLocal()
+    try:
+        user = db.query(User).filter_by(email="owner@test.local").one()
+        org = db.query(Organization).filter_by(name="Test Org").one()
+        grant = db.query(FounderAuthority).filter_by(
+            org_id=org.id, user_id=user.id,
+        ).one_or_none()
+        if grant is not None:
+            grant.active = False
+            db.commit()
+    finally:
+        db.close()
+    client = TestClient(app)
+    org_id = _org_id()
+    path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy"
+    headers = {"Authorization": "Bearer dev:owner@test.local"}
+    denied = client.get(path, headers=headers)
+    assert denied.status_code == 403
+
+    unauthenticated = client.get(path)
+    assert unauthenticated.status_code == 401
+
+
+def test_provider_spend_policy_defaults_and_versioned_founder_update_are_audited():
+    org_id = _grant_test_founder_authority()
+    client = TestClient(app)
+    path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy"
+    headers = {"Authorization": "Bearer dev:owner@test.local"}
+
+    default = client.get(path, headers=headers)
+    assert default.status_code == 200
+    assert default.json() == {
+        "provider": "claude_managed_agents",
+        "currency": "USD",
+        "period_kind": "calendar_month",
+        "enabled": False,
+        "limit_minor": None,
+        "dispatch_enabled": True,
+        "version": 0,
+    }
+
+    updated = client.patch(path, headers=headers, json={
+        "expected_version": 0,
+        "enabled": True,
+        "limit_minor": 5000,
+        "dispatch_enabled": False,
+    })
+    assert updated.status_code == 200
+    assert updated.json()["version"] == 1
+    assert updated.json()["enabled"] is True
+    assert updated.json()["limit_minor"] == 5000
+    assert updated.json()["dispatch_enabled"] is False
+
+    stale = client.patch(path, headers=headers, json={
+        "expected_version": 0,
+        "enabled": True,
+        "limit_minor": 7000,
+        "dispatch_enabled": True,
+    })
+    assert stale.status_code == 409
+
+    db = SessionLocal()
+    try:
+        event = db.query(AuditEvent).filter_by(
+            org_id=org_id,
+            workspace_id="ws-test",
+            event_type="provider_spend.policy_updated",
+        ).one()
+        assert event.payload["before"]["version"] == 0
+        assert event.payload["after"]["version"] == 1
+        assert event.payload["after"]["dispatch_enabled"] is False
+    finally:
+        db.close()
+
+
+def test_provider_spend_policy_rejects_enabled_cap_without_positive_limit():
+    org_id = _grant_test_founder_authority()
+    response = TestClient(app).patch(
+        f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy",
+        headers={"Authorization": "Bearer dev:owner@test.local"},
+        json={
+            "expected_version": 0,
+            "enabled": True,
+            "limit_minor": None,
+            "dispatch_enabled": True,
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_provider_spend_summary_reports_monthly_buckets_and_remaining_cap():
+    from datetime import datetime, timezone
+    from app.models import ProviderSpendAccount
+
+    org_id = _grant_test_founder_authority()
+    db = SessionLocal()
+    now = datetime.now(timezone.utc)
+    period_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    if now.month == 12:
+        period_end = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        period_end = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
+    try:
+        db.add(ProviderSpendAccount(
+            org_id=org_id, workspace_id="ws-test",
+            provider="claude_managed_agents", currency="USD",
+            period_start=period_start, period_end=period_end,
+            reserved_minor=300, settled_minor=1200, unknown_minor=100,
+            version=1,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:owner@test.local"}
+    policy_path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy"
+    from app.models import ProviderSpendPolicy
+    db = SessionLocal()
+    try:
+        current_policy = db.query(ProviderSpendPolicy).filter_by(
+            org_id=org_id, workspace_id="ws-test", provider="claude_managed_agents",
+        ).one_or_none()
+        expected_version = current_policy.version if current_policy is not None else 0
+    finally:
+        db.close()
+    updated = client.patch(policy_path, headers=headers, json={
+        "expected_version": expected_version,
+        "enabled": True,
+        "limit_minor": 5000,
+        "dispatch_enabled": True,
+    })
+    assert updated.status_code == 200
+
+    response = client.get(
+        f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/summary",
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["reserved_minor"] == 300
+    assert response.json()["settled_minor"] == 1200
+    assert response.json()["unknown_minor"] == 100
+    assert response.json()["committed_minor"] == 1600
+    assert response.json()["remaining_minor"] == 3400

@@ -7,6 +7,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
+from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.audit import record_event
@@ -28,6 +29,25 @@ class ProviderSpendReservationError(RuntimeError):
 
 class ProviderSpendLimitExceeded(ProviderSpendReservationError):
     """The configured USD calendar-month cap would be exceeded."""
+
+
+class ProviderSpendDispatchDisabled(ProviderSpendReservationError):
+    """Founder emergency stop prevents creation of new Claude sessions."""
+
+
+def lock_provider_spend_policy_scope(db, *, org_id: str, workspace_id: str, provider: str) -> None:
+    """Serialize founder policy changes with worker dispatch authorization.
+
+    The transaction-scoped advisory lock is independent of the monthly bucket,
+    so a policy change and dispatch check remain ordered across month boundaries.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    lock_key = f"provider-spend-policy:{org_id}:{workspace_id}:{provider}"
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+        {"lock_key": lock_key},
+    )
 
 
 def _provider_usage_snapshot_sha256(usage: dict) -> str:
@@ -57,7 +77,11 @@ def reserve_claude_provider_session(
     """Reserve integer USD cents for one live Claude attempt.
 
     The caller owns the transaction and must commit before provider dispatch.
-    Repeated calls for the same attempt return its existing reservation.
+    A committed reservation is the durable authorization point for that create
+    request; a later emergency stop blocks subsequent reservations but cannot
+    recall a create request already authorized by a committed reservation.
+    Repeated calls for the same attempt return its existing reservation unless
+    the stop has since been enabled and no provider session has been linked.
     """
     if (
         not isinstance(amount_minor, int)
@@ -125,6 +149,30 @@ def reserve_claude_provider_session(
                 "Worker capability scope or lease generation does not match the attempt"
             )
 
+    # Policy reads and mutations share one transaction-scoped lock. This
+    # prevents a stale policy snapshot from authorizing a reservation while a
+    # founder update is committing concurrently.
+    lock_provider_spend_policy_scope(
+        db, org_id=execution.org_id, workspace_id=execution.workspace_id,
+        provider=provider,
+    )
+    policy = (
+        db.query(ProviderSpendPolicy)
+        .filter_by(
+            org_id=execution.org_id, workspace_id=execution.workspace_id,
+            provider=provider, currency="USD", period_kind="calendar_month",
+        )
+        .one_or_none()
+    )
+    dispatch_enabled = policy.dispatch_enabled if policy is not None else True
+    # A reservation without a linked provider session is still a pending
+    # create intent. Stop it even on an idempotent retry. Existing linked
+    # sessions may resume; the switch governs only creation of new sessions.
+    if not dispatch_enabled and attempt.external_run_id is None:
+        raise ProviderSpendDispatchDisabled(
+            "Claude provider dispatch is disabled by founder policy"
+        )
+
     existing = (
         db.query(ProviderSpendReservation)
         .filter_by(
@@ -149,21 +197,6 @@ def reserve_claude_provider_session(
                 "This attempt already has a terminal or uncertain spend reservation"
             )
         return existing
-
-    # Spend policies are founder-managed control-plane state. Workers may
-    # read them but deliberately have no UPDATE privilege, so do not request
-    # a row lock here (PostgreSQL SELECT FOR UPDATE requires UPDATE privilege).
-    # The monthly account row below is the serialization point for competing
-    # reservations. Any future policy mutation path must coordinate by locking
-    # that same account row before changing the policy.
-    policy = (
-        db.query(ProviderSpendPolicy)
-        .filter_by(
-            org_id=execution.org_id, workspace_id=execution.workspace_id,
-            provider=provider, currency="USD", period_kind="calendar_month",
-        )
-        .one_or_none()
-    )
 
     if db.get_bind().dialect.name == "postgresql":
         db.execute(
