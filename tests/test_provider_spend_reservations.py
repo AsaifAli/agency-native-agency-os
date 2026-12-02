@@ -1039,6 +1039,63 @@ def test_provider_usage_read_failure_keeps_hold_and_obeys_retry_cooldown(spend_c
     assert ctx["db"].query(ProviderSpendAccount).one().reserved_minor == 250
 
 
+
+def test_reconciler_selects_latest_retry_even_when_it_crosses_scan_page(spend_context):
+    from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+
+    ctx = spend_context
+    execution, first_attempt = _running_attempt(ctx)
+    checked_at = datetime(2026, 12, 2, 12, tzinfo=timezone.utc)
+    session_id = "claude-session-retried-across-page"
+    old_finished_at = checked_at - timedelta(days=1)
+
+    first_attempt.runtime = "claude_managed_agents"
+    first_attempt.status = ExecutionAttemptStatus.abandoned
+    first_attempt.external_run_id = session_id
+    first_attempt.finished_at = old_finished_at
+
+    retries = [
+        ExecutionAttempt(
+            id=str(uuid.uuid4()),
+            execution_id=execution.id,
+            attempt_number=number,
+            runtime="claude_managed_agents",
+            status=ExecutionAttemptStatus.abandoned,
+            external_run_id=session_id,
+            finished_at=old_finished_at,
+            result={"attempt_marker": number},
+        )
+        for number in range(2, 1002)
+    ]
+    latest_attempt = retries[-1]
+    execution.status = ExecutionStatus.failed
+    ctx["db"].add_all(retries)
+    ctx["db"].commit()
+
+    class Runtime:
+        calls = []
+
+        def fetch_idle_session_usage(self, requested_session_id):
+            self.calls.append(requested_session_id)
+            return {
+                "input_tokens": 100,
+                "output_tokens": 25,
+                "list_cost_minor": 9,
+                "currency": "USD",
+            }
+
+    runtime = Runtime()
+    result = reconcile_abandoned_managed_agent_usage(
+        ctx["Session"], runtime=runtime, limit=1, now=checked_at,
+    )
+
+    ctx["db"].refresh(latest_attempt)
+    ctx["db"].refresh(first_attempt)
+    assert result == {"reconciled": 1, "pending": 0, "skipped": 0}
+    assert runtime.calls == [session_id]
+    assert latest_attempt.result["usage"]["list_cost_minor"] == 9
+    assert first_attempt.result is None
+
 def test_reconciler_scans_past_skipped_rows(spend_context):
     from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
 
