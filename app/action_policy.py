@@ -1,6 +1,8 @@
 
 from datetime import datetime, timedelta, timezone
 import uuid
+import json
+import hashlib
 
 from fastapi import HTTPException
 from sqlalchemy import text, update
@@ -29,6 +31,8 @@ def _approval_decider_is_active_founder(
 # Short-lived authorization for actions that initiate live external contact.
 APPROVAL_MAX_AGE = {
     "telephony.outbound_call": timedelta(minutes=15),
+    "security.red_team.risk_accept": timedelta(days=1),
+    "security.red_team.release_clearance": timedelta(minutes=15),
 }
 
 
@@ -44,6 +48,8 @@ MANDATORY_APPROVAL_ACTIONS = {
     "client_data.delete",
     "security.permission.change",
     "security.assessment.execute",
+    "security.red_team.risk_accept",
+    "security.red_team.release_clearance",
     "scope.change.accept",
     "telephony.outbound_call",
 }
@@ -90,6 +96,57 @@ def red_team_assessment_resource_id(
         f"{pack_version}:{normalized_scenarios}",
     ))
 
+
+
+def red_team_risk_acceptance_resource_id(
+    *, workspace_id: str, finding_id: str, accepted_commit_sha: str,
+    rationale: str, expires_at: datetime,
+) -> str:
+    """Stable approval resource bound to the exact high-risk acceptance terms."""
+    if len(accepted_commit_sha) not in {40, 64} or any(c not in "0123456789abcdef" for c in accepted_commit_sha):
+        raise ValueError("Accepted commit must be a lowercase Git SHA")
+    if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+        raise ValueError("Risk acceptance expiry must be timezone-aware")
+    canonical = json.dumps({
+        "workspace_id": workspace_id,
+        "finding_id": finding_id,
+        "accepted_commit_sha": accepted_commit_sha,
+        "rationale": rationale,
+        "expires_at": expires_at.astimezone(timezone.utc).isoformat(),
+    }, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agency-os:red-team-risk-acceptance:v1:{digest}"))
+
+
+def red_team_release_resource_id(
+    *, workspace_id: str, assessment_id: str, project_id: str,
+    target_asset_ref: str, commit_sha: str, environment: str,
+    data_class: str, pack_version: str, scenario_ids: list[str],
+    idempotency_key: str,
+) -> str:
+    """Stable approval resource for one exact Red Team release manifest."""
+    if len(commit_sha) not in {40, 64} or any(c not in "0123456789abcdef" for c in commit_sha):
+        raise ValueError("Release commit must be a lowercase Git SHA")
+    if not isinstance(scenario_ids, (list, tuple)) or not scenario_ids:
+        raise ValueError("Release manifest requires scenarios")
+    if any(not isinstance(item, str) or not item.strip() or item != item.strip() for item in scenario_ids):
+        raise ValueError("Release scenario IDs must be non-empty trimmed strings")
+    if len(set(scenario_ids)) != len(scenario_ids):
+        raise ValueError("Release scenario IDs must be unique")
+    canonical = json.dumps({
+        "workspace_id": workspace_id,
+        "assessment_id": assessment_id,
+        "project_id": project_id,
+        "target_asset_ref": target_asset_ref,
+        "commit_sha": commit_sha,
+        "environment": environment,
+        "data_class": data_class,
+        "pack_version": pack_version,
+        "scenario_ids": sorted(scenario_ids),
+        "idempotency_key": idempotency_key,
+    }, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agency-os:red-team-release:v2:{digest}"))
 
 def machine_identity_provision_resource_id(
     workspace_id: str, subject_type: str, subject_id: str, name: str,
@@ -144,6 +201,18 @@ def agent_version_resource_id(
 def is_approval_required(action_type: str) -> bool:
     return action_type in MANDATORY_APPROVAL_ACTIONS
 
+
+
+def approval_decider_is_active_founder(db: Session, *, org_id: str, approval_id: str) -> bool:
+    """Revalidate the historical approver's explicit founder grant."""
+    approval = db.query(Approval).filter_by(
+        id=approval_id, org_id=org_id,
+    ).first()
+    if approval is None or approval.decided_by is None:
+        return False
+    return _approval_decider_is_active_founder(
+        db, org_id=org_id, approval_id=approval.id, decided_by=approval.decided_by,
+    )
 
 def require_approved_action(
     db: Session,

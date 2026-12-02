@@ -49,10 +49,11 @@ def test_required_rls_inventory_covers_every_tenant_table_and_execution_attempts
     # Keep this aligned with the current explicit inventory. Outcome tables
     # were added in the RAAS capability migration.
     # Five requirement-traceability tables were added with their own FORCE-RLS policies.
-    assert len(REQUIRED_RLS_TABLES) == 84
+    assert len(REQUIRED_RLS_TABLES) == 86
     assert {
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
+        "red_team_finding_risk_acceptances", "red_team_release_decisions",
     } <= REQUIRED_RLS_TABLES
     assert {"project_outcomes", "outcome_measurements", "learning_candidates", "qa_issues", "support_cases", "support_case_messages"}.issubset(REQUIRED_RLS_TABLES)
     assert {

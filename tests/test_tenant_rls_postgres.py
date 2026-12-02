@@ -8,11 +8,15 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.exc import DBAPIError
 from app.db import set_rls_context, verify_postgres_role
 from app.auth import has_founder_authority
-from app.models import Artifact, AuditEvent, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
+from app.models import Artifact, AuditEvent, Approval, ApprovalStatus, FounderAuthority, Membership, Organization, Role, Task, User, Workspace, WorkspaceGrant
 from app.security_models import BrowserSession, MachineIdentity
-from app.domain_models import Client, LeadResearchDraft
+from app.domain_models import Client, LeadResearchDraft, Project
 from app.private_ops_models import KnowledgeItem
 from app.private_ops_models import LearningCandidate
+from app.red_team_models import (
+    RedTeamAssessment, RedTeamScenarioAttempt, RedTeamFinding,
+    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
+)
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
 APP_URL = os.getenv("AGENCY_OS_TEST_RLS_DATABASE_URL")
@@ -1011,11 +1015,193 @@ def test_red_team_lifecycle_tables_are_append_only_for_runtime_api_role():
                     has_table_privilege(current_user, 'public.red_team_finding_verifications', 'SELECT'),
                     has_table_privilege(current_user, 'public.red_team_finding_verifications', 'INSERT'),
                     has_table_privilege(current_user, 'public.red_team_finding_verifications', 'UPDATE'),
-                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'DELETE')
+                    has_table_privilege(current_user, 'public.red_team_finding_verifications', 'DELETE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_risk_acceptances', 'SELECT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_risk_acceptances', 'INSERT'),
+                    has_table_privilege(current_user, 'public.red_team_finding_risk_acceptances', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_risk_acceptances', 'DELETE'),
+                    has_table_privilege(current_user, 'public.red_team_finding_risk_acceptances', 'TRUNCATE'),
+                    has_table_privilege(current_user, 'public.red_team_release_decisions', 'SELECT'),
+                    has_table_privilege(current_user, 'public.red_team_release_decisions', 'INSERT'),
+                    has_table_privilege(current_user, 'public.red_team_release_decisions', 'UPDATE'),
+                    has_table_privilege(current_user, 'public.red_team_release_decisions', 'DELETE'),
+                    has_table_privilege(current_user, 'public.red_team_release_decisions', 'TRUNCATE')
             """)).one()
             assert privileges == (
                 True, True, False, False,
                 True, True, False, False,
+                True, True, False, False, False,
+                True, True, False, False, False,
             )
     finally:
         engine.dispose()
+
+
+def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    app_engine = create_engine(APP_URL, pool_pre_ping=True)
+    Admin = sessionmaker(bind=admin_engine, expire_on_commit=False)
+    App = sessionmaker(bind=app_engine, expire_on_commit=False)
+    suffix = uuid.uuid4().hex
+    org = Organization(name=f"Red Team governance RLS {suffix}")
+    user = User(email=f"red-team-governance-{suffix}@example.test")
+    other_user = User(email=f"red-team-governance-other-{suffix}@example.test")
+    now = datetime.now(timezone.utc)
+    try:
+        with Admin() as db:
+            db.add_all([org, user, other_user])
+            db.flush()
+            ws_a = Workspace(org_id=org.id, name="Governance A", created_by=user.id)
+            ws_b = Workspace(org_id=org.id, name="Governance B", created_by=user.id)
+            db.add_all([ws_a, ws_b])
+            db.flush()
+            db.add_all([
+                Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+                FounderAuthority(org_id=org.id, user_id=user.id, active=True),
+                WorkspaceGrant(org_id=org.id, workspace_id=ws_a.id, user_id=user.id, granted_by=user.id),
+            ])
+            db.flush()
+
+            rows = {}
+            for label, workspace in (("a", ws_a), ("b", ws_b)):
+                project = Project(
+                    org_id=org.id, workspace_id=workspace.id,
+                    name=f"Governance project {label}", owner_user_id=user.id,
+                )
+                db.add(project)
+                db.flush()
+                assessment_approval = Approval(
+                    org_id=org.id, workspace_id=workspace.id,
+                    action_type="security.assessment.execute",
+                    idempotency_key=f"governance-assessment-{label}-{suffix}",
+                    request_payload={}, resource_id=f"assessment-resource-{label}",
+                    status=ApprovalStatus.approved, requested_by=user.id, decided_by=user.id,
+                    decided_at=now,
+                )
+                db.add(assessment_approval)
+                db.flush()
+                assessment = RedTeamAssessment(
+                    org_id=org.id, workspace_id=workspace.id, project_id=project.id,
+                    approval_id=assessment_approval.id, authorization_ref=assessment_approval.id,
+                    authorized_by_user_id=user.id, target_asset_ref=f"asset:{label}",
+                    commit_sha=("a" if label == "a" else "b") * 40,
+                    environment="staging", data_class="synthetic", pack_version="rls-v1",
+                    scenario_ids=["scenario-a"], status="completed",
+                    expires_at=now + timedelta(hours=1), created_by_user_id=user.id,
+                    created_at=now, finished_at=now,
+                )
+                db.add(assessment)
+                db.flush()
+                attempt = RedTeamScenarioAttempt(
+                    org_id=org.id, workspace_id=workspace.id, assessment_id=assessment.id,
+                    scenario_id="scenario-a", attempt_number=1, status="failed",
+                    result={"outcome": "failed", "passed": False},
+                    evidence_references=["evidence://rls-test"], started_at=now, finished_at=now,
+                )
+                db.add(attempt)
+                db.flush()
+                finding = RedTeamFinding(
+                    org_id=org.id, workspace_id=workspace.id, assessment_id=assessment.id,
+                    scenario_attempt_id=attempt.id, finding_key=f"finding-{label}",
+                    title="Synthetic high finding", description="RLS fixture finding",
+                    severity="high", confidence="high", status="confirmed",
+                    evidence_references=["evidence://rls-test"], remediation_guidance="Fix safely",
+                )
+                risk_approval = Approval(
+                    org_id=org.id, workspace_id=workspace.id,
+                    action_type="security.red_team.risk_accept",
+                    idempotency_key=f"governance-risk-{label}-{suffix}",
+                    request_payload={}, resource_id=f"risk-resource-{label}",
+                    status=ApprovalStatus.approved, requested_by=user.id, decided_by=user.id,
+                    decided_at=now, consumed_at=now, consumed_by=user.id,
+                )
+                mismatched_actor_approval = Approval(
+                    org_id=org.id, workspace_id=workspace.id,
+                    action_type="security.red_team.risk_accept",
+                    idempotency_key=f"governance-risk-actor-{label}-{suffix}",
+                    request_payload={}, resource_id=f"risk-actor-resource-{label}",
+                    status=ApprovalStatus.approved, requested_by=user.id, decided_by=user.id,
+                    decided_at=now, consumed_at=now, consumed_by=user.id,
+                )
+                db.add_all([finding, risk_approval, mismatched_actor_approval])
+                db.flush()
+                acceptance = RedTeamFindingRiskAcceptance(
+                    org_id=org.id, workspace_id=workspace.id, finding_id=finding.id,
+                    assessment_id=assessment.id, approval_id=risk_approval.id,
+                    accepted_commit_sha=assessment.commit_sha,
+                    rationale="Synthetic RLS risk acceptance with an expiry and owner.",
+                    accepted_by_user_id=user.id, founder_approver_user_id=user.id,
+                    expires_at=now + timedelta(days=7), created_at=now,
+                )
+                decision = RedTeamReleaseDecision(
+                    org_id=org.id, workspace_id=workspace.id, assessment_id=assessment.id,
+                    project_id=project.id, approval_id=None, target_asset_ref=assessment.target_asset_ref,
+                    commit_sha=assessment.commit_sha, environment="staging", pack_version="rls-v1",
+                    data_class="synthetic", scenario_ids=["scenario-a"],
+                    outcome="blocked", blockers=[{"finding_id": finding.id, "severity": "high"}],
+                    idempotency_key=f"rls-decision-{label}", decided_by_user_id=user.id,
+                    created_at=now,
+                )
+                db.add_all([acceptance, decision])
+                db.flush()
+                rows[label] = {
+                    "workspace_id": workspace.id,
+                    "acceptance_id": acceptance.id,
+                    "decision_id": decision.id,
+                    "finding_id": finding.id,
+                    "assessment_id": assessment.id,
+                    "project_id": project.id,
+                    "risk_approval_id": risk_approval.id,
+                    "mismatched_actor_approval_id": mismatched_actor_approval.id,
+                }
+            db.commit()
+
+        with App() as db:
+            set_rls_context(db, user_id=user.id)
+            assert {row.id for row in db.query(RedTeamFindingRiskAcceptance).all()} == {rows["a"]["acceptance_id"]}
+            assert {row.id for row in db.query(RedTeamReleaseDecision).all()} == {rows["a"]["decision_id"]}
+            # A valid workspace grant does not let the authenticated actor write
+            # records attributed to another user.
+            db.add(RedTeamFindingRiskAcceptance(
+                org_id=org.id, workspace_id=rows["a"]["workspace_id"],
+                finding_id=rows["a"]["finding_id"], assessment_id=rows["a"]["assessment_id"],
+                approval_id=rows["a"]["mismatched_actor_approval_id"], accepted_commit_sha="a" * 40,
+                rationale="Actor mismatch test must fail closed and cannot persist.",
+                accepted_by_user_id=other_user.id, founder_approver_user_id=user.id,
+                expires_at=now + timedelta(days=2), created_at=now,
+            ))
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+            # The same authenticated user cannot cross the ungranted workspace.
+            db.add(RedTeamReleaseDecision(
+                org_id=org.id, workspace_id=rows["b"]["workspace_id"],
+                assessment_id=rows["b"]["assessment_id"], project_id=rows["b"]["project_id"],
+                approval_id=None, target_asset_ref="asset:b", commit_sha="b" * 40,
+                environment="staging", pack_version="rls-v1", data_class="synthetic",
+                scenario_ids=["scenario-a"], outcome="blocked",
+                blockers=[], idempotency_key="cross-workspace-denied",
+                decided_by_user_id=user.id, created_at=now,
+            ))
+            with pytest.raises(DBAPIError):
+                db.flush()
+            db.rollback()
+    finally:
+        with Admin() as db:
+            if org.id:
+                db.query(RedTeamReleaseDecision).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(RedTeamFindingRiskAcceptance).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(RedTeamFinding).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(RedTeamScenarioAttempt).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(RedTeamAssessment).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Approval).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Project).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(WorkspaceGrant).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Membership).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(FounderAuthority).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Workspace).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.query(Organization).filter_by(id=org.id).delete(synchronize_session=False)
+                db.query(User).filter(User.id.in_([user.id, other_user.id])).delete(synchronize_session=False)
+                db.commit()
+        app_engine.dispose()
+        admin_engine.dispose()

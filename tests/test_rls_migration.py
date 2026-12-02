@@ -45,6 +45,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_findings", None)
     expected.pop("red_team_finding_remediations", None)
     expected.pop("red_team_finding_verifications", None)
+    expected.pop("red_team_finding_risk_acceptances", None)
+    expected.pop("red_team_release_decisions", None)
     expected.pop("provider_usage_observations", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
@@ -154,6 +156,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
+        "red_team_finding_risk_acceptances", "red_team_release_decisions",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
@@ -197,6 +200,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
+        "red_team_finding_risk_acceptances", "red_team_release_decisions",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
@@ -708,3 +712,21 @@ def test_red_team_finding_lifecycle_migration_is_append_only_and_actor_bound():
     assert "verified_by_user_id" in source
     assert "GRANT SELECT, INSERT ON TABLE public.{table} TO agency_os_app" in source
     assert "REVOKE ALL ON TABLE public.{table} FROM PUBLIC, agency_os_worker" in source
+
+
+def test_red_team_release_governance_migration_is_tenant_scoped_and_append_only():
+    from app.db import REQUIRED_RLS_TABLES
+
+    path = PATH.with_name("f4a6c8d0e2b3_red_team_release_governance.py")
+    source = path.read_text()
+    assert {
+        "red_team_finding_risk_acceptances", "red_team_release_decisions",
+    } <= REQUIRED_RLS_TABLES
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "accepted_by_user_id" in source
+    assert "decided_by_user_id" in source
+    assert "REVOKE UPDATE, DELETE, TRUNCATE" in source
+    assert "GRANT SELECT, INSERT ON TABLE public.{table} TO agency_os_app" in source
+    assert "Unsafe downgrade refused" in source

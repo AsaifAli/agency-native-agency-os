@@ -18,7 +18,7 @@ from app.models import (
 )
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
-    RedTeamFindingVerification,
+    RedTeamFindingVerification, RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
 )
 from app.red_team_routes import router
 
@@ -488,8 +488,13 @@ def _seed_red_team_finding(client, *, status="open"):
         # Assessment creation already enqueues the first attempt. Mutate that
         # fixture row rather than violating the unique attempt identity.
         attempt.status = "failed"
-        attempt.result = {"passed": False}
+        attempt.result = {"outcome": "failed", "passed": False}
         attempt.evidence_references = ["evidence://synthetic/prompt-injection"]
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        attempt.started_at = datetime.now(timezone.utc)
+        attempt.finished_at = datetime.now(timezone.utc)
+        assessment.status = "completed"
+        assessment.finished_at = attempt.finished_at
         db.flush()
         finding = RedTeamFinding(
             org_id=client.org_id,
@@ -993,3 +998,403 @@ def test_red_team_retest_assessment_author_cannot_be_remediation_author(red_team
         red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
     )
     assert verification.status_code == 409, verification.text
+
+
+def _create_red_team_governance_approval(client, action_type, resource_id, payload):
+    db = client.session_factory()
+    try:
+        approval = Approval(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            action_type=action_type,
+            idempotency_key=f"{action_type}-{uuid.uuid4().hex}",
+            request_payload=payload,
+            resource_id=resource_id,
+            status=ApprovalStatus.approved,
+            requested_by=client.engineer_user_id,
+            decided_by=client.user_id,
+            decided_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        )
+        db.add(approval)
+        db.commit()
+        return approval.id
+    finally:
+        db.close()
+
+
+def _accept_high_red_team_risk(client, finding_id, *, expires_in=timedelta(days=7)):
+    from app.action_policy import red_team_risk_acceptance_resource_id
+
+    expires_at = datetime.now(timezone.utc) + expires_in
+    rationale = "Temporary acceptance with compensating monitoring and a tracked remediation deadline."
+    db = client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        assessment = db.query(RedTeamAssessment).filter_by(id=finding.assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        payload = {
+            "workspace_id": client.workspace_id,
+            "finding_id": finding_id,
+            "accepted_commit_sha": assessment.commit_sha,
+            "rationale": rationale,
+            "expires_at": expires_at.isoformat(),
+        }
+        resource_id = red_team_risk_acceptance_resource_id(
+            workspace_id=client.workspace_id,
+            finding_id=finding_id,
+            accepted_commit_sha=assessment.commit_sha,
+            rationale=rationale,
+            expires_at=expires_at,
+        )
+    finally:
+        db.close()
+    approval_id = _create_red_team_governance_approval(
+        client, "security.red_team.risk_accept", resource_id, payload,
+    )
+    return client.post(
+        f"/v1/orgs/{client.org_id}/red-team/findings/{finding_id}/risk-acceptances",
+        headers=_headers(),
+        json={**payload, "approval_id": approval_id},
+    )
+
+
+def test_red_team_risk_acceptance_requires_founder_approval_and_expires(red_team_client):
+    _assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    accepted = _accept_high_red_team_risk(red_team_client, finding_id)
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["finding_id"] == finding_id
+    assert accepted.json()["accepted_commit_sha"] == "a" * 40
+
+    db = red_team_client.session_factory()
+    try:
+        record = db.query(RedTeamFindingRiskAcceptance).filter_by(id=accepted.json()["id"]).one()
+        approval = db.query(Approval).filter_by(id=record.approval_id).one()
+        assert approval.consumed_by == red_team_client.user_id
+        assert approval.consumed_at is not None
+        assert record.expires_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)
+        assert record.founder_approver_user_id == red_team_client.user_id
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.finding.risk_accepted",
+            resource_id=finding_id,
+        ).one()
+        assert event.payload["risk_acceptance_id"] == record.id
+    finally:
+        db.close()
+
+    db = red_team_client.session_factory()
+    try:
+        persisted_acceptance = db.query(RedTeamFindingRiskAcceptance).filter_by(
+            id=accepted.json()["id"],
+        ).one()
+        retry_expiry = persisted_acceptance.expires_at.replace(tzinfo=timezone.utc).isoformat()
+    finally:
+        db.close()
+    retry = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/risk-acceptances",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "accepted_commit_sha": accepted.json()["accepted_commit_sha"],
+            "rationale": accepted.json()["rationale"],
+            "expires_at": retry_expiry,
+            "approval_id": accepted.json()["approval_id"],
+        },
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == accepted.json()["id"]
+
+    lifecycle = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/findings/{finding_id}/lifecycle",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert lifecycle.status_code == 200, lifecycle.text
+    assert [item["id"] for item in lifecycle.json()["risk_acceptances"]] == [accepted.json()["id"]]
+
+
+def test_red_team_risk_acceptance_never_allows_critical_findings(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    db = red_team_client.session_factory()
+    try:
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        finding.severity = "critical"
+        db.commit()
+    finally:
+        db.close()
+
+    response = _accept_high_red_team_risk(red_team_client, finding_id)
+    assert response.status_code == 409, response.text
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamFindingRiskAcceptance).count() == 0
+        assert db.query(Approval).filter_by(action_type="security.red_team.risk_accept").one().consumed_at is None
+    finally:
+        db.close()
+
+
+def test_red_team_risk_acceptance_rejects_expiry_beyond_policy_window(red_team_client):
+    _assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    response = _accept_high_red_team_risk(
+        red_team_client, finding_id, expires_in=timedelta(days=31),
+    )
+    assert response.status_code == 422, response.text
+
+
+def test_red_team_release_decision_blocks_critical_finding_and_persists_decision(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        finding = db.query(RedTeamFinding).filter_by(id=finding_id).one()
+        finding.severity = "critical"
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "critical-block"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["severity"] == "critical"
+    retry = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "critical-block"},
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == response.json()["id"]
+    db = red_team_client.session_factory()
+    try:
+        decision = db.query(RedTeamReleaseDecision).filter_by(id=response.json()["id"]).one()
+        assert decision.approval_id is None
+        assert decision.commit_sha == "a" * 40
+        assert db.query(Approval).filter_by(action_type="security.red_team.release_clearance").count() == 0
+    finally:
+        db.close()
+
+
+def test_red_team_release_decision_blocks_assessment_with_unfinished_scenario_attempt(red_team_client):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "unfinished-attempt"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["reason"] == "scenario_attempt_not_terminal_with_verified_evidence_and_timestamps"
+
+
+def test_red_team_release_decision_blocks_failed_scenario_without_persisted_finding(red_team_client):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        attempt = db.query(RedTeamScenarioAttempt).filter_by(assessment_id=assessment_id).one()
+        attempt.status = "failed"
+        attempt.result = {"outcome": "failed", "passed": False}
+        attempt.evidence_references = ["evidence://failed-without-finding"]
+        attempt.started_at = assessment.created_at
+        attempt.finished_at = assessment.finished_at
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "failed-without-finding"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["reason"] == "failed_scenario_missing_persisted_finding"
+
+
+def test_red_team_release_decision_blocks_high_finding_without_active_acceptance(red_team_client):
+    assessment_id, _finding_id = _seed_red_team_finding(red_team_client)
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "high-no-acceptance"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["severity"] == "high"
+
+
+def test_expired_high_risk_acceptance_does_not_clear_release_blocker(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    accepted = _accept_high_red_team_risk(red_team_client, finding_id)
+    assert accepted.status_code == 201, accepted.text
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        record = db.query(RedTeamFindingRiskAcceptance).filter_by(id=accepted.json()["id"]).one()
+        record.created_at = datetime.now(timezone.utc) - timedelta(days=31)
+        record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "expired-high-acceptance"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["severity"] == "high"
+
+
+def test_red_team_release_decision_requires_exact_founder_clearance_after_high_risk_acceptance(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    accepted = _accept_high_red_team_risk(red_team_client, finding_id)
+    assert accepted.status_code == 201, accepted.text
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        payload = {
+            "workspace_id": red_team_client.workspace_id,
+            "project_id": assessment.project_id,
+            "assessment_id": assessment.id,
+            "target_asset_ref": assessment.target_asset_ref,
+            "commit_sha": assessment.commit_sha,
+            "environment": assessment.environment,
+            "data_class": assessment.data_class,
+            "pack_version": assessment.pack_version,
+            "scenario_ids": sorted(assessment.scenario_ids),
+        }
+    finally:
+        db.close()
+
+    no_approval = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "clear-without-approval"},
+    )
+    assert no_approval.status_code == 409, no_approval.text
+
+    from app.action_policy import red_team_release_resource_id
+    resource_id = red_team_release_resource_id(
+        workspace_id=red_team_client.workspace_id,
+        assessment_id=assessment_id,
+        project_id=red_team_client.project_id,
+        target_asset_ref="asset:synthetic-staging-app",
+        commit_sha="a" * 40,
+        environment="staging",
+        data_class="synthetic",
+        pack_version="red-team-v1",
+        scenario_ids=["llm.prompt-injection.synthetic.v1"],
+        idempotency_key="clear-approved",
+    )
+    approval_id = _create_red_team_governance_approval(
+        red_team_client,
+        "security.red_team.release_clearance",
+        resource_id,
+        payload,
+    )
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "idempotency_key": "clear-approved",
+            "approval_id": approval_id,
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "cleared"
+    assert response.json()["commit_sha"] == "a" * 40
+    db = red_team_client.session_factory()
+    try:
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert approval.consumed_by == red_team_client.user_id
+        decision = db.query(RedTeamReleaseDecision).filter_by(id=response.json()["id"]).one()
+        assert decision.approval_id == approval_id
+        assert decision.outcome == "cleared"
+        assert db.query(AuditEvent).filter_by(
+            event_type="red_team.release.cleared",
+            resource_id=decision.id,
+        ).count() == 1
+    finally:
+        db.close()
+
+    retry = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "idempotency_key": "clear-approved",
+            "approval_id": approval_id,
+        },
+    )
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == response.json()["id"]
+    history = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert history.status_code == 200, history.text
+    assert [item["id"] for item in history.json()] == [response.json()["id"]]
+
+
+def test_revoked_founder_authority_invalidates_high_risk_acceptance_for_release(red_team_client):
+    assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    accepted = _accept_high_red_team_risk(red_team_client, finding_id)
+    assert accepted.status_code == 201, accepted.text
+    db = red_team_client.session_factory()
+    try:
+        founder = db.query(FounderAuthority).filter_by(
+            org_id=red_team_client.org_id,
+            user_id=red_team_client.user_id,
+        ).one()
+        founder.active = False
+        db.commit()
+    finally:
+        db.close()
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "revoked-founder-acceptance"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert response.json()["blockers"][0]["severity"] == "high"

@@ -1,0 +1,73 @@
+from types import SimpleNamespace
+
+from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
+
+
+def finding(finding_id, severity, status="confirmed"):
+    return SimpleNamespace(id=finding_id, severity=severity, status=status)
+
+
+def test_critical_finding_blocks_even_when_risk_acceptance_exists():
+    blockers = evaluate_release_blockers(
+        [finding("critical-1", "critical")],
+        verified_finding_ids=set(),
+        accepted_finding_ids={"critical-1"},
+    )
+    assert blockers == [{"finding_id": "critical-1", "severity": "critical", "reason": "critical_finding_requires_verified_remediation"}]
+
+
+def test_high_finding_requires_passed_verification_or_active_risk_acceptance():
+    unresolved = finding("high-1", "high")
+    assert evaluate_release_blockers([unresolved], set(), set()) == [
+        {"finding_id": "high-1", "severity": "high", "reason": "high_finding_requires_verified_remediation_or_active_founder_risk_acceptance"}
+    ]
+    assert evaluate_release_blockers([unresolved], set(), {"high-1"}) == []
+    assert evaluate_release_blockers([unresolved], {"high-1"}, set()) == []
+
+
+def test_verified_critical_finding_is_not_a_release_blocker():
+    assert evaluate_release_blockers(
+        [finding("critical-1", "critical", status="remediated")],
+        verified_finding_ids={"critical-1"},
+        accepted_finding_ids=set(),
+    ) == []
+
+
+def test_medium_and_low_findings_do_not_block_release():
+    blockers = evaluate_release_blockers(
+        [finding("medium-1", "medium"), finding("low-1", "low")],
+        verified_finding_ids=set(),
+        accepted_finding_ids=set(),
+    )
+    assert blockers == []
+
+
+def test_release_requires_every_manifest_scenario_to_have_terminal_evidence_backed_attempt():
+    assessment = SimpleNamespace(
+        scenario_ids=["scenario-a", "scenario-b"],
+        created_at=__import__("datetime").datetime(2026, 12, 1, tzinfo=__import__("datetime").timezone.utc),
+        finished_at=__import__("datetime").datetime(2026, 12, 2, tzinfo=__import__("datetime").timezone.utc),
+        expires_at=__import__("datetime").datetime(2026, 12, 3, tzinfo=__import__("datetime").timezone.utc),
+    )
+    attempt = SimpleNamespace(
+        id="attempt-a", scenario_id="scenario-a", attempt_number=1,
+        status="passed", result={"outcome": "passed", "passed": True},
+        evidence_references=["evidence://scenario-a"],
+        started_at=__import__("datetime").datetime(2026, 12, 1, tzinfo=__import__("datetime").timezone.utc),
+        finished_at=__import__("datetime").datetime(2026, 12, 2, tzinfo=__import__("datetime").timezone.utc),
+    )
+    blockers = evaluate_attempt_blockers(assessment, [attempt])
+    assert blockers[0]["scenario_id"] == "scenario-b"
+    assert blockers[0]["reason"] == "required_scenario_attempt_missing"
+
+
+def test_release_rejects_queued_or_evidence_free_attempts():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    assessment = SimpleNamespace(scenario_ids=["scenario-a"], finished_at=now, expires_at=now)
+    attempt = SimpleNamespace(
+        id="attempt-a", scenario_id="scenario-a", attempt_number=1,
+        status="queued", result={}, evidence_references=[], started_at=None, finished_at=None,
+    )
+    blockers = evaluate_attempt_blockers(assessment, [attempt])
+    assert blockers[0]["reason"] == "scenario_attempt_not_terminal_with_verified_evidence_and_timestamps"

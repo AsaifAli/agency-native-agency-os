@@ -2,15 +2,17 @@
 
 ## What is present
 
-The schema introduces five tenant-scoped tables:
+The schema introduces seven tenant-scoped tables:
 
 - `red_team_assessments`: the approved assessment boundary, project/asset reference, target commit, restricted environment/data class, pack version, exact scenario IDs, expiry and lifecycle.
 - `red_team_scenario_attempts`: one durable row per numbered attempt, scoped to its parent assessment. A uniqueness constraint prevents duplicate attempt numbers for a scenario in one assessment.
 - `red_team_findings`: finding evidence and remediation guidance, linked to the exact scenario attempt. Its optional `qa_issue_id` uses a composite org/workspace foreign key, so a finding cannot link to a QA issue in another workspace.
 - `red_team_finding_remediations`: append-only remediation submissions bound to one finding and immutable 40/64-character fix commit, including sanitized summary and submitting user.
 - `red_team_finding_verifications`: append-only independent retest records bound by composite foreign keys to the finding, remediation, assessment and exact scenario attempt. It records the reviewer, passed/failed outcome and evidence references.
+- `red_team_finding_risk_acceptances`: append-only, founder-approved acceptance for high-severity findings only, bound to the exact assessed commit, rationale, approval and maximum 30-day expiry. Critical findings cannot be accepted.
+- `red_team_release_decisions`: append-only release clearance/block decisions bound to the completed assessment, project, target asset, environment, pack version and exact commit. Clearance requires a consumed founder approval; blocked decisions persist the finding-level blockers.
 
-All five tables are included in the complete PostgreSQL RLS inventory and have FORCE RLS. The lifecycle tables use the authenticated human workspace predicate and additionally require the actor column on INSERT to match the transaction's authenticated user ID. The API role receives SELECT/INSERT only on remediation and verification records; UPDATE/DELETE are revoked. Attempt result and evidence columns are insert-only at the database privilege layer; rows are retained as attempt history rather than rewritten.
+All seven tables are included in the complete PostgreSQL RLS inventory and have FORCE RLS. The lifecycle and governance tables use the authenticated human workspace predicate and additionally require the actor column on INSERT to match the transaction's authenticated user ID. The API role receives SELECT/INSERT only on append-only records; UPDATE/DELETE/TRUNCATE are explicitly revoked. Attempt result and evidence columns are insert-only at the database privilege layer; rows are retained as attempt history rather than rewritten.
 
 ## Important boundary
 
@@ -24,7 +26,8 @@ The schema currently limits assessments to local/development/staging and public/
 
 - Run Alembic upgrade against a disposable PostgreSQL database and confirm one head.
 - Run SQLite model/inventory tests and PostgreSQL RLS isolation tests.
-- Run the new lifecycle migration and append-only privilege/RLS checks against disposable PostgreSQL in CI. The local full backend suite passed (1,298 passed, 125 skipped); PostgreSQL-specific tests were skipped because dedicated database URLs are not configured in the local workspace.
+- Run the new release-governance migration and append-only privilege/RLS actor checks against disposable PostgreSQL in CI. The previous committed `main` baseline (`d4d2120`) passed both backend/PostgreSQL integration and frontend jobs in GitHub Actions run `46895998583`. The current local full suite passed 1,333 tests with 129 environment-gated skips before the final added regression test; live PostgreSQL/RLS tests are not available in this local workspace.
 - Add worker capability integration tests before enabling durable scenario execution.
-- Integrate remediation records with QA issue ownership and enforce the critical/high finding release gate before any production use.
+- Connect the release decision to the actual deployment/release action. The current decision API is not yet wired into a deployment adapter or production-release endpoint, and production assessments remain disallowed.
+- Add trusted runner attestation and enforce the gate against the exact deployed artifact digest, not only the Git commit.
 - Add artifact-reference validation and scanning before accepting evidence references from a runner.

@@ -8,9 +8,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from app.action_policy import red_team_assessment_resource_id, require_approved_action
+from app.action_policy import (
+    red_team_assessment_resource_id, red_team_risk_acceptance_resource_id,
+    red_team_release_resource_id, require_approved_action,
+    approval_decider_is_active_founder,
+)
 from app.auth import (
     Principal, get_principal, has_founder_authority, require_membership,
     require_workspace_access_from_context,
@@ -25,7 +29,9 @@ from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessm
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingRemediation, RedTeamFindingVerification,
+    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
 )
+from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
 
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/red-team", tags=["red-team"])
@@ -33,6 +39,12 @@ router = APIRouter(prefix="/v1/orgs/{org_id}/red-team", tags=["red-team"])
 ASSESSMENT_ACTION = "security.assessment.execute"
 ASSESSMENT_TTL = timedelta(hours=24)
 ASSESSMENT_REQUEST_ROLES = {Role.owner, Role.admin, Role.operator, Role.reviewer}
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class RedTeamAssessmentCreate(BaseModel):
@@ -464,11 +476,26 @@ class RedTeamFindingVerificationOut(BaseModel):
     created_at: datetime
 
 
+class RedTeamRiskAcceptanceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    finding_id: str
+    assessment_id: str
+    approval_id: str
+    accepted_commit_sha: str
+    rationale: str
+    accepted_by_user_id: str
+    founder_approver_user_id: str
+    expires_at: datetime
+    created_at: datetime
+
+
 class RedTeamFindingLifecycleOut(BaseModel):
     finding_id: str
     status: str
     remediations: list[RedTeamFindingRemediationOut]
     verifications: list[RedTeamFindingVerificationOut]
+    risk_acceptances: list[RedTeamRiskAcceptanceOut]
 
 
 @router.get(
@@ -502,11 +529,18 @@ def get_red_team_finding_lifecycle(
         RedTeamFindingVerification.created_at.asc(),
         RedTeamFindingVerification.id.asc(),
     ).all()
+    risk_acceptances = db.query(RedTeamFindingRiskAcceptance).filter_by(
+        org_id=org_id, workspace_id=workspace_id, finding_id=finding.id,
+    ).order_by(
+        RedTeamFindingRiskAcceptance.created_at.asc(),
+        RedTeamFindingRiskAcceptance.id.asc(),
+    ).all()
     return {
         "finding_id": finding.id,
         "status": finding.status,
         "remediations": remediations,
         "verifications": verifications,
+        "risk_acceptances": risk_acceptances,
     }
 
 
@@ -809,6 +843,412 @@ def verify_red_team_finding_remediation(
         db.rollback()
         raise
 
+
+
+class RedTeamRiskAcceptanceCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    accepted_commit_sha: str = Field(
+        min_length=40, max_length=64,
+        pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+    )
+    rationale: str = Field(min_length=20, max_length=2000)
+    expires_at: datetime
+    approval_id: str = Field(min_length=1, max_length=36)
+
+
+class RedTeamReleaseDecisionCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    idempotency_key: str = Field(
+        min_length=8, max_length=160,
+        pattern=r"^[A-Za-z0-9._:-]+$",
+    )
+    approval_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+
+class RedTeamReleaseDecisionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    assessment_id: str
+    project_id: str
+    approval_id: str | None
+    target_asset_ref: str
+    commit_sha: str
+    environment: str
+    pack_version: str
+    data_class: str
+    scenario_ids: list
+    outcome: str
+    blockers: list
+    idempotency_key: str
+    decided_by_user_id: str
+    created_at: datetime
+
+
+@router.post(
+    "/findings/{finding_id}/risk-acceptances",
+    response_model=RedTeamRiskAcceptanceOut,
+    status_code=201,
+)
+def accept_high_red_team_finding_risk(
+    org_id: str,
+    finding_id: str,
+    body: RedTeamRiskAcceptanceCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    role = require_membership(org_id, principal, db)
+    if role not in {Role.owner, Role.admin, Role.operator, Role.reviewer} and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Red Team risk review permission is required")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    finding = db.query(RedTeamFinding).filter_by(
+        id=finding_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if finding is None:
+        raise HTTPException(404, "Red Team finding not found")
+    if finding.severity == "critical":
+        raise HTTPException(409, "Critical Red Team findings cannot be risk-accepted")
+    if finding.severity != "high":
+        raise HTTPException(409, "Only high-severity Red Team findings require risk acceptance")
+    if finding.status not in {"open", "confirmed"}:
+        raise HTTPException(409, "Only open or confirmed high-severity findings can be risk-accepted")
+
+    assessment = db.query(RedTeamAssessment).filter_by(
+        id=finding.assessment_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if (
+        assessment is None
+        or assessment.commit_sha != body.accepted_commit_sha
+        or assessment.status != "completed"
+        or assessment.finished_at is None
+        or _as_utc(assessment.finished_at) > datetime.now(timezone.utc)
+        or _as_utc(assessment.finished_at) > _as_utc(assessment.expires_at)
+    ):
+        raise HTTPException(409, "Risk acceptance requires a completed assessment and must be bound to its exact assessed commit")
+
+    now = datetime.now(timezone.utc)
+    expires_at = body.expires_at
+    if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+        raise HTTPException(422, "Risk acceptance expiry must include a timezone")
+    expires_at = expires_at.astimezone(timezone.utc)
+    if expires_at <= now or expires_at > now + timedelta(days=30):
+        raise HTTPException(422, "Risk acceptance must expire within the next 30 days")
+    rationale = _safe_finding_text(body.rationale).strip()
+    if len(rationale) < 20 or len(rationale) > 2000:
+        raise HTTPException(422, "Risk acceptance rationale is invalid after data protection")
+
+    existing = db.query(RedTeamFindingRiskAcceptance).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id,
+        finding_id=finding.id, approval_id=body.approval_id,
+    ).first()
+    if existing is not None:
+        if (
+            existing.accepted_by_user_id == principal.user.id
+            and existing.accepted_commit_sha == body.accepted_commit_sha
+            and existing.rationale == rationale
+            and _as_utc(existing.expires_at) == expires_at
+        ):
+            response.status_code = 200
+            return existing
+        raise HTTPException(409, "This approval already has a different risk acceptance record")
+
+    approval_payload = {
+        "workspace_id": body.workspace_id,
+        "finding_id": finding.id,
+        "accepted_commit_sha": body.accepted_commit_sha,
+        "rationale": rationale,
+        "expires_at": expires_at.isoformat(),
+    }
+    resource_id = red_team_risk_acceptance_resource_id(
+        workspace_id=body.workspace_id,
+        finding_id=finding.id,
+        accepted_commit_sha=body.accepted_commit_sha,
+        rationale=rationale,
+        expires_at=expires_at,
+    )
+    try:
+        approval = require_approved_action(
+            db,
+            approval_id=body.approval_id,
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            action_type="security.red_team.risk_accept",
+            resource_id=resource_id,
+            actor_user_id=principal.user.id,
+            expected_request_payload=approval_payload,
+        )
+        acceptance = RedTeamFindingRiskAcceptance(
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            finding_id=finding.id,
+            assessment_id=assessment.id,
+            approval_id=approval.id,
+            accepted_commit_sha=body.accepted_commit_sha,
+            rationale=rationale,
+            accepted_by_user_id=principal.user.id,
+            founder_approver_user_id=approval.decided_by,
+            expires_at=expires_at,
+        )
+        db.add(acceptance)
+        db.flush()
+        record_event(
+            db, org_id, principal.user.id,
+            "red_team.finding.risk_accepted", "red_team_finding", finding.id,
+            body.workspace_id,
+            {
+                "risk_acceptance_id": acceptance.id,
+                "assessment_id": assessment.id,
+                "accepted_commit_sha": body.accepted_commit_sha,
+                "founder_approver_user_id": approval.decided_by,
+                "expires_at": expires_at.isoformat(),
+            },
+        )
+        db.commit()
+        db.refresh(acceptance)
+        return acceptance
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get(
+    "/assessments/{assessment_id}/release-decisions",
+    response_model=list[RedTeamReleaseDecisionOut],
+)
+def list_red_team_release_decisions(
+    org_id: str,
+    assessment_id: str,
+    workspace_id: str,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize_read(org_id, workspace_id, principal, db, include_artifacts=True)
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+    assessment = db.query(RedTeamAssessment.id).filter_by(
+        id=assessment_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if assessment is None:
+        raise HTTPException(404, "Red Team assessment not found")
+    return db.query(RedTeamReleaseDecision).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamReleaseDecision.created_at.desc(), RedTeamReleaseDecision.id.desc(),
+    ).limit(limit).all()
+
+
+@router.post(
+    "/assessments/{assessment_id}/release-decisions",
+    response_model=RedTeamReleaseDecisionOut,
+    status_code=201,
+)
+def create_red_team_release_decision(
+    org_id: str,
+    assessment_id: str,
+    body: RedTeamReleaseDecisionCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    role = require_membership(org_id, principal, db)
+    if role not in {Role.owner, Role.admin, Role.reviewer} and not has_founder_authority(
+        db, org_id, principal.user.id
+    ):
+        raise HTTPException(403, "Release security review permission is required")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    assessment = db.query(RedTeamAssessment).filter_by(
+        id=assessment_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().first()
+    if assessment is None:
+        raise HTTPException(404, "Red Team assessment not found")
+    if assessment.status != "completed" or assessment.finished_at is None:
+        raise HTTPException(409, "Release clearance requires a completed Red Team assessment")
+    if _as_utc(assessment.finished_at) > _as_utc(assessment.expires_at):
+        raise HTTPException(409, "Release clearance requires an assessment completed before its authorization expired")
+    if _as_utc(assessment.finished_at) > datetime.now(timezone.utc):
+        raise HTTPException(409, "Release clearance cannot use a future assessment completion timestamp")
+
+    existing = db.query(RedTeamReleaseDecision).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id,
+        assessment_id=assessment.id, idempotency_key=body.idempotency_key,
+    ).first()
+    if existing is not None:
+        if (
+            existing.decided_by_user_id == principal.user.id
+            and (existing.outcome == "blocked" or existing.approval_id == body.approval_id)
+        ):
+            response.status_code = 200
+            return existing
+        raise HTTPException(409, "Release decision idempotency key is already in use")
+
+    now = datetime.now(timezone.utc)
+    source_assessment = aliased(RedTeamAssessment)
+    findings = db.query(RedTeamFinding).join(
+        source_assessment,
+        (source_assessment.id == RedTeamFinding.assessment_id)
+        & (source_assessment.org_id == RedTeamFinding.org_id)
+        & (source_assessment.workspace_id == RedTeamFinding.workspace_id),
+    ).filter(
+        RedTeamFinding.org_id == org_id,
+        RedTeamFinding.workspace_id == body.workspace_id,
+        source_assessment.project_id == assessment.project_id,
+        source_assessment.target_asset_ref == assessment.target_asset_ref,
+        source_assessment.environment == assessment.environment,
+        source_assessment.created_at <= assessment.created_at,
+    ).order_by(RedTeamFinding.id.asc()).all()
+
+    verified_rows = db.query(RedTeamFindingVerification.finding_id).join(
+        RedTeamFindingRemediation,
+        (RedTeamFindingRemediation.id == RedTeamFindingVerification.remediation_id)
+        & (RedTeamFindingRemediation.org_id == RedTeamFindingVerification.org_id)
+        & (RedTeamFindingRemediation.workspace_id == RedTeamFindingVerification.workspace_id),
+    ).filter(
+        RedTeamFindingVerification.org_id == org_id,
+        RedTeamFindingVerification.workspace_id == body.workspace_id,
+        RedTeamFindingVerification.assessment_id == assessment.id,
+        RedTeamFindingVerification.outcome == "passed",
+        RedTeamFindingRemediation.remediation_commit_sha == assessment.commit_sha,
+    ).all()
+    verified_ids = {row[0] for row in verified_rows}
+
+    accepted_rows = db.query(RedTeamFindingRiskAcceptance, Approval).join(
+        Approval,
+        (Approval.id == RedTeamFindingRiskAcceptance.approval_id)
+        & (Approval.org_id == RedTeamFindingRiskAcceptance.org_id)
+        & (Approval.workspace_id == RedTeamFindingRiskAcceptance.workspace_id),
+    ).filter(
+        RedTeamFindingRiskAcceptance.org_id == org_id,
+        RedTeamFindingRiskAcceptance.workspace_id == body.workspace_id,
+        RedTeamFindingRiskAcceptance.accepted_commit_sha == assessment.commit_sha,
+        RedTeamFindingRiskAcceptance.expires_at > now,
+        RedTeamFindingRiskAcceptance.founder_approver_user_id == Approval.decided_by,
+        Approval.action_type == "security.red_team.risk_accept",
+        Approval.status == ApprovalStatus.approved,
+        Approval.consumed_at.is_not(None),
+        Approval.consumed_by == RedTeamFindingRiskAcceptance.accepted_by_user_id,
+    ).all()
+    accepted_ids = {
+        acceptance.finding_id
+        for acceptance, approval in accepted_rows
+        if approval_decider_is_active_founder(
+            db, org_id=org_id, approval_id=approval.id,
+        )
+    }
+
+    scenario_attempts = db.query(RedTeamScenarioAttempt).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, assessment_id=assessment.id,
+    ).order_by(
+        RedTeamScenarioAttempt.scenario_id.asc(),
+        RedTeamScenarioAttempt.attempt_number.asc(),
+    ).all()
+    blockers = evaluate_attempt_blockers(assessment, scenario_attempts)
+    findings_by_attempt = {finding.scenario_attempt_id for finding in findings}
+    for attempt in scenario_attempts:
+        if attempt.status == "failed" and attempt.id not in findings_by_attempt:
+            blockers.append({
+                "finding_id": None,
+                "severity": "assessment",
+                "scenario_id": attempt.scenario_id,
+                "attempt_id": attempt.id,
+                "reason": "failed_scenario_missing_persisted_finding",
+            })
+    blockers.extend(evaluate_release_blockers(findings, verified_ids, accepted_ids))
+    if _as_utc(assessment.expires_at) <= now:
+        blockers.append({
+            "finding_id": None,
+            "severity": "assessment",
+            "reason": "assessment_expired_before_release_decision",
+        })
+    if blockers:
+        outcome = "blocked"
+        approval_id = None
+    else:
+        if not body.approval_id:
+            raise HTTPException(409, "Founder approval is required for release clearance")
+        approval_payload = {
+            "workspace_id": body.workspace_id,
+            "project_id": assessment.project_id,
+            "assessment_id": assessment.id,
+            "target_asset_ref": assessment.target_asset_ref,
+            "commit_sha": assessment.commit_sha,
+            "environment": assessment.environment,
+            "data_class": assessment.data_class,
+            "pack_version": assessment.pack_version,
+            "scenario_ids": sorted(assessment.scenario_ids),
+        }
+        resource_id = red_team_release_resource_id(
+            workspace_id=body.workspace_id,
+            assessment_id=assessment.id,
+            project_id=assessment.project_id,
+            target_asset_ref=assessment.target_asset_ref,
+            commit_sha=assessment.commit_sha,
+            environment=assessment.environment,
+            data_class=assessment.data_class,
+            pack_version=assessment.pack_version,
+            scenario_ids=assessment.scenario_ids,
+            idempotency_key=body.idempotency_key,
+        )
+        try:
+            approval = require_approved_action(
+                db,
+                approval_id=body.approval_id,
+                org_id=org_id,
+                workspace_id=body.workspace_id,
+                action_type="security.red_team.release_clearance",
+                resource_id=resource_id,
+                actor_user_id=principal.user.id,
+                expected_request_payload=approval_payload,
+            )
+        except Exception:
+            db.rollback()
+            raise
+        outcome = "cleared"
+        approval_id = approval.id
+
+    decision = RedTeamReleaseDecision(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        assessment_id=assessment.id,
+        project_id=assessment.project_id,
+        approval_id=approval_id,
+        target_asset_ref=assessment.target_asset_ref,
+        commit_sha=assessment.commit_sha,
+        environment=assessment.environment,
+        pack_version=assessment.pack_version,
+        data_class=assessment.data_class,
+        scenario_ids=list(assessment.scenario_ids),
+        outcome=outcome,
+        blockers=blockers,
+        idempotency_key=body.idempotency_key,
+        decided_by_user_id=principal.user.id,
+    )
+    try:
+        db.add(decision)
+        db.flush()
+        record_event(
+            db, org_id, principal.user.id,
+            f"red_team.release.{outcome}", "red_team_release_decision", decision.id,
+            body.workspace_id,
+            {
+                "assessment_id": assessment.id,
+                "commit_sha": assessment.commit_sha,
+                "target_asset_ref": assessment.target_asset_ref,
+                "environment": assessment.environment,
+                "blocker_count": len(blockers),
+                "approval_id": approval_id,
+            },
+        )
+        db.commit()
+        db.refresh(decision)
+        return decision
+    except Exception:
+        db.rollback()
+        raise
 
 @router.post(
     "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",

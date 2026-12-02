@@ -246,3 +246,117 @@ class RedTeamFindingVerification(Base):
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)
     evidence_references: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamFindingRiskAcceptance(Base):
+    """Append-only founder-approved, expiring acceptance for one high finding."""
+
+    __tablename__ = "red_team_finding_risk_acceptances"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_risk_acceptances_scope_id"),
+        UniqueConstraint(
+            "org_id", "workspace_id", "finding_id", "approval_id",
+            name="uq_red_team_risk_acceptance_approval",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "finding_id"],
+            ["red_team_findings.org_id", "red_team_findings.workspace_id", "red_team_findings.id"],
+            ondelete="RESTRICT", name="fk_red_team_risk_acceptance_finding_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
+            ondelete="RESTRICT", name="fk_red_team_risk_acceptance_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "approval_id"],
+            ["approvals.org_id", "approvals.workspace_id", "approvals.id"],
+            ondelete="RESTRICT", name="fk_red_team_risk_acceptance_approval_scope",
+        ),
+        ForeignKeyConstraint(
+            ["accepted_by_user_id"], ["users.id"],
+            ondelete="RESTRICT", name="fk_red_team_risk_acceptance_actor",
+        ),
+        ForeignKeyConstraint(
+            ["founder_approver_user_id"], ["users.id"],
+            ondelete="RESTRICT", name="fk_red_team_risk_acceptance_founder",
+        ),
+        CheckConstraint("length(accepted_commit_sha) IN (40,64)", name="ck_red_team_risk_acceptance_commit_length"),
+        CheckConstraint("expires_at > created_at", name="ck_red_team_risk_acceptance_expiry"),
+        Index(
+            "ix_red_team_risk_acceptances_finding_commit_expiry",
+            "org_id", "workspace_id", "finding_id", "accepted_commit_sha", "expires_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    finding_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    approval_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    accepted_commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    accepted_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    founder_approver_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamReleaseDecision(Base):
+    """Append-only release decision bound to one completed assessment and commit."""
+
+    __tablename__ = "red_team_release_decisions"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_red_team_release_decisions_scope_id"),
+        UniqueConstraint(
+            "org_id", "workspace_id", "assessment_id", "idempotency_key",
+            name="uq_red_team_release_decision_idempotency",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            ["red_team_assessments.org_id", "red_team_assessments.workspace_id", "red_team_assessments.id"],
+            ondelete="RESTRICT", name="fk_red_team_release_decision_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "project_id"],
+            ["projects.org_id", "projects.workspace_id", "projects.id"],
+            ondelete="RESTRICT", name="fk_red_team_release_decision_project_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "approval_id"],
+            ["approvals.org_id", "approvals.workspace_id", "approvals.id"],
+            ondelete="RESTRICT", name="fk_red_team_release_decision_approval_scope",
+        ),
+        ForeignKeyConstraint(
+            ["decided_by_user_id"], ["users.id"],
+            ondelete="RESTRICT", name="fk_red_team_release_decision_actor",
+        ),
+        CheckConstraint("environment IN ('local','development','staging')", name="ck_red_team_release_decision_environment"),
+        CheckConstraint("data_class IN ('public','synthetic')", name="ck_red_team_release_decision_data_class"),
+        CheckConstraint("length(commit_sha) IN (40,64)", name="ck_red_team_release_decision_commit_length"),
+        CheckConstraint("outcome IN ('cleared','blocked')", name="ck_red_team_release_decision_outcome"),
+        CheckConstraint(
+            "(outcome = 'cleared' AND approval_id IS NOT NULL) OR (outcome = 'blocked' AND approval_id IS NULL)",
+            name="ck_red_team_release_decision_approval_outcome",
+        ),
+        Index("ix_red_team_release_decisions_scope_created", "org_id", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    approval_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    target_asset_ref: Mapped[str] = mapped_column(String(240), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    environment: Mapped[str] = mapped_column(String(16), nullable=False)
+    pack_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    data_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    scenario_ids: Mapped[list] = mapped_column(JSON, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    blockers: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    decided_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
