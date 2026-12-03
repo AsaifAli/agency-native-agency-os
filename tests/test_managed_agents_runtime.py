@@ -969,6 +969,7 @@ def test_ambiguous_managed_agent_session_create_rejects_duplicate_execution_matc
                     "id": session_id,
                     "agent": {"id": "agent_test", "version": 1},
                     "environment_id": "env_test",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
                     "metadata": {
                         "agency_os_org_id": "org-test",
                         "agency_os_workspace_id": "ws-test",
