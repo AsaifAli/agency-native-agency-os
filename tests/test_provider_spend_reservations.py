@@ -1320,3 +1320,40 @@ def test_emergency_dispatch_stop_fails_execution_without_retry_or_provider_call(
     assert saved.next_retry_at is None
     assert ctx["db"].query(ProviderSpendReservation).count() == 0
     assert ctx["db"].query(ProviderSpendAccount).count() == 0
+
+def test_provider_spend_account_rejects_bucket_increment_past_bigint_limit():
+    from types import SimpleNamespace
+    from app.provider_spend import _ensure_provider_spend_account_capacity
+
+    maximum = 9_223_372_036_854_775_807
+    account = SimpleNamespace(
+        reserved_minor=maximum, settled_minor=0, unknown_minor=0, version=1,
+    )
+
+    with pytest.raises(ProviderSpendReservationError, match="BIGINT"):
+        _ensure_provider_spend_account_capacity(account, reserved_minor=1)
+
+
+def test_provider_spend_account_rejects_settlement_bucket_increment_past_bigint_limit():
+    from types import SimpleNamespace
+    from app.provider_spend import _ensure_provider_spend_account_capacity
+
+    maximum = 9_223_372_036_854_775_807
+    account = SimpleNamespace(
+        reserved_minor=0, settled_minor=maximum - 1, unknown_minor=0, version=1,
+    )
+
+    with pytest.raises(ProviderSpendReservationError, match="BIGINT"):
+        _ensure_provider_spend_account_capacity(account, settled_minor=2)
+
+
+def test_provider_spend_account_rejects_version_increment_past_integer_limit():
+    from types import SimpleNamespace
+    from app.provider_spend import _ensure_provider_spend_account_capacity
+
+    account = SimpleNamespace(
+        reserved_minor=0, settled_minor=0, unknown_minor=0, version=2_147_483_647,
+    )
+
+    with pytest.raises(ProviderSpendReservationError, match="version"):
+        _ensure_provider_spend_account_capacity(account, reserved_minor=1)
