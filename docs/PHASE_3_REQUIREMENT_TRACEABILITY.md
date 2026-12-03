@@ -1,6 +1,6 @@
 # Phase 3.1 — Requirement Traceability Design
 
-**Status:** implementation and acceptance tests are present on main; CI verification of the expanded acceptance suite is pending  
+**Status:** complete on `main`; implementation and Phase 3 acceptance suite verified by GitHub Actions run [47106356721](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47106356721)  
 **Scope:** internal Delivery Engine only  
 **Authority:** workspace-scoped project records; founder retains release authority
 
@@ -143,7 +143,7 @@ A requirement revision invalidates any verification claim associated with an ear
 - `EvaluationRun.evidence_trust` currently defaults to `self_reported`; the migration `x4c8d1e6f902` explicitly documents that ordinary API runs are not trusted runner attestations. P3.1 must preserve that boundary.
 - The current main branch has a dedicated artifact-evidence migration whose downgrade intentionally refuses to discard integrity metadata. Requirement revision history should follow the same fail-safe posture rather than silently discarding history.
 
-Schema/model implementation now exists on main in `app/models.py`, `app/domain_models.py`, `app/db.py`, and migration `p3a1b2c3d4e5`. The migration adds composite project/task/evaluation keys, FORCE RLS policies, and an append-only revision trigger. This remains unverified until local focused tests and PostgreSQL 16 migration/RLS tests pass. The API routes now support requirement create/list/detail, append-only revisions, task and QA issue links, evaluation reference links, and a traceability summary. Evaluation links remain references only and never set verification status.
+Schema/model implementation now exists on main in `app/models.py`, `app/domain_models.py`, `app/db.py`, and migration `p3a1b2c3d4e5`. The migration adds composite project/task/evaluation keys, FORCE RLS policies, and an append-only revision trigger. The implementation and acceptance suite are verified by GitHub Actions run [47106356721](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47106356721): PostgreSQL 16 migrations, role bootstrap, RLS integration tests, append-only revision checks and the full backend suite passed. The API routes now support requirement create/list/detail, append-only revisions, task and QA issue links, evaluation reference links, and a traceability summary. Evaluation links remain references only and never set verification status.
 
 
 ## API implementation notes
@@ -154,3 +154,12 @@ Schema/model implementation now exists on main in `app/models.py`, `app/domain_m
 - Revision allocation locks the parent requirement row, increments `current_revision`, resets status to `draft`, and writes the revision plus audit event in one transaction. Waived requirements cannot be revised.
 - Task links require a task milestone in the same project. QA issue links require the same project. Evaluation links require an already-linked task and are explicitly reference-only.
 - Task unlink is blocked by the database foreign key when an evaluation link still depends on that task edge.
+
+
+## Verification record
+
+- GitHub Actions run [47106356721](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47106356721) passed on tested code commit `06cde0eafb28dcb4d8afaaed6eb26758a0fd2d31`.
+- Backend: disposable PostgreSQL 16 role bootstrap and full Alembic upgrade passed; Python compilation passed; full backend and PostgreSQL integration suite: **1,637 passed in 125.28 seconds**.
+- Frontend: TypeScript type check and production build passed.
+- Added acceptance coverage includes reader write denial; exact workspace grant denial; cross-project QA reference rejection; evaluation link requiring an existing requirement-task edge; FK-protected task unlink and transactional audit rollback; duplicate-create audit rollback; migration downgrade protections; live PostgreSQL workspace RLS, denied cross-workspace reads/writes, append-only revision update/delete rejection, and concurrent revision allocation producing revision numbers 2 and 3.
+- Evaluation links remain references only. Trusted runner attestation and release-gate integration are outside Phase 3.1.
