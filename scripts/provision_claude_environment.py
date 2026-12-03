@@ -141,6 +141,34 @@ def _save_journal(path: Path, value: dict) -> None:
             os.unlink(temporary)
 
 
+def _verify_environment(client: httpx.Client, environment_id: str, payload: dict) -> None:
+    try:
+        response = client.get(f"/v1/environments/{environment_id}")
+    except httpx.HTTPError as exc:
+        raise EnvironmentProvisioningError("Could not verify the provider Environment before reporting it unchanged.") from exc
+    if response.status_code != 200:
+        raise EnvironmentProvisioningError(f"Provider Environment verification returned HTTP {response.status_code}.")
+    try:
+        remote = response.json()
+    except ValueError as exc:
+        raise EnvironmentProvisioningError("Provider Environment verification returned invalid JSON.") from exc
+    config = remote.get("config") if isinstance(remote, dict) else None
+    packages = config.get("packages") if isinstance(config, dict) else None
+    packages_empty = packages is None or (
+        isinstance(packages, dict)
+        and all(packages.get(manager, []) == [] for manager in ("apt", "cargo", "gem", "go", "npm", "pip"))
+    )
+    if (
+        not isinstance(remote, dict) or remote.get("id") != environment_id
+        or remote.get("archived_at") is not None
+        or remote.get("name") != payload["name"]
+        or not isinstance(config, dict) or config.get("type") != "cloud"
+        or config.get("networking") != payload["config"]["networking"]
+        or not packages_empty
+    ):
+        raise EnvironmentProvisioningError("Provider Environment drifted or was archived; reconcile before using it.")
+
+
 def _provision_environment_locked(
     client: httpx.Client, journal_path: Path, key: str, manifest: dict,
 ) -> dict[str, Any]:
@@ -154,7 +182,11 @@ def _provision_environment_locked(
         if not isinstance(current, dict) or current.get("status") in {"create_pending", "manual_review"}:
             raise EnvironmentProvisioningError("A previous provider write is ambiguous; reconcile it before retrying.")
         if current.get("config_sha256") == digest and current.get("status") == "ready":
-            return {"key": key, "environment_id": current["environment_id"], "status": "unchanged"}
+            environment_id = current.get("environment_id")
+            if not isinstance(environment_id, str) or not _ENVIRONMENT_ID_RE.fullmatch(environment_id):
+                raise EnvironmentProvisioningError("Provisioning journal is missing a valid provider Environment ID.")
+            _verify_environment(client, environment_id, payload)
+            return {"key": key, "environment_id": environment_id, "status": "unchanged"}
         raise EnvironmentProvisioningError(
             "Environment configuration changed. Create a new environment with a new key; do not mutate a live sandbox policy."
         )

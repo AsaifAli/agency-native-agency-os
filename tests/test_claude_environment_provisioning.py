@@ -72,13 +72,29 @@ def test_provision_environment_creates_and_journals_restricted_environment(tmp_p
 
 def test_provision_environment_is_idempotent_when_manifest_is_unchanged(tmp_path):
     journal = tmp_path / "environments.json"
-    def handler(_request):
-        raise AssertionError("unchanged environment must not create another resource")
+    calls = []
+    def handler(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            payload = json.loads(request.content)
+            return httpx.Response(200, json={
+                "id": "env_01AbCdEfGhIjKlMnOpQrStUv",
+                "archived_at": None,
+                "name": payload["name"],
+                "config": payload["config"],
+            })
+        return httpx.Response(200, json={
+            "id": "env_01AbCdEfGhIjKlMnOpQrStUv",
+            "archived_at": None,
+            "name": "Agency OS Synthetic Research",
+            "config": build_environment_payload(manifest())["config"],
+        })
     with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
         first = provision_environment(client, journal, "synthetic-research", manifest())
         second = provision_environment(client, journal, "synthetic-research", manifest())
     assert first["status"] == "created"
     assert second["status"] == "unchanged"
+    assert calls == ["POST", "GET"]
 
 
 def test_provision_environment_refuses_changed_policy_under_same_key(tmp_path):
@@ -134,3 +150,29 @@ def test_provision_environment_creates_private_lock_file(tmp_path):
     )) as client:
         provision_environment(client, journal, "synthetic-research", manifest())
     assert (tmp_path / "environments.json.lock").stat().st_mode & 0o777 == 0o600
+
+
+def test_provision_environment_refuses_to_report_unchanged_when_network_policy_drifted(tmp_path):
+    journal = tmp_path / "environments.json"
+    def handler(request):
+        if request.method == "POST":
+            payload = json.loads(request.content)
+            return httpx.Response(200, json={
+                "id": "env_01AbCdEfGhIjKlMnOpQrStUv",
+                "archived_at": None,
+                "name": payload["name"],
+                "config": payload["config"],
+            })
+        return httpx.Response(200, json={
+            "id": "env_01AbCdEfGhIjKlMnOpQrStUv",
+            "archived_at": None,
+            "name": "Agency OS Synthetic Research",
+            "config": {
+                "type": "cloud",
+                "networking": {"type": "unrestricted"},
+            },
+        })
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        provision_environment(client, journal, "synthetic-research", manifest())
+        with pytest.raises(EnvironmentProvisioningError, match="drifted or was archived"):
+            provision_environment(client, journal, "synthetic-research", manifest())
