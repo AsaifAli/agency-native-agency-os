@@ -33,7 +33,8 @@ def test_checkpoint_identity_migration_excludes_shared_login_and_binds_all_rpcs(
     assert "pg_get_functiondef" in sql
     assert "updated_count <> 7" in sql
     assert "session_user <> p_worker_id" in sql
-    assert "session_user = 'agency_os_checkpoint_worker'" in sql
+    assert "session_user = " in sql
+    assert "'''agency_os_checkpoint_worker'' OR " in sql
     assert "agency_os_checkpoint_worker_" in sql
     assert "ALTER ROLE" not in sql
     assert "GRANT CONNECT" not in sql
