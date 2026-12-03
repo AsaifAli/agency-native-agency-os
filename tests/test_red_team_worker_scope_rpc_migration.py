@@ -33,4 +33,4 @@ def test_worker_scope_rpc_is_merged_into_the_single_migration_head():
 
     assert revision.down_revision == "m5n7p9q1r3t5"
     assert "n7p9r1t3v5x7" in script.get_revision("c3e7a9b1d5f2").down_revision
-    assert script.get_heads() == ["c3e7a9b1d5f2"]
+    assert script.get_heads() == ["d4f6a8c0e2b4"]
