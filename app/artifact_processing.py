@@ -1,9 +1,8 @@
 """Provider-neutral, exact-version artifact operation execution.
 
-This module is deliberately not registered as an outbox handler yet: production
-execution requires a database completion capability and an explicitly
-configured private storage and malware-scanner adapter. It provides the
-side-effect ordering and integrity checks those adapters must satisfy.
+The worker registers these operations only when a private storage adapter is
+explicitly injected. Production scan execution additionally requires a reviewed
+malware-scanner adapter. No provider is constructed or enabled by this module.
 """
 from __future__ import annotations
 
