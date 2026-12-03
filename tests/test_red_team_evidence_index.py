@@ -125,3 +125,23 @@ def test_orphan_candidate_model_is_workspace_scoped_and_never_authorizes_deletio
     assert "discovered" in str(status_check.sqltext)
     assert "manual_review" in str(status_check.sqltext)
     assert "deleted" not in str(status_check.sqltext)
+
+
+def test_orphan_candidate_migration_is_tenant_isolated_and_non_mutable_by_app_or_worker():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "p6q8r0t2v4x6_red_team_evidence_orphan_candidates.py"
+    ).read_text()
+    assert 'down_revision = "d4f6a8c0e2b4"' in migration
+    assert "uq_red_team_evidence_orphan_exact_version" in migration
+    assert "ENABLE ROW LEVEL SECURITY" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "user_has_workspace_access" in migration
+    assert "REVOKE ALL ON TABLE public.red_team_evidence_orphan_candidates" in migration
+    assert "GRANT SELECT ON TABLE public.red_team_evidence_orphan_candidates" in migration
+    assert "GRANT INSERT" not in migration
+    assert "GRANT UPDATE" not in migration
+    assert "GRANT DELETE" not in migration
