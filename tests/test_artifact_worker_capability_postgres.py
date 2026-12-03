@@ -172,6 +172,67 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             assert completed.scanner_byte_size == 128
             db.rollback()
 
+        # The delete completion RPC is separately bound to a new exact event
+        # generation and verifies the same workspace capability.
+        with Admin() as db:
+            artifact = db.query(Artifact).filter_by(
+                id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            artifact.status = "deleting"
+            artifact.version += 1
+            delete_event = OutboxEvent(
+                org_id=org_id,
+                workspace_id=workspace_id,
+                event_type="artifact.delete.requested",
+                schema_version=1,
+                aggregate_type="artifact",
+                aggregate_id=artifact_id,
+                idempotency_key=f"artifact-delete:{suffix}",
+                payload={
+                    "artifact_id": artifact_id,
+                    "artifact_version": artifact.version,
+                    "operation": "delete",
+                },
+                status="processing",
+                attempts=1,
+                claimed_by=worker_id,
+                lease_expires_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+            )
+            db.add(delete_event)
+            db.flush()
+            delete_event_id = delete_event.id
+            db.commit()
+
+        delete_message = OutboxMessage(
+            id=delete_event_id,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            event_type="artifact.delete.requested",
+            schema_version=1,
+            aggregate_type="artifact",
+            aggregate_id=artifact_id,
+            idempotency_key=f"artifact-delete:{suffix}",
+            payload={
+                "artifact_id": artifact_id,
+                "artifact_version": 4,
+                "operation": "delete",
+            },
+            attempts=1,
+        )
+        with scoped_factory() as db:
+            delete_context = load_artifact_operation_context(db, delete_message)
+            db.commit()
+        PostgresArtifactLifecycleRepository(scoped_factory).mark_deleted(
+            delete_context, "object-generation-1",
+        )
+        with Admin() as db:
+            deleted = db.query(Artifact).filter_by(
+                id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            assert deleted.status == "deleted"
+            assert deleted.version == 5
+            db.rollback()
+
         # A stale/reclaimed delivery must no longer be able to obtain metadata.
         with Admin() as db:
             row = db.query(OutboxEvent).filter_by(id=event_id).one()
