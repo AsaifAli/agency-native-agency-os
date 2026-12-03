@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 from datetime import datetime, timezone
 from typing import Mapping
 
@@ -25,6 +26,15 @@ _REQUIRED_FIELDS = frozenset({
     "pack_version", "outcome", "passed", "evidence_references",
     "execution_started_at", "execution_finished_at",
 })
+
+_EXPECTED_CONTEXT_FIELDS = frozenset({
+    "org_id", "workspace_id", "assessment_id", "attempt_id",
+    "scenario_id", "attempt_number", "target_asset_ref", "commit_sha",
+    "environment", "data_class", "pack_version", "outcome", "passed",
+    "evidence_references",
+})
+_COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_SCENARIO_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
 
 
 def _decode_key(value: str, expected_length: int) -> bytes:
@@ -127,8 +137,37 @@ def verify_runner_attestation(
             "payload", "signature_b64",
         }:
             return False
+        if (
+            not isinstance(expected_context, Mapping)
+            or set(expected_context) != _EXPECTED_CONTEXT_FIELDS
+        ):
+            return False
         payload = attestation["payload"]
         canonical = _canonical_payload(payload)
+        if (
+            isinstance(payload.get("attempt_number"), bool)
+            or not isinstance(payload.get("attempt_number"), int)
+            or payload["attempt_number"] < 1
+            or not isinstance(payload.get("runner_id"), str)
+            or not payload["runner_id"].strip()
+            or len(payload["runner_id"]) > 128
+            or not isinstance(payload.get("key_id"), str)
+            or not payload["key_id"].strip()
+            or len(payload["key_id"]) > 64
+            or not isinstance(payload.get("commit_sha"), str)
+            or not _COMMIT_SHA.fullmatch(payload["commit_sha"])
+            or not isinstance(payload.get("scenario_id"), str)
+            or not _SCENARIO_ID.fullmatch(payload["scenario_id"])
+            or payload.get("environment") not in {"local", "development", "staging"}
+            or payload.get("data_class") not in {"synthetic", "public"}
+            or not isinstance(payload.get("target_asset_ref"), str)
+            or not payload["target_asset_ref"].strip()
+            or len(payload["target_asset_ref"]) > 240
+            or not isinstance(payload.get("pack_version"), str)
+            or not payload["pack_version"].strip()
+            or len(payload["pack_version"]) > 40
+        ):
+            return False
         if not isinstance(attestation["signature_b64"], str):
             return False
         signature = _decode_key(attestation["signature_b64"], 64)
