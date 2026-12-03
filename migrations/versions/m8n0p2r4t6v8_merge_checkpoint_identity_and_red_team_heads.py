@@ -1,8 +1,8 @@
-"""Release boundary after the checkpoint identity and Red Team digest merge.
+"""Release boundary after checkpoint worker identity hardening.
 
-The parent revision already merges the independent checkpoint and Red Team
-histories. This schema-neutral successor preserves the published revision ID
-without redundantly declaring an ancestor as a second parent.
+The checkpoint identity revision follows the existing Red Team history, which
+already includes the checkpoint RPC ancestry. This schema-neutral successor
+preserves the published revision ID without a redundant merge parent.
 """
 
 revision = "m8n0p2r4t6v8"
