@@ -236,3 +236,32 @@ durable scan/cursor idempotency, candidate-vs-index comparison, and founder
 review workflow are not yet implemented. Therefore this table is not yet
 populated by a worker and does not establish provider-side orphan discovery.
 No object deletion is enabled.
+
+
+### Orphan inventory ingestion and scan-state foundation
+
+The current forward migrations add two workspace-scoped records:
+
+- `red_team_evidence_orphan_candidates` stores exact artifact/version pairs,
+  delete-marker metadata, first/last observation, and a bounded observation
+  count. Workspace foreign keys use `RESTRICT` so workspace deletion cannot
+  silently cascade away these records.
+- `red_team_evidence_inventory_scans` stores continuation markers, in-memory
+  offsets, scan status, and aggregate page/version counts. It is currently a
+  schema foundation; the scanner does not yet load or advance this cursor.
+
+The worker helper `record_orphan_inventory_page` validates a bounded page and
+records each exact version through
+`agency_os_private.record_red_team_evidence_orphan_candidate`. The database
+RPC requires the worker database role and a live workspace maintenance
+capability, compares both artifact ID and exact provider version against the
+evidence index, and records only versions not already indexed. Candidate
+upserts are idempotent by workspace/artifact/version and append audit events.
+A previously resolved candidate that reappears returns to manual review.
+
+This is not yet a complete inventory scanner: provider page retrieval,
+durable cursor load/advance, page-level atomicity, crash recovery, and complete
+scan reconciliation remain outstanding. The per-version RPC is safe to replay
+for candidate identity, but repeated retries currently increase the observation
+counter and should not be interpreted as independent full-scan observations.
+No provider-side deletion or automatic cleanup exists.
