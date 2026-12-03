@@ -12,11 +12,15 @@ def validate_multiagent_config(value: object) -> dict:
     if not isinstance(value, dict) or set(value) - {"subagents", "workflows", "advisor_model"}:
         raise ValueError("multiagent must contain only subagents, workflows and advisor_model")
     normalized: dict = {}
+    seen: set[tuple[str, str]] = set()
+    total_references = 0
     for group in ("subagents", "workflows"):
         entries = value.get(group, [])
         if not isinstance(entries, list) or len(entries) > 20:
             raise ValueError(f"multiagent {group} must contain at most 20 predefined OS Agent references")
-        seen: set[tuple[str, str]] = set()
+        total_references += len(entries)
+        if total_references > 20:
+            raise ValueError("multiagent combined specialist roster cannot exceed 20 references")
         safe_entries = []
         for entry in entries:
             if not isinstance(entry, dict) or set(entry) != {"agent_id", "version_id"}:
