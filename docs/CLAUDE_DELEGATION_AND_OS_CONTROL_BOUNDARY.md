@@ -80,7 +80,7 @@ Keep the current worker-mediated custom-tool path. Enable tool-free planning and
 
 ### Phase B — read-only multiagent pilot
 
-The code now accepts a version-pinned roster of same-workspace OS Agents, resolves only active AgentVersions, disables inline agents, validates the provider coordinator's exact roster and requires child provider agents to have no tools, MCP servers or nested delegation. Child thread and workflow lifecycle metadata is appended to the parent execution audit with event-ID deduplication. This is attribution for a read-only pilot, not a full child-execution record. Keep the feature off until provider schema compatibility and cancellation/recovery are tested.
+The code accepts a version-pinned roster of same-workspace OS Agents, resolves only active AgentVersions, disables inline agents, validates the provider coordinator's exact roster and requires child provider agents to have no tools, MCP servers or nested delegation. Child thread and workflow lifecycle metadata is appended to the parent execution audit with event-ID deduplication. After successful parent completion, idle non-workflow child threads are archived; running children fail to manual review. This remains attribution for a read-only pilot, not a full child-execution record. Child-level budget attribution, targeted interruption/recovery and cancellation drills remain outstanding. Keep the feature off until provider schema compatibility and recovery are tested.
 
 ### Phase C — OS-correlated child executions
 
