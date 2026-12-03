@@ -170,6 +170,10 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             assert completed.scan_result == "clean"
             assert completed.scanner_sha256 == "a" * 64
             assert completed.scanner_byte_size == 128
+            scan_delivery = db.query(OutboxEvent).filter_by(id=event_id).one()
+            assert scan_delivery.status == "published"
+            assert scan_delivery.claimed_by is None
+            assert scan_delivery.lease_expires_at is None
             db.rollback()
 
         # The delete completion RPC is separately bound to a new exact event
@@ -231,6 +235,10 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             ).one()
             assert deleted.status == "deleted"
             assert deleted.version == 5
+            delete_delivery = db.query(OutboxEvent).filter_by(id=delete_event_id).one()
+            assert delete_delivery.status == "published"
+            assert delete_delivery.claimed_by is None
+            assert delete_delivery.lease_expires_at is None
             db.rollback()
 
         # A stale/reclaimed delivery must no longer be able to obtain metadata.
