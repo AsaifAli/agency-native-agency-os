@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
 from app.models import (
-    Agent, AuditEvent, DataClass, Execution, ExecutionAttempt, ExecutionStatus,
+    Agent, AuditEvent, DataClass, Execution, ExecutionAttempt, ExecutionAttemptStatus, ExecutionStatus,
     Organization, Task, User, Workspace,
 )
 import app.workforce_models  # noqa: F401 — register worker service metadata
@@ -217,3 +217,61 @@ def test_cancel_after_retry_exhaustion_does_not_claim_successful_stop(control_co
         resource_id=ctx["execution_id"],
         event_type="execution.cancel_reconciliation_required",
     ).count() == 1
+
+
+def test_persist_workflow_stop_event_requires_active_worker_lease_and_control_request(control_context):
+    ctx = control_context
+    execution = ctx["db"].get(Execution, ctx["execution_id"])
+    execution.status = ExecutionStatus.running
+    execution.request_metadata = {"control_request": {"action": "cancel"}}
+    attempt = ExecutionAttempt(
+        execution_id=execution.id,
+        attempt_number=1,
+        runtime="claude_managed_agents",
+        worker_id="workflow-stop-worker",
+        status=ExecutionAttemptStatus.running,
+        external_run_id="sesn_workflow_stop",
+        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(minutes=2),
+        heartbeat_at=datetime.now(timezone.utc),
+    )
+    ctx["db"].add(attempt)
+    ctx["db"].commit()
+
+    persist_execution_workflow_stop_event(
+        ctx["db"],
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        worker_id="workflow-stop-worker",
+        provider_event_id="sevt_stop_123",
+    )
+    ctx["db"].commit()
+    saved = ctx["db"].get(Execution, execution.id)
+    assert saved.request_metadata["control_request"]["workflow_stop_event_id"] == "sevt_stop_123"
+
+
+def test_persist_workflow_stop_event_rejects_without_active_control_request(control_context):
+    ctx = control_context
+    execution = ctx["db"].get(Execution, ctx["execution_id"])
+    execution.status = ExecutionStatus.running
+    execution.request_metadata = {}
+    attempt = ExecutionAttempt(
+        execution_id=execution.id,
+        attempt_number=1,
+        runtime="claude_managed_agents",
+        worker_id="workflow-stop-worker",
+        status=ExecutionAttemptStatus.running,
+        external_run_id="sesn_workflow_stop",
+        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(minutes=2),
+        heartbeat_at=datetime.now(timezone.utc),
+    )
+    ctx["db"].add(attempt)
+    ctx["db"].commit()
+
+    with pytest.raises(InvalidExecutionState, match="No active provider interruption"):
+        persist_execution_workflow_stop_event(
+            ctx["db"],
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            worker_id="workflow-stop-worker",
+            provider_event_id="sevt_stop_123",
+        )
