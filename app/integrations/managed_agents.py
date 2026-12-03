@@ -1154,7 +1154,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                     and event.get("result", {}).get("type") in {"completed", "error", "stopped"}
                     else None
                 ),
-                "outcome_id": outcome_id if isinstance(outcome_id, str) else None,
+                "outcome_id": (
+                    outcome_id if outcome_event and isinstance(outcome_id, str) else None
+                ),
                 "outcome_result": outcome_result if isinstance(outcome_result, str) else None,
                 "outcome_iteration": outcome_iteration,
                 "processed_at": processed_at,

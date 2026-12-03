@@ -87,10 +87,11 @@ def validate_provider_orchestration_snapshot(
         raise ValueError("Provider agent attribution is invalid")
     phase_id = snapshot["phase_id"]
     if phase_id is not None and (
-        not isinstance(phase_id, str)
+        not phase_event
+        or not isinstance(phase_id, str)
         or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
     ):
-        raise ValueError("Provider workflow phase identity is invalid")
+        raise ValueError("Provider workflow phase identity is invalid or attached to the wrong event")
     workflow_result = snapshot["workflow_result_type"]
     terminal_workflow_event = event_type in {"workflow_run.status_ended", "workflow_run.error"}
     if workflow_result is not None and (
