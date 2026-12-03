@@ -37,7 +37,8 @@ from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingRemediation, RedTeamFindingVerification,
     RedTeamFindingRiskAcceptance, RedTeamReleaseDecision, RedTeamEvidenceObject,
-    RedTeamReportArtifact,
+    RedTeamReportArtifact, RedTeamEvidenceOrphanCandidate,
+    RedTeamEvidenceOrphanReview,
 )
 from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
 from app.red_team_reporting import build_red_team_report, sign_red_team_report
@@ -143,6 +144,42 @@ def _authorize_read(
     ):
         raise HTTPException(403, "Insufficient permission to read Red Team assessment data")
     require_workspace_access_from_context(org_id, workspace_id, db)
+
+
+class RedTeamEvidenceOrphanReviewCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    decision: Literal[
+        "confirmed_orphan", "retain", "not_orphan", "needs_investigation",
+    ]
+    note: str = Field(min_length=1, max_length=500)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class RedTeamEvidenceOrphanReviewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    candidate_id: str
+    decision: str
+    note: str
+    idempotency_key: str
+    reviewed_by_user_id: str
+    created_at: datetime
+
+
+class RedTeamEvidenceOrphanCandidateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    artifact_id: str
+    object_version_token: str
+    is_delete_marker: bool
+    status: str
+    first_seen_at: datetime
+    last_seen_at: datetime
+    observation_count: int
+    resolved_at: datetime | None
+    resolution_note: str | None
+    created_at: datetime
+    updated_at: datetime
 
 
 @router.get("/assessments", response_model=list[RedTeamAssessmentOut])
@@ -1574,3 +1611,139 @@ def create_qa_issue_from_red_team_finding(
     except Exception:
         db.rollback()
         raise
+
+
+@router.get(
+    "/evidence/orphan-candidates",
+    response_model=list[RedTeamEvidenceOrphanCandidateOut],
+)
+def list_red_team_evidence_orphan_candidates(
+    org_id: str,
+    workspace_id: str,
+    status: Literal["discovered", "manual_review", "resolved"] | None = None,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    if not has_founder_authority(db, org_id, principal.user.id):
+        raise HTTPException(403, "Founder authority is required to review orphan candidates")
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    if not 1 <= limit <= 200:
+        raise HTTPException(422, "limit must be between 1 and 200")
+    query = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+    )
+    if status is not None:
+        query = query.filter(RedTeamEvidenceOrphanCandidate.status == status)
+    return query.order_by(
+        RedTeamEvidenceOrphanCandidate.first_seen_at.asc(),
+        RedTeamEvidenceOrphanCandidate.id.asc(),
+    ).limit(limit).all()
+
+
+@router.get(
+    "/evidence/orphan-candidates/{candidate_id}/reviews",
+    response_model=list[RedTeamEvidenceOrphanReviewOut],
+)
+def list_red_team_evidence_orphan_reviews(
+    org_id: str,
+    candidate_id: str,
+    workspace_id: str,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    if not has_founder_authority(db, org_id, principal.user.id):
+        raise HTTPException(403, "Founder authority is required to review orphan candidates")
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    if not 1 <= limit <= 200:
+        raise HTTPException(422, "limit must be between 1 and 200")
+    candidate = db.query(RedTeamEvidenceOrphanCandidate.id).filter_by(
+        id=candidate_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if candidate is None:
+        raise HTTPException(404, "Red Team orphan candidate not found")
+    return db.query(RedTeamEvidenceOrphanReview).filter_by(
+        org_id=org_id, workspace_id=workspace_id, candidate_id=candidate_id,
+    ).order_by(
+        RedTeamEvidenceOrphanReview.created_at.asc(),
+        RedTeamEvidenceOrphanReview.id.asc(),
+    ).limit(limit).all()
+
+
+@router.post(
+    "/evidence/orphan-candidates/{candidate_id}/reviews",
+    response_model=RedTeamEvidenceOrphanReviewOut,
+    status_code=201,
+)
+def create_red_team_evidence_orphan_review(
+    org_id: str,
+    candidate_id: str,
+    body: RedTeamEvidenceOrphanReviewCreate,
+    response: Response,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    if not has_founder_authority(db, org_id, principal.user.id):
+        raise HTTPException(403, "Founder authority is required to review orphan candidates")
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+
+    candidate = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
+        id=candidate_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).first()
+    if candidate is None:
+        raise HTTPException(404, "Red Team orphan candidate not found")
+
+    try:
+        note, _counts = sanitize_text(body.note)
+    except DataProtectionBlocked:
+        raise HTTPException(422, "Review note was blocked by data protection policy") from None
+    note = note.strip()
+    if not note:
+        raise HTTPException(422, "Review note must contain non-empty sanitized text")
+
+    existing = db.query(RedTeamEvidenceOrphanReview).filter_by(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        candidate_id=candidate_id,
+        idempotency_key=body.idempotency_key,
+    ).first()
+    if existing is not None:
+        if (
+            existing.decision != body.decision
+            or existing.note != note
+            or existing.reviewed_by_user_id != principal.user.id
+        ):
+            raise HTTPException(409, "Idempotency key was already used for a different review")
+        response.status_code = 200
+        return existing
+
+    review = RedTeamEvidenceOrphanReview(
+        org_id=org_id,
+        workspace_id=body.workspace_id,
+        candidate_id=candidate_id,
+        decision=body.decision,
+        note=note[:500],
+        idempotency_key=body.idempotency_key,
+        reviewed_by_user_id=principal.user.id,
+    )
+    db.add(review)
+    record_event(
+        db, org_id, principal.user.id,
+        "red_team.evidence.orphan_candidate.reviewed",
+        "red_team_evidence_orphan_candidate", candidate.id, body.workspace_id,
+        {
+            "review_id": review.id,
+            "decision": body.decision,
+            "artifact_id": candidate.artifact_id,
+            "object_version_sha256": __import__("hashlib").sha256(
+                candidate.object_version_token.encode("utf-8")
+            ).hexdigest(),
+        },
+    )
+    db.commit()
+    db.refresh(review)
+    return review
