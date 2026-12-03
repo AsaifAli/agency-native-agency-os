@@ -309,6 +309,37 @@ def test_provider_session_id_is_linked_to_its_spend_reservation(spend_context):
     assert reservation.provider_session_id == "claude-session-123"
 
 
+def test_repeated_provider_session_link_does_not_duplicate_audit_events(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    session_id = "claude-session-idempotent-link"
+
+    for _ in range(2):
+        attach_external_run_id(
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+            worker_id="spend-worker", external_run_id=session_id,
+        )
+        ctx["db"].commit()
+
+    assert reservation.provider_session_id == session_id
+    assert ctx["db"].query(AuditEvent).filter_by(
+        resource_type="execution",
+        resource_id=execution.id,
+        event_type="execution.external_run_linked",
+    ).count() == 1
+    assert ctx["db"].query(AuditEvent).filter_by(
+        resource_type="execution",
+        resource_id=execution.id,
+        event_type="provider_spend.session_linked",
+    ).count() == 1
+
+
 def test_provider_session_link_rejects_a_conflicting_reservation_session_id(spend_context):
     ctx = spend_context
     execution, attempt = _running_attempt(ctx)
