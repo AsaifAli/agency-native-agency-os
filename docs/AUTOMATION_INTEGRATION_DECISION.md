@@ -62,11 +62,13 @@ For each workflow, test duplicate delivery, worker death before/after network ca
 | Transactional outbox and event schema version | Implemented |
 | Leased claiming, heartbeat, bounded retry and dead-letter recovery | Implemented; CI-verified |
 | Founder-only, workspace-scoped dead-letter inspection | Implemented; CI-verified |
-| Minimized HMAC-signed n8n outbox adapter | Implemented; initial CI passed; response-streaming hardening awaits CI |
+| Minimized HMAC-signed n8n outbox adapter | Implemented; response-streaming hardening passed in main CI run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610) on `90ec7e9` |
 | External outbox handler registration | One website-lead handler; disabled unless explicitly configured |
 | Receiver signature verification and replay/idempotency ledger | Planned; not implemented |
 | Authenticated OS action endpoints for workflow use | Partial; existing APIs must be individually reviewed |
 | n8n deployment, hardening and license sign-off | Not performed |
 | Synthetic lead, outreach-stop and onboarding end-to-end proofs | Not performed |
 
-**Release gate:** no external workflow handler is enabled until the adapter, authorization checks, synthetic acceptance tests, observability and recovery behavior are reviewed and pass CI. Production remains a separate no-go decision.
+**Verification note:** the current main commit `90ec7e9` passed the founder-run full PostgreSQL Compose suite (1,549 tests) and GitHub Actions run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610), including the adapter's response-streaming hardening tests. This verifies the code path only; it does not verify an n8n receiver, deployed webhook, external destination, replay ledger or live side effect.
+
+**Release gate:** no external workflow handler is enabled until the adapter, authorization checks, synthetic end-to-end acceptance tests, observability and recovery behavior are reviewed and pass CI. Production remains a separate no-go decision.
