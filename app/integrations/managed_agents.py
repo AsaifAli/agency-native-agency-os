@@ -1041,7 +1041,10 @@ class ManagedAgentsRuntime(AgentRuntime):
                 continue
             if event_type == "workflow_run.created":
                 open_runs.add(run_id)
-            elif event_type == "workflow_run.status_ended":
+            elif event_type in {"workflow_run.status_ended", "workflow_run.error"}:
+                # Provider error events are terminal for that run even when a
+                # separate status_ended event is not emitted. Treating them as
+                # open can strand the parent execution until its global timeout.
                 open_runs.discard(run_id)
         return open_runs
 
