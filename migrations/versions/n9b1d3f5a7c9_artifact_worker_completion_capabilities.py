@@ -351,12 +351,9 @@ def upgrade() -> None:
                 OR NEW.scope_id IS DISTINCT FROM OLD.scope_id
                 OR NEW.storage_provider IS DISTINCT FROM OLD.storage_provider
                 OR NEW.object_key IS DISTINCT FROM OLD.object_key
-                OR NEW.original_filename IS DISTINCT FROM OLD.original_filename
-                OR NEW.media_type IS DISTINCT FROM OLD.media_type
                 OR NEW.byte_size IS DISTINCT FROM OLD.byte_size
                 OR NEW.sha256 IS DISTINCT FROM OLD.sha256
                 OR NEW.object_version IS DISTINCT FROM OLD.object_version
-                OR NEW.classification IS DISTINCT FROM OLD.classification
                 OR NEW.legal_hold IS DISTINCT FROM OLD.legal_hold
             ) THEN
                 RAISE EXCEPTION 'artifact deletion identity and legal-hold metadata are immutable'
