@@ -2,7 +2,7 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -19,6 +19,13 @@ from app.requirement_routes import router
 @pytest.fixture()
 def client():
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     Base.metadata.create_all(engine)
     db = TestingSession()
@@ -235,16 +242,24 @@ def test_org_membership_without_exact_workspace_grant_cannot_read_requirements(c
             org_id=client.org_id, name="Un-granted workspace", created_by=user.id,
         )
         db.add(ungranted)
+        db.flush()
+        ungranted_project = Project(
+            org_id=client.org_id, workspace_id=ungranted.id,
+            name="Un-granted project", owner_user_id=user.id,
+        )
+        db.add(ungranted_project)
         db.commit()
         workspace_id = ungranted.id
+        project_id = ungranted_project.id
     finally:
         db.close()
 
     response = client.get(
-        f"/v1/orgs/{client.org_id}/projects/{client.project_id}/requirements",
+        f"/v1/orgs/{client.org_id}/projects/{project_id}/requirements",
         headers=headers(), params={"workspace_id": workspace_id},
     )
-    assert response.status_code == 403
+    # The authorization helper deliberately hides missing grants as 404.
+    assert response.status_code == 404
 
 
 def test_qa_issue_from_another_project_cannot_be_linked(client):
