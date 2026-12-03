@@ -445,7 +445,7 @@ def process_one_execution(
             required = {
                 "provider_event_id", "provider_session_id", "provider_event_type",
                 "status", "session_thread_id", "workflow_run_id", "agent_name",
-                "phase_id", "processed_at", "os_agent_id", "os_agent_version_id",
+                "phase_id", "workflow_result_type", "processed_at", "os_agent_id", "os_agent_version_id",
             }
             if not isinstance(snapshot, dict) or set(snapshot) != required:
                 raise RuntimeError("Provider orchestration event snapshot is invalid.")

@@ -532,7 +532,7 @@ def protect_execution_request(
         allowed = {
             "provider_event_id", "provider_session_id", "provider_event_type",
             "status", "session_thread_id", "workflow_run_id", "agent_name",
-            "phase_id", "processed_at", "os_agent_id", "os_agent_version_id",
+            "phase_id", "workflow_result_type", "processed_at", "os_agent_id", "os_agent_version_id",
         }
         if not isinstance(snapshot, dict) or set(snapshot) != allowed:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
@@ -545,9 +545,12 @@ def protect_execution_request(
         for key in ("os_agent_id", "os_agent_version_id"):
             if safe[key] is not None:
                 safe[key] = _validate_runtime_identifier(safe[key], internal_scope_id=True)
+        if safe["workflow_result_type"] is not None and safe["workflow_result_type"] not in {"completed", "error", "stopped"}:
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         if not isinstance(safe["provider_event_type"], str) or safe["provider_event_type"] not in {
             "session.thread_created", "session.thread_status_running",
-            "session.thread_status_idle", "session.thread_status_terminated",
+            "session.thread_status_idle", "session.thread_status_rescheduled",
+            "session.thread_status_terminated",
             "workflow_run.created", "workflow_run.status_running",
             "workflow_run.status_idle", "workflow_run.status_ended",
             "workflow_run.error", "workflow_run.phase_started",
@@ -556,7 +559,7 @@ def protect_execution_request(
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         if not isinstance(safe["status"], str) or safe["status"] not in {
             "created", "running", "idle", "terminated", "ended",
-            "error", "phase_started", "phase_ended",
+            "error", "phase_started", "phase_ended", "rescheduled",
         }:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         for key, limit in (("agent_name", 120), ("processed_at", 64)):

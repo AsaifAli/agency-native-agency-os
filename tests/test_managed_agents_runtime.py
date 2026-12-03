@@ -2392,6 +2392,12 @@ def test_multiagent_event_snapshots_are_metadata_only_and_map_to_os_specialists(
          "session_thread_id": "sthr_child", "agent_name": "Research Specialist"},
         {"id": "sevt_run", "type": "workflow_run.created",
          "workflow_run_id": "wrun_123", "name": "Sensitive plan", "description": "Do not persist this text"},
+        {"id": "sevt_phase", "type": "workflow_run.phase_started",
+         "workflow_run_id": "wrun_123", "workflow_run_phase_id": "wrph_123"},
+        {"id": "sevt_end", "type": "workflow_run.status_ended",
+         "workflow_run_id": "wrun_123", "result": {"type": "completed"}},
+        {"id": "sevt_retry", "type": "session.thread_status_rescheduled",
+         "session_thread_id": "sthr_child", "agent_name": "Research Specialist"},
     ]
     snapshots = ManagedAgentsRuntime._provider_orchestration_snapshots(events, "sesn_parent", roster)
     assert snapshots[0]["os_agent_id"] == roster["agent_research"]["agent_id"]
@@ -2399,6 +2405,9 @@ def test_multiagent_event_snapshots_are_metadata_only_and_map_to_os_specialists(
     assert snapshots[1]["workflow_run_id"] == "wrun_123"
     assert "description" not in snapshots[1]
     assert "name" not in snapshots[1]
+    assert snapshots[2]["phase_id"] == "wrph_123"
+    assert snapshots[3]["workflow_result_type"] == "completed"
+    assert snapshots[4]["status"] == "rescheduled"
 
 
 def test_multiagent_thread_event_requires_valid_child_thread_id():

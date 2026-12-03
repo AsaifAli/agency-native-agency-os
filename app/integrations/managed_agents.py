@@ -929,6 +929,7 @@ class ManagedAgentsRuntime(AgentRuntime):
             "session.thread_created": "created",
             "session.thread_status_running": "running",
             "session.thread_status_idle": "idle",
+            "session.thread_status_rescheduled": "rescheduled",
             "session.thread_status_terminated": "terminated",
             "workflow_run.created": "created",
             "workflow_run.status_running": "running",
@@ -961,7 +962,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                 not isinstance(workflow_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", workflow_id) is None
             ):
                 raise RuntimeManualReviewRequired("Claude returned an invalid workflow-run ID.")
-            phase_id = event.get("phase_id")
+            phase_id = event.get("workflow_run_phase_id") or event.get("phase_id")
             if phase_id is not None and (
                 not isinstance(phase_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
             ):
@@ -985,6 +986,12 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "workflow_run_id": workflow_id,
                 "agent_name": agent_name,
                 "phase_id": phase_id,
+                "workflow_result_type": (
+                    event.get("result", {}).get("type")
+                    if isinstance(event.get("result"), dict)
+                    and event.get("result", {}).get("type") in {"completed", "error", "stopped"}
+                    else None
+                ),
                 "processed_at": processed_at,
                 "os_agent_id": child.get("agent_id") if child else None,
                 "os_agent_version_id": child.get("agent_version_id") if child else None,
