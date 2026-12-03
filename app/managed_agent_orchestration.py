@@ -2,8 +2,133 @@
 from __future__ import annotations
 
 import re
+import uuid
 
 from app.models import Agent, AgentVersion, DataClass
+
+PROVIDER_ORCHESTRATION_EVENT_STATUSES = {
+    "session.thread_created": "created",
+    "session.thread_status_running": "running",
+    "session.thread_status_idle": "idle",
+    "session.thread_status_rescheduled": "rescheduled",
+    "session.thread_status_terminated": "terminated",
+    "agent.thread_message_received": "message_received",
+    "agent.thread_message_sent": "message_sent",
+    "workflow_run.created": "created",
+    "workflow_run.status_running": "running",
+    "workflow_run.status_idle": "idle",
+    "workflow_run.status_ended": "ended",
+    "workflow_run.error": "error",
+    "workflow_run.phase_started": "phase_started",
+    "workflow_run.phase_ended": "phase_ended",
+    "user.define_outcome": "defined",
+    "span.outcome_evaluation_start": "evaluating",
+    "span.outcome_evaluation_ongoing": "evaluating",
+    "span.outcome_evaluation_end": "ended",
+}
+_PROVIDER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
+
+
+def validate_provider_orchestration_snapshot(
+    snapshot: dict, *, expected_session_id: str,
+) -> dict:
+    """Revalidate adapter output at the worker's durable audit-write boundary."""
+    required = {
+        "provider_event_id", "provider_session_id", "provider_event_type",
+        "status", "session_thread_id", "workflow_run_id", "agent_name",
+        "phase_id", "workflow_result_type", "outcome_id", "outcome_result",
+        "outcome_iteration", "processed_at", "os_agent_id", "os_agent_version_id",
+    }
+    if not isinstance(snapshot, dict) or set(snapshot) != required:
+        raise ValueError("Provider orchestration event snapshot shape is invalid")
+    if (
+        not isinstance(expected_session_id, str)
+        or _PROVIDER_ID_PATTERN.fullmatch(expected_session_id) is None
+        or snapshot["provider_session_id"] != expected_session_id
+        or not isinstance(snapshot["provider_event_id"], str)
+        or _PROVIDER_ID_PATTERN.fullmatch(snapshot["provider_event_id"]) is None
+    ):
+        raise ValueError("Provider orchestration event/session identity is invalid")
+    event_type = snapshot["provider_event_type"]
+    if (
+        not isinstance(event_type, str)
+        or event_type not in PROVIDER_ORCHESTRATION_EVENT_STATUSES
+        or snapshot["status"] != PROVIDER_ORCHESTRATION_EVENT_STATUSES[event_type]
+    ):
+        raise ValueError("Provider orchestration event type/status is invalid")
+
+    thread_id = snapshot["session_thread_id"]
+    thread_event = event_type.startswith("session.thread_") or event_type.startswith("agent.thread_message_")
+    if thread_id is not None and (
+        not isinstance(thread_id, str) or _PROVIDER_ID_PATTERN.fullmatch(thread_id) is None
+    ):
+        raise ValueError("Provider orchestration thread identity is invalid")
+    if thread_event and thread_id is None:
+        raise ValueError("Provider orchestration thread event is missing its thread identity")
+
+    workflow_id = snapshot["workflow_run_id"]
+    if workflow_id is not None and (
+        not isinstance(workflow_id, str) or _PROVIDER_ID_PATTERN.fullmatch(workflow_id) is None
+    ):
+        raise ValueError("Provider workflow identity is invalid")
+
+    agent_name = snapshot["agent_name"]
+    if agent_name is not None and (
+        not isinstance(agent_name, str) or not 1 <= len(agent_name) <= 120
+        or any(not char.isprintable() for char in agent_name)
+    ):
+        raise ValueError("Provider agent attribution is invalid")
+    phase_id = snapshot["phase_id"]
+    if phase_id is not None and (
+        not isinstance(phase_id, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
+    ):
+        raise ValueError("Provider workflow phase identity is invalid")
+    workflow_result = snapshot["workflow_result_type"]
+    if workflow_result is not None and (
+        not isinstance(workflow_result, str)
+        or workflow_result not in {"completed", "error", "stopped"}
+    ):
+        raise ValueError("Provider workflow result is invalid")
+
+    outcome_event = event_type.startswith("span.outcome_") or event_type == "user.define_outcome"
+    outcome_id = snapshot["outcome_id"]
+    if outcome_event:
+        if not isinstance(outcome_id, str) or _PROVIDER_ID_PATTERN.fullmatch(outcome_id) is None:
+            raise ValueError("Provider outcome identity is invalid")
+    elif outcome_id is not None:
+        raise ValueError("Unexpected provider outcome identity")
+    outcome_result = snapshot["outcome_result"]
+    if outcome_result is not None and (
+        not isinstance(outcome_result, str)
+        or outcome_result not in {
+            "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
+        }
+    ):
+        raise ValueError("Provider outcome result is invalid")
+    iteration = snapshot["outcome_iteration"]
+    if iteration is not None and (
+        isinstance(iteration, bool) or not isinstance(iteration, int) or not 0 <= iteration <= 20
+    ):
+        raise ValueError("Provider outcome iteration is invalid")
+    processed_at = snapshot["processed_at"]
+    if processed_at is not None and (
+        not isinstance(processed_at, str) or len(processed_at) > 64
+        or any(not char.isprintable() for char in processed_at)
+    ):
+        raise ValueError("Provider event processing timestamp is invalid")
+
+    agent_id, version_id = snapshot["os_agent_id"], snapshot["os_agent_version_id"]
+    if (agent_id is None) != (version_id is None):
+        raise ValueError("Provider OS agent identity must include both agent and version identity")
+    if agent_id is not None:
+        try:
+            if str(uuid.UUID(agent_id)) != agent_id or str(uuid.UUID(version_id)) != version_id:
+                raise ValueError("non-canonical UUID")
+        except (TypeError, ValueError, AttributeError):
+            raise ValueError("Provider OS agent identity is invalid") from None
+    return dict(snapshot)
+
 
 _AGENT_ID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
 
