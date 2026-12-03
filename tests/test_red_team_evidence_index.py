@@ -187,7 +187,7 @@ def test_inventory_scan_model_persists_workspace_scoped_continuation_and_complet
 
     table = RedTeamEvidenceInventoryScan.__table__
     assert table.name == "red_team_evidence_inventory_scans"
-    assert {"org_id", "workspace_id", "key_marker", "version_marker", "offset"} <= set(table.columns.keys())
+    assert {"org_id", "workspace_id", "key_marker", "version_marker", "next_offset"} <= set(table.columns.keys())
     assert {"status", "page_count", "version_count", "completed_at"} <= set(table.columns.keys())
     assert any(
         constraint.name == "uq_red_team_evidence_inventory_scan_workspace"
