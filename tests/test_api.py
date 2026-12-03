@@ -1042,15 +1042,17 @@ def test_provider_spend_reads_are_workspace_scoped_but_policy_writes_require_fou
     })
     assert denied_write.status_code == 403
 
-    # Organization ownership is not a substitute for explicit Founder Authority.
-    org_owner_write = client.patch(path, headers={
-        "Authorization": f"Bearer dev:{org_owner_email}",
-    }, json={
-        "expected_version": 0,
-        "enabled": False,
-        "limit_minor": None,
-        "dispatch_enabled": False,
-    })
+    # Organization ownership is not equivalent to explicit Founder Authority.
+    org_owner_write = client.patch(
+        path,
+        headers={"Authorization": f"Bearer dev:{org_owner_email}"},
+        json={
+            "expected_version": 0,
+            "enabled": False,
+            "limit_minor": None,
+            "dispatch_enabled": False,
+        },
+    )
     assert org_owner_write.status_code == 403
 
     cross_workspace = client.get(
