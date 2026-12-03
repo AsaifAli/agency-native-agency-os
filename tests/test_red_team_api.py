@@ -158,6 +158,8 @@ def red_team_client(monkeypatch):
             client.runner_key_id: {
                 "runner_id": client.runner_id,
                 "public_key_b64": runner_public_key_b64,
+                "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
             }
         }),
     )
@@ -510,6 +512,8 @@ def test_workspace_viewer_can_list_assessments_but_cannot_read_findings_or_evide
 def _attest_attempt(client, assessment, attempt):
     payload = {
         "schema_version": 1,
+        "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "runner_id": client.runner_id,
         "key_id": client.runner_key_id,
         "org_id": assessment.org_id,
