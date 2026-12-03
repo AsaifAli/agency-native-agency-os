@@ -248,4 +248,4 @@ def test_orphan_candidate_workspace_foreign_key_is_applied_after_inventory_schem
     assert "fk_red_team_evidence_orphan_workspace_scope" in migration
     assert '"org_id", "workspace_id"' in migration
     assert "fk_red_team_evidence_orphan_workspace_scope" in migration
-    assert "already exists" in migration
+    assert "orphan candidate workspace scope constraint is missing" in migration
