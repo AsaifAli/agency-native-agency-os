@@ -1,6 +1,6 @@
 # Claude Managed Agents — OS Tool Bridge Design
 
-**Status:** The Managed Agents provider-side custom-tool bridge remains a design/adapter boundary and is not activated against Anthropic. The generic Agency OS MCP transport is implemented for founder-provisioned Code/Cowork service identities and can also serve execution-bound OS agents when explicitly configured. Provider Vault-backed MCP remains separately disabled until its end-to-end lifecycle is verified.
+**Status:** The native Managed Agents custom-tool callback path, exact OS Tool Registry checks and worker-side authorization are implemented in code; live Anthropic activation and end-to-end provider acceptance remain unverified. The generic Agency OS MCP transport is implemented for founder-provisioned Code/Cowork service identities and can also serve execution-bound OS agents when explicitly configured. Provider Vault-backed MCP remains separately disabled until its end-to-end lifecycle is verified.
 
 ## 1. Objective
 
@@ -17,9 +17,9 @@ The current main branch contains:
 - A code-owned, versioned Tool Registry and REST Tool Gateway.
 - DPG-protected tool inputs/outputs, idempotent invocation records and success audit.
 - Only two registered tools: `system.health.read` and `revenue.lead.research.capture`.
-- A Claude Managed Agents adapter that deliberately rejects provider-side tools, MCP servers, skills and multiagent configuration.
+- A Claude Managed Agents adapter that permits exact OS-registered custom tools, version-pinned reviewed Skills with a read-only sandbox tool, optional domain-restricted native research, and a pinned read-only predefined specialist roster with audit event persistence. Provider MCP remains disabled.
 
-The existing REST gateway is not yet an MCP server, and the Claude adapter still rejects provider tools. The first custom-tool implementation does not require a public MCP endpoint or per-session vault credential. Those remain deferred unless the MCP connector is later adopted.
+The generic REST/MCP gateway is a separate transport and is not required for Managed Agents custom-tool callbacks. The first custom-tool path does not require a public MCP endpoint or per-session Vault credential. Provider MCP remains deferred unless a concrete use case justifies its additional credential and lifecycle complexity.
 
 ## 3. Trust boundaries
 
@@ -27,7 +27,7 @@ The existing REST gateway is not yet an MCP server, and the Claude adapter still
 2. **The OS worker custom-tool handler is a narrow adapter.** It exposes only tools registered and enabled by OS policy; it never exposes SQL, ORM models, arbitrary HTTP, shell, filesystem, or provider credentials.
 3. **Every tool call is re-authorized.** Check active machine identity, exact session, workspace, data class, tool scope, tool version, action policy, budget and approval state on every invocation.
 4. **The custom-tool path sends no OS bearer credential to the provider.** The worker handles tool events and authorizes each call against the persisted OS execution, machine identity, session and capability grants. If a future MCP connector is selected, it must use a session-bound token—not the machine identity's reusable credential—and persist only its digest.
-5. **Provider-side tools remain off by default.** Do not enable Bash, arbitrary file operations, general web search/fetch, provider skills or multiagent delegation as a side effect of enabling MCP.
+5. **Provider-side tools remain least-privilege.** Skills may use only the read-only sandbox tool; native web search/fetch require the explicit per-session domain allowlist; predefined child agents are tool-free and cannot access MCP. Bash, write, edit and arbitrary filesystem access remain disabled.
 6. **All business state remains OS-owned.** The provider's session history is not the system of record for tasks, CRM, approvals, costs or audit.
 
 ## 4. Proposed components and contracts
@@ -163,7 +163,7 @@ Do not enable custom tools for Managed Agents until the above tests pass, the pr
 
 ## Architecture decision review — 2026-11-25
 
-**Decision candidate: use Managed Agents custom tools through the OS worker for the first integration; defer a provider-facing MCP endpoint.**
+**Decision: use Managed Agents custom tools through the OS worker as the first integration; defer a provider-facing MCP endpoint.**
 
 Anthropic documents custom tools as application-executed calls: the agent emits `agent.custom_tool_use`, the session pauses, the application executes the tool and posts `user.custom_tool_result`. This matches the Agency OS worker model and avoids exposing a public MCP endpoint or issuing a provider-held OS session bearer credential for the first pilot.
 
@@ -173,7 +173,7 @@ The unmerged `feature/managed-agent-os-tool-execution` branch is a useful implem
 - Integration against current main without reverting the current DPG, REST Tool Gateway, worker lifecycle, authorization and checklist work.
 - Fresh focused tests, PostgreSQL 16 migration/locking verification and a synthetic end-to-end run.
 
-This is an architecture review only. No custom tools have been enabled and no code from the feature branch has been merged. MCP remains a valid future option when direct provider-to-OS connectivity is genuinely needed; if adopted, the session-bound token and vault requirements above remain mandatory.
+The implementation is present on main, but live Anthropic provider activation has not been performed. MCP remains a valid future option when direct provider-to-OS connectivity is genuinely needed; if adopted, the session-bound token and Vault requirements above remain mandatory.
 
 
 ## Claude-side MCP boundary

@@ -113,7 +113,7 @@ The secure handoff is:
 
 This is an API/tool boundary, not a sandbox for the Cowork or Claude Code process. Those clients execute in their own desktop/cloud/workstation environments. Their local shell, repository, filesystem, browser and native connectors are not sandboxed or governed by Agency OS RLS. Keep those permissions narrow and review them separately. The OS currently exposes no arbitrary shell, SQL, filesystem or browser tool through MCP.
 
-Claude Managed Agents is a separate provider-hosted runtime path. Its built-in Bash/file/browser tools remain rejected, and only OS-owned callbacks are permitted by the active architecture. Provider-side sandbox isolation, egress, retention and tenant boundaries remain unverified. The API/worker Docker hardening is not per-execution sandboxing; see [Execution Sandbox Design](EXECUTION_SANDBOX_DESIGN.md). Do not run untrusted generated code or hostile file-processing workloads in the API or ordinary worker.
+Claude Managed Agents is a separate provider-hosted runtime path. Bash, write, edit and unrestricted browser tools remain rejected. The adapter permits a read-only sandbox tool only when version-pinned Skills require it, and permits domain-restricted web search/fetch only through an explicit session override. OS-owned custom-tool callbacks remain the only path for business actions. Provider-side sandbox isolation, egress, retention and tenant boundaries remain unverified. The API/worker Docker hardening is not per-execution sandboxing; see [Execution Sandbox Design](EXECUTION_SANDBOX_DESIGN.md). Do not run untrusted generated code or hostile file-processing workloads in the API or ordinary worker.
 
 This document does not install Cowork plugins/connectors, provision Cowork Projects, synchronize OS memory, automatically import local files, verify a live client connection or authorize client-data processing. Those require separate configuration, review and evidence. The detailed machine identity, session, MCP and rollout contract is in [Agent Integration Contract](AGENT_INTEGRATION_CONTRACT.md).
 
@@ -131,7 +131,7 @@ Adopt Anthropic's newer MCP capabilities in this order:
 
 The November 24, 2026 Anthropic update makes Skills over MCP public beta and Tasks/Elicitation generally available; File Uploads are rolling out. Our current server has verified stateless tool discovery and invocation, not these newer extensions yet. Add them through the official SDK when its server support and client interoperability are verified.
 
-Anthropic's built-in tool-search feature is not available in Claude Managed Agents (it is documented for the Messages API). Managed Agents should therefore receive a small role/workspace-specific tool allowlist, not depend on deferred tool search. Managed Agents has its own native Skills mechanism (Agent `skills` or a GitHub skill repository); our adapter currently rejects provider skills until the OS has a versioned, founder-reviewed mapping.
+Anthropic's built-in tool-search feature is not available in Claude Managed Agents (it is documented for the Messages API). Managed Agents should therefore receive a small role/workspace-specific tool allowlist, not depend on deferred tool search. Managed Agents has its own native Skills mechanism (Agent `skills` or a GitHub skill repository). The adapter now requires a versioned, founder-reviewed mapping from OS catalog digest to provider Skill ID/version, with read-only sandbox access and no implied tool grants.
 
 ## Shared OS integration boundary
 

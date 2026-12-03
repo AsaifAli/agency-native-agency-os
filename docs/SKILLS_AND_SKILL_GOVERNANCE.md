@@ -22,11 +22,11 @@ The 16 department charters and leadership/specialist profiles link to role-relev
 
 ## Runtime boundary
 
-The catalog is currently read-only and exposes skill metadata and instructions through authenticated organization-scoped GET endpoints. The learning and Cowork skills are guidance only; they do not implement persistent memory, auto-assignment, provider-side skills, Cowork connectors or cross-product synchronization. It does not assign skills to workforce members, create provider-side Claude skills, grant tools, start sessions, or enable autonomous execution.
+The catalog exposes skill metadata and instructions through authenticated organization-scoped GET endpoints. The immutable Agent Registry can now pin a reviewed catalog entry to a Claude Managed Agent version using its content digest and provider Skill ID/version. A founder-invoked sync utility can provision custom Skill bundles to the Anthropic workspace. The catalog does not auto-assign skills, grant tools, start sessions or enable autonomous execution. Cowork connectors and cross-product synchronization remain separate.
 
-Every entry is disabled by default, has an empty tool allowlist, and is limited to public/synthetic data until a founder-authorized assignment and runtime-specific policy path exists. A skill can recommend a tool but cannot authorize it. Backend authorization, Data Protection Gateway, Tenant Security Manager, approval checks, and audit remain authoritative.
+Every catalog entry remains unassigned by default, has an empty tool allowlist, and is limited to public/synthetic data. Assignment is an explicit AgentVersion runtime configuration and must pass the Agent Registry's founder approval/activation flow. Custom Skills are pinned to provider versions and exact catalog SHA-256 digests. A skill can recommend a tool but cannot authorize it. The adapter grants only the read tool needed to load Skills; backend authorization, Data Protection Gateway, Tenant Security Manager, approval checks, and audit remain authoritative.
 
-The Managed Agents adapter currently fails closed on provider-side skills, tools, MCP, and multi-agent features. This library does not bypass that boundary.
+The Managed Agents adapter validates version-pinned Skills against the OS catalog and provider Agent configuration. It rejects unapproved MCP and arbitrary provider tools; only the restricted Skills read toolset is permitted. Read-only predefined multiagent rosters are version-pinned and audited.
 
 ## Admission and update policy
 
@@ -37,7 +37,7 @@ The Managed Agents adapter currently fails closed on provider-side skills, tools
 5. Run static checks and isolated tests with synthetic data, no secrets, and restricted egress.
 6. Record a SHA-256 digest for each admitted skill file. The registry computes and returns the current digest.
 7. Do not auto-update or execute imported scripts. Re-admission requires review and a new pinned revision.
-8. Keep skills disabled until explicit founder authorization is implemented and recorded for a specific workforce member, scope, data class, and runtime.
+8. Keep each skill unassigned until a founder-approved AgentVersion explicitly pins its catalog digest, provider skill ID/version, eligible data class and runtime.
 
 ## CodeRabbit
 

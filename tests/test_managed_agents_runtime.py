@@ -2469,3 +2469,21 @@ def test_skills_read_toolset_rejects_write_or_shell_access():
             {"type": "bash", "name": "bash", "enabled": True},
         ],
     })
+
+
+
+def test_skill_agent_override_keeps_read_tool_when_native_research_is_enabled():
+    runtime = ManagedAgentsRuntime(config(
+        claude_managed_native_research_enabled=True,
+        claude_managed_native_research_allowed_domains="example.com",
+    ))
+    request_value = request(
+        runtime_config={
+            "skills": [{"type": "anthropic", "skill_id": "pdf", "version": "20251013"}],
+            "native_research": True,
+        }
+    )
+    override = runtime._mcp_agent_override({}, None, request_value)
+    assert override["tools"][0] == runtime._skills_read_toolset()
+    assert override["tools"][1]["type"] == "agent_toolset_20260401"
+    assert {item["name"] for item in override["tools"][1]["configs"]} == {"web_search", "web_fetch"}
