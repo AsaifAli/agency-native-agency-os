@@ -28,7 +28,7 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
-            ondelete="CASCADE", name="fk_red_team_evidence_orphan_workspace_scope",
+            ondelete="RESTRICT", name="fk_red_team_evidence_orphan_workspace_scope",
         ),
         sa.UniqueConstraint(
             "org_id", "workspace_id", "artifact_id", "object_version_token",
