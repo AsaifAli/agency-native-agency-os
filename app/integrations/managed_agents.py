@@ -36,6 +36,7 @@ from app.integrations.runtime import (
 from app.policy import assert_managed_agents_eligible
 from app.agent_registry_service import validate_runtime_config
 from app.tool_registry import get_tool_by_provider_name, managed_agent_custom_tool_definitions
+from app.managed_agent_orchestration import PROVIDER_ORCHESTRATION_EVENT_STATUSES
 
 
 _NATIVE_RESEARCH_DOMAIN_RE = re.compile(
@@ -1052,26 +1053,7 @@ class ManagedAgentsRuntime(AgentRuntime):
     def _provider_orchestration_snapshots(
         events: list[dict], session_id: str, roster: dict,
     ) -> list[dict]:
-        event_status = {
-            "session.thread_created": "created",
-            "session.thread_status_running": "running",
-            "session.thread_status_idle": "idle",
-            "session.thread_status_rescheduled": "rescheduled",
-            "session.thread_status_terminated": "terminated",
-            "agent.thread_message_received": "message_received",
-            "agent.thread_message_sent": "message_sent",
-            "workflow_run.created": "created",
-            "workflow_run.status_running": "running",
-            "workflow_run.status_idle": "idle",
-            "workflow_run.status_ended": "ended",
-            "workflow_run.error": "error",
-            "workflow_run.phase_started": "phase_started",
-            "workflow_run.phase_ended": "phase_ended",
-            "user.define_outcome": "defined",
-            "span.outcome_evaluation_start": "evaluating",
-            "span.outcome_evaluation_ongoing": "evaluating",
-            "span.outcome_evaluation_end": "ended",
-        }
+        event_status = PROVIDER_ORCHESTRATION_EVENT_STATUSES
         name_matches: dict[str, list[dict]] = {}
         for child in (roster or {}).values():
             name = child.get("name")
