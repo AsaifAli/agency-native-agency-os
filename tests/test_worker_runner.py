@@ -157,6 +157,10 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     monkeypatch.setattr(runner, "_run_outbox_alert_reconciliation", Mock(return_value={}))
     monkeypatch.setattr(runner, "is_runtime_available", lambda runtime_name: True)
     monkeypatch.setattr(runner, "get_runtime", lambda runtime_name: object())
+    # Keep provider-specific cleanup outside this orchestration test; its
+    # transaction/lease contract is covered by the dedicated Vault tests.
+    vault_cleanup = Mock(return_value=0)
+    monkeypatch.setattr(runner, "_run_mcp_vault_cleanup", vault_cleanup)
 
     def reconcile_no_provider_usage(session_factory, runtime, limit):
         # Preserve the committed usage session while making the idle result
@@ -238,6 +242,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     )
     assert sessions[6].committed  # outbox reconciliation
     assert sessions[7].committed  # provider-usage reconciliation
+    vault_cleanup.assert_called_once()
 
 
 def test_run_worker_propagates_processor_failure(monkeypatch):
