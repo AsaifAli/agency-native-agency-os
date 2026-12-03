@@ -24,7 +24,7 @@ This file describes the verified `main` baseline. Historical feature branches we
 | Live Claude/Anthropic provider compatibility | Not verified | No live provider provisioning, credentials or production provider execution claimed. |
 | Production migration, deployment, restore drill or compliance assessment | Not performed | Requires separate staging/production controls and explicit founder go/no-go. |
 
-No production database migration, production deployment, external provider activation, client-data operation or compliance assessment is claimed. The outbox handler registry remains empty; no external side-effect handler has been enabled. Phase 1 failure-injection acceptance remains in progress because the full failure matrix, operational alerts/metrics, and staging lifecycle verification are not complete.
+No production database migration, production deployment, external provider activation, client-data operation or compliance assessment is claimed. The outbox handler registry contains the internal operational-alert lifecycle sink and one opt-in `revenue.website_lead_received` n8n webhook adapter. The internal sink has no external side effect. The website-lead adapter is disabled by default; no n8n instance, destination, secret or provider-facing external side effect is configured or enabled. Phase 1 failure-injection acceptance remains in progress because the full failure matrix, operational alerts/metrics, and staging lifecycle verification are not complete.
 
 ## Mission and architecture
 
@@ -35,7 +35,7 @@ Agency OS is the founder-controlled internal operating system for an AI Solution
 
 The agency philosophy is **Results as a Service (RAAS)**: the client result is the product; AI is the means. RAAS does not automatically imply contingent/performance pricing. Outcome measurement, attribution, commercial model and risk allocation must be agreed explicitly.
 
-Architecture remains a modular monolith: Next.js/React Founder Console, Python FastAPI backend, PostgreSQL source of truth, Redis for rate limiting, and independent Python workers. No business-record cache, object-storage artifact path or RAG ingestion path is currently implemented. PostgreSQL owns business state, permissions, approvals, executions, sessions, artifacts and audit. Providers and automation tools are adapters, not sources of truth. No second queue/orchestration engine is required at this stage.
+Architecture remains a modular monolith: Next.js/React Founder Console, Python FastAPI backend, PostgreSQL source of truth, Redis for rate limiting where configured, and independent Python workers. Native OS services and the PostgreSQL transactional outbox remain the initial automation foundation; n8n is an optional integration adapter candidate, not a required runtime dependency. No business-record cache, object-storage artifact path or RAG ingestion path is currently implemented. PostgreSQL owns business state, permissions, approvals, executions, sessions, artifacts and audit. Providers and automation tools are adapters, not sources of truth. No second queue/orchestration engine is required at this stage.
 
 ## Implemented foundations
 
