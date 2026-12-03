@@ -214,6 +214,97 @@ def test_s3_inventory_lists_only_exact_workspace_versions_without_reading_object
     assert client.last_body is None
 
 
+
+def test_s3_inventory_page_exposes_truncation_and_continues_without_skipping_versions():
+    second_artifact = "00000000-0000-0000-0000-000000000004"
+    prefix = f"private/red-team/{ORG}/{WORKSPACE}/"
+    first_key = f"{prefix}{ARTIFACT}"
+    second_key = f"{prefix}{second_artifact}"
+
+    class PagedS3(FakeS3):
+        def list_object_versions(self, **kwargs):
+            if "KeyMarker" not in kwargs:
+                return {
+                    "Versions": [{"Key": first_key, "VersionId": "v1"}],
+                    "DeleteMarkers": [],
+                    "IsTruncated": True,
+                    "NextKeyMarker": first_key,
+                    "NextVersionIdMarker": "v1",
+                }
+            assert kwargs["KeyMarker"] == first_key
+            assert kwargs["VersionIdMarker"] == "v1"
+            return {
+                "Versions": [{"Key": second_key, "VersionId": "v2"}],
+                "DeleteMarkers": [],
+                "IsTruncated": False,
+            }
+
+    storage = S3PrivateObjectStorage(client=PagedS3(), bucket="agency-evidence", prefix="private/red-team")
+    first = storage.list_private_versions_page(org_id=ORG, workspace_id=WORKSPACE, limit=1)
+
+    assert first.is_complete is False
+    assert len(first.versions) == 1
+    assert first.next_key_marker == first_key
+    assert first.next_version_marker == "v1"
+
+    second = storage.list_private_versions_page(
+        org_id=ORG, workspace_id=WORKSPACE, limit=1,
+        key_marker=first.next_key_marker,
+        version_marker=first.next_version_marker,
+    )
+    assert second.is_complete is True
+    assert [item.artifact_id for item in second.versions] == [second_artifact]
+    assert second.next_key_marker is None
+    assert second.next_version_marker is None
+
+
+def test_s3_legacy_inventory_refuses_to_return_a_truncated_snapshot_as_complete():
+    prefix = f"private/red-team/{ORG}/{WORKSPACE}/"
+
+    class TruncatedS3(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [{"Key": f"{prefix}{ARTIFACT}", "VersionId": "v1"}],
+                "DeleteMarkers": [],
+                "IsTruncated": True,
+                "NextKeyMarker": f"{prefix}{ARTIFACT}",
+                "NextVersionIdMarker": "v1",
+            }
+
+    storage = S3PrivateObjectStorage(client=TruncatedS3(), bucket="agency-evidence", prefix="private/red-team")
+    with pytest.raises(StorageIntegrityError, match="incomplete"):
+        storage.list_private_versions(org_id=ORG, workspace_id=WORKSPACE, limit=1)
+
+
+def test_s3_inventory_rejects_truncated_page_without_valid_continuation_markers():
+    class MissingMarkers(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {"Versions": [], "DeleteMarkers": [], "IsTruncated": True}
+
+    storage = S3PrivateObjectStorage(client=MissingMarkers(), bucket="agency-evidence", prefix="private/red-team")
+    with pytest.raises(StorageIntegrityError, match="pagination is invalid"):
+        storage.list_private_versions_page(org_id=ORG, workspace_id=WORKSPACE, limit=10)
+
+
+def test_s3_inventory_rejects_provider_page_larger_than_requested_bound():
+    prefix = f"private/red-team/{ORG}/{WORKSPACE}/"
+
+    class OversizedPage(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [
+                    {"Key": f"{prefix}{ARTIFACT}", "VersionId": "v1"},
+                    {"Key": f"{prefix}{ARTIFACT}", "VersionId": "v2"},
+                ],
+                "DeleteMarkers": [],
+                "IsTruncated": False,
+            }
+
+    storage = S3PrivateObjectStorage(client=OversizedPage(), bucket="agency-evidence", prefix="private/red-team")
+    with pytest.raises(StorageIntegrityError, match="exceeded"):
+        storage.list_private_versions_page(org_id=ORG, workspace_id=WORKSPACE, limit=1)
+
+
 def test_s3_inventory_rejects_provider_keys_outside_requested_workspace():
     class LeakyList(FakeS3):
         def list_object_versions(self, **kwargs):
