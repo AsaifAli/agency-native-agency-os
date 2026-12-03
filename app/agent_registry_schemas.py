@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.agent_registry_service import validate_runtime_config
+
 
 class AgentVersionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
@@ -16,23 +18,11 @@ class AgentVersionCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_runtime_options(self):
-        unknown = set(self.runtime_config) - {"timeout_seconds", "native_research"}
-        if unknown:
-            raise ValueError("runtime_config contains unsupported keys")
-        if "timeout_seconds" in self.runtime_config:
-            timeout = self.runtime_config["timeout_seconds"]
-            if (
-                self.runtime != "claude_managed_agents"
-                or isinstance(timeout, bool)
-                or not isinstance(timeout, int)
-                or not 30 <= timeout <= 3600
-            ):
-                raise ValueError("timeout_seconds must be an integer from 30 to 3600 for Managed Agents")
-        if "native_research" in self.runtime_config and (
-            self.runtime != "claude_managed_agents"
-            or not isinstance(self.runtime_config["native_research"], bool)
-        ):
-            raise ValueError("native_research must be a boolean for Claude Managed Agents")
+        validate_runtime_config(self.runtime, self.runtime_config)
+        if self.runtime_config.get("native_research") is True and self.data_class not in {"public", "synthetic"}:
+            raise ValueError("native_research is restricted to public or synthetic Agent data classes")
+        if any(item["type"] == "custom" for item in self.runtime_config.get("skills", [])) and self.data_class not in {"public", "synthetic"}:
+            raise ValueError("custom Claude Skills are restricted to public or synthetic Agent data classes")
         if self.runtime_config.get("native_research") is True and self.data_class not in {"public", "synthetic"}:
             raise ValueError("native_research is restricted to public or synthetic Agent data classes")
         return self

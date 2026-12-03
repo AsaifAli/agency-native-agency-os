@@ -2243,3 +2243,41 @@ def test_managed_agents_native_research_requires_matching_environment_egress():
             data_class=DataClass.public,
             runtime_config={"native_research": True},
         ))
+
+
+
+def test_provider_agent_must_match_exact_versioned_skill_references():
+    from app.skills_registry import get_skill
+
+    skill = get_skill("claude-runtime-engineering")
+    skill_ref = {
+        "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+        "version": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+        "catalog_name": skill["name"], "content_sha256": skill["content_sha256"],
+    }
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [],
+                "skills": [{"type": "custom", "skill_id": skill_ref["skill_id"], "version": skill_ref["version"]}],
+                "multiagent": None,
+            })
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(config())
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        assert runtime._validate_provider_agent(client, request(runtime_config={"skills": [skill_ref]})) == {}
+
+
+def test_provider_agent_rejects_unconfigured_or_drifted_skill():
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [],
+                "skills": [{"type": "anthropic", "skill_id": "pdf", "version": "20251013"}],
+                "multiagent": None,
+            })
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(config())
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(RuntimeNotConfiguredError, match="Skills differ"):
+            runtime._validate_provider_agent(client, request())

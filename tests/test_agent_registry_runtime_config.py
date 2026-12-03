@@ -84,3 +84,66 @@ def test_agent_version_snapshot_rejects_native_research_for_ineligible_data_clas
             data_class=DataClass.commercial,
             runtime_config={"native_research": True},
         )
+
+
+
+def test_managed_agents_accepts_only_reviewed_pinned_skills():
+    from app.skills_registry import get_skill
+
+    skill = get_skill("claude-runtime-engineering")
+    custom = {
+        "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+        "version": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+        "catalog_name": skill["name"], "content_sha256": skill["content_sha256"],
+    }
+    anthropic = {"type": "anthropic", "skill_id": "pdf", "version": "20251013"}
+    assert validate_runtime_config("claude_managed_agents", {"skills": [custom, anthropic]})["skills"] == [custom, anthropic]
+
+
+def test_managed_agents_rejects_unpinned_or_unreviewed_skills():
+    with pytest.raises(ValueError, match="pinned"):
+        validate_runtime_config("claude_managed_agents", {"skills": [{"type": "anthropic", "skill_id": "pdf"}]})
+    with pytest.raises(ValueError, match="reviewed OS skill"):
+        validate_runtime_config("claude_managed_agents", {"skills": [{
+            "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+            "catalog_name": "not-in-catalog", "content_sha256": "0" * 64,
+        }]})
+
+
+def test_managed_agents_rejects_skill_content_drift():
+    from app.skills_registry import get_skill
+
+    skill = get_skill("claude-runtime-engineering")
+    with pytest.raises(ValueError, match="differs from its reviewed"):
+        validate_runtime_config("claude_managed_agents", {"skills": [{
+            "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+            "catalog_name": skill["name"], "content_sha256": "0" * 64,
+        }]})
+
+
+def test_managed_agents_rejects_duplicate_or_excessive_skills():
+    one = {"type": "anthropic", "skill_id": "pdf", "version": "20251013"}
+    with pytest.raises(ValueError, match="unique"):
+        validate_runtime_config("claude_managed_agents", {"skills": [one, one]})
+    with pytest.raises(ValueError, match="at most 20"):
+        validate_runtime_config("claude_managed_agents", {"skills": [one] * 21})
+
+
+def test_custom_skills_require_public_or_synthetic_agent_data():
+    from app.agent_registry_service import _snapshot
+    from app.models import DataClass
+    from app.skills_registry import get_skill
+
+    skill = get_skill("claude-runtime-engineering")
+    with pytest.raises(ValueError, match="public or synthetic"):
+        _snapshot(
+            name="Research Agent", department="Research", instructions="Use reviewed skills.",
+            runtime="claude_managed_agents", data_class=DataClass.commercial,
+            runtime_config={"skills": [{
+                "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+                "version": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+                "catalog_name": skill["name"], "content_sha256": skill["content_sha256"],
+            }]},
+        )

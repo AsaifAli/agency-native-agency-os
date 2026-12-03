@@ -1,12 +1,20 @@
 """Workspace-scoped immutable Agent configuration version service."""
 import hashlib
 import json
+import re
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
 from app.models import Agent, AgentVersion, DataClass
+from app.skills_registry import SkillCatalogError, SkillNotFound, get_skill
+
+
+_ANTHROPIC_SKILLS = {"docx", "pdf", "pptx", "xlsx"}
+_SKILL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_CUSTOM_SKILL_ID_RE = re.compile(r"^skill_[A-Za-z0-9]{10,60}$")
+_CUSTOM_SKILL_VERSION_RE = re.compile(r"^skver_[A-Za-z0-9]{10,60}$")
 
 
 class AgentVersionConflict(ValueError):
@@ -22,7 +30,7 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         return {}
     if not isinstance(runtime_config, dict):
         raise ValueError("runtime_config must be an object")
-    unknown = set(runtime_config) - {"timeout_seconds", "native_research"}
+    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills"}
     if unknown:
         raise ValueError("runtime_config contains unsupported keys")
     if "timeout_seconds" in runtime_config:
@@ -39,6 +47,56 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         or not isinstance(runtime_config["native_research"], bool)
     ):
         raise ValueError("native_research must be a boolean for Claude Managed Agents")
+    if "skills" in runtime_config:
+        if runtime != "claude_managed_agents":
+            raise ValueError("skills are supported only by Claude Managed Agents")
+        skills = runtime_config["skills"]
+        if not isinstance(skills, list) or len(skills) > 20:
+            raise ValueError("skills must be a list containing at most 20 pinned skill references")
+        seen: set[tuple[str, str]] = set()
+        normalized: list[dict] = []
+        for skill in skills:
+            if not isinstance(skill, dict):
+                raise ValueError("each skill reference must be an object")
+            kind = skill.get("type")
+            if kind == "anthropic":
+                if set(skill) != {"type", "skill_id", "version"}:
+                    raise ValueError("Anthropic skills require exactly type, skill_id and pinned version")
+                skill_id, version = skill.get("skill_id"), skill.get("version")
+                if skill_id not in _ANTHROPIC_SKILLS or not isinstance(version, str) or not _SKILL_VERSION_RE.fullmatch(version):
+                    raise ValueError("Anthropic skill reference is not an approved, pinned built-in skill")
+                item = {"type": "anthropic", "skill_id": skill_id, "version": version}
+            elif kind == "custom":
+                if set(skill) != {"type", "skill_id", "version", "catalog_name", "content_sha256"}:
+                    raise ValueError("Custom skills require a provider ID, pinned version and reviewed catalog digest")
+                skill_id, version = skill.get("skill_id"), skill.get("version")
+                catalog_name, digest = skill.get("catalog_name"), skill.get("content_sha256")
+                if not isinstance(skill_id, str) or not _CUSTOM_SKILL_ID_RE.fullmatch(skill_id):
+                    raise ValueError("Custom skill provider ID is invalid")
+                if not isinstance(version, str) or not _CUSTOM_SKILL_VERSION_RE.fullmatch(version):
+                    raise ValueError("Custom skills must pin an immutable provider version")
+                if not isinstance(catalog_name, str) or not catalog_name:
+                    raise ValueError("Custom skills must reference a reviewed OS catalog entry")
+                if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                    raise ValueError("Custom skill content digest is invalid")
+                try:
+                    reviewed = get_skill(catalog_name)
+                except (SkillCatalogError, SkillNotFound) as exc:
+                    raise ValueError("Custom skill does not reference an available reviewed OS skill") from exc
+                if reviewed["content_sha256"] != digest:
+                    raise ValueError("Custom skill content differs from its reviewed OS catalog digest")
+                if reviewed["allowed_tools"] or set(reviewed["allowed_data_classes"]) - {"public", "synthetic"}:
+                    raise ValueError("Custom skill exceeds the approved public/synthetic instruction policy")
+                item = {"type": "custom", "skill_id": skill_id, "version": version,
+                        "catalog_name": catalog_name, "content_sha256": digest}
+            else:
+                raise ValueError("skill type must be anthropic or custom")
+            key = (item["type"], item["skill_id"])
+            if key in seen:
+                raise ValueError("skill references must be unique")
+            seen.add(key)
+            normalized.append(item)
+        runtime_config = {**runtime_config, "skills": normalized}
     return dict(runtime_config)
 
 
@@ -67,6 +125,8 @@ def _snapshot(
     safe_runtime_config = validate_runtime_config(runtime, runtime_config)
     if safe_runtime_config.get("native_research") is True and data_class not in {DataClass.public, DataClass.synthetic}:
         raise ValueError("native_research is restricted to public or synthetic Agent data classes")
+    if any(item["type"] == "custom" for item in safe_runtime_config.get("skills", [])) and data_class not in {DataClass.public, DataClass.synthetic}:
+        raise ValueError("custom Claude Skills are restricted to public or synthetic Agent data classes")
     return {
         "name": name.strip(),
         "department": department.strip(),

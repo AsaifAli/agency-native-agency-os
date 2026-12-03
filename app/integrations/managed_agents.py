@@ -34,6 +34,7 @@ from app.integrations.runtime import (
     RuntimeToolRejected,
 )
 from app.policy import assert_managed_agents_eligible
+from app.agent_registry_service import validate_runtime_config
 from app.tool_registry import get_tool_by_provider_name, managed_agent_custom_tool_definitions
 
 
@@ -543,17 +544,33 @@ class ManagedAgentsRuntime(AgentRuntime):
         if agent.get("id") != self.config.claude_managed_agent_id or agent.get("archived_at"):
             raise RuntimeNotConfiguredError("Configured Claude Managed Agent is missing or archived.")
 
-        tools = agent.get("tools") or []
-        if (
-            agent.get("mcp_servers")
-            or agent.get("skills")
-            or agent.get("multiagent") not in (None, {"type": "disabled"})
-        ):
+        runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
+        expected_skills = runtime_config.get("skills", [])
+        actual_skills = agent.get("skills") or []
+        if agent.get("mcp_servers") or agent.get("multiagent") not in (None, {"type": "disabled"}):
             raise RuntimeNotConfiguredError(
-                "Provider Agent has MCP servers, skills or multiagent features enabled. "
-                "Only OS-registered custom tools are permitted in this runtime."
+                "Provider Agent has an unapproved MCP server or multiagent configuration."
+            )
+        if not isinstance(actual_skills, list):
+            raise RuntimeNotConfiguredError("Provider Agent skill configuration is invalid.")
+        normalized_actual = []
+        for item in actual_skills:
+            if not isinstance(item, dict) or set(item) - {"type", "skill_id", "version"}:
+                raise RuntimeNotConfiguredError("Provider Agent contains an invalid skill reference.")
+            normalized_actual.append({
+                "type": item.get("type"), "skill_id": item.get("skill_id"),
+                "version": item.get("version"),
+            })
+        normalized_expected = [
+            {"type": item["type"], "skill_id": item["skill_id"], "version": item["version"]}
+            for item in expected_skills
+        ]
+        if normalized_actual != normalized_expected:
+            raise RuntimeNotConfiguredError(
+                "Provider Agent Skills differ from the immutable OS Agent version configuration."
             )
 
+        tools = agent.get("tools") or []
         expected = {item["name"]: item for item in managed_agent_custom_tool_definitions()}
         enabled: dict[str, str] = {}
         if not isinstance(tools, list):
@@ -981,9 +998,10 @@ class ManagedAgentsRuntime(AgentRuntime):
             # adjustments during provider polling cannot extend this budget.
             shared_deadline = self.clock() + remaining_seconds
 
-        runtime_config = request.runtime_config or {}
-        if not isinstance(runtime_config, dict) or set(runtime_config) - {"timeout_seconds", "native_research"}:
-            raise RuntimeNotConfiguredError("The versioned Managed Agents runtime configuration is invalid.")
+        try:
+            runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
+        except ValueError as exc:
+            raise RuntimeNotConfiguredError("The versioned Managed Agents runtime configuration is invalid.") from exc
         native_research = runtime_config.get("native_research", False)
         if not isinstance(native_research, bool):
             raise RuntimeNotConfiguredError("The native_research runtime setting must be boolean.")
