@@ -16,7 +16,8 @@ from app.audit import record_event
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.domain_models import Milestone, Project, QAIssue
-from app.models import AuditEvent, EvaluationRun, Membership, Role, Task, User, WorkspaceGrant
+from app.models import AuditEvent, EvaluationRun, Membership, Role, Task, WorkspaceGrant
+from app.user_identity import get_user_by_id
 from app.red_team_models import RedTeamFinding, RedTeamFindingVerification
 
 
@@ -147,18 +148,15 @@ def create_qa_issue(
         raise HTTPException(422, "due_at must include a timezone")
 
     if body.assigned_to_user_id:
-        assigned_member = db.query(Membership).join(
-            User, User.id == Membership.user_id,
-        ).filter(
-            Membership.org_id == org_id,
-            Membership.user_id == body.assigned_to_user_id,
-            User.active.is_(True),
+        assigned_member = db.query(Membership).filter_by(
+            org_id=org_id, user_id=body.assigned_to_user_id,
         ).first()
+        assigned_user = get_user_by_id(db, body.assigned_to_user_id)
         workspace_grant = db.query(WorkspaceGrant).filter_by(
             org_id=org_id, workspace_id=body.workspace_id,
             user_id=body.assigned_to_user_id, revoked_at=None,
         ).first()
-        if assigned_member is None or workspace_grant is None:
+        if assigned_member is None or assigned_user is None or workspace_grant is None:
             raise HTTPException(404, "Assignee does not have access to this workspace")
 
     issue = QAIssue(
@@ -245,18 +243,15 @@ def update_qa_issue_ownership(
     if "assigned_to_user_id" in changed_fields:
         assignee_id = body.assigned_to_user_id
         if assignee_id is not None:
-            member = db.query(Membership).join(
-                User, User.id == Membership.user_id,
-            ).filter(
-                Membership.org_id == org_id,
-                Membership.user_id == assignee_id,
-                User.active.is_(True),
+            member = db.query(Membership).filter_by(
+                org_id=org_id, user_id=assignee_id,
             ).first()
+            active_user = get_user_by_id(db, assignee_id)
             grant = db.query(WorkspaceGrant).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
                 user_id=assignee_id, revoked_at=None,
             ).first()
-            if member is None or grant is None:
+            if member is None or active_user is None or grant is None:
                 raise HTTPException(404, "Assignee does not have active access to this workspace")
         issue.assigned_to_user_id = assignee_id
 
