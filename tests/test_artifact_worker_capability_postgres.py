@@ -145,6 +145,32 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
         assert context.object_version == "object-generation-1"
         assert context.sha256 == "a" * 64
         assert context.byte_size == 128
+        assert context.outbox_event_id == event_id
+        assert context.attempts == 1
+
+        from app.artifact_worker import PostgresArtifactLifecycleRepository
+
+        PostgresArtifactLifecycleRepository(scoped_factory).mark_scan_result(
+            context,
+            {
+                "status": "clean",
+                "scanner": "synthetic-test-scanner",
+                "version": "1.0",
+                "object_version": "object-generation-1",
+                "sha256": "a" * 64,
+                "byte_size": 128,
+            },
+        )
+        with Admin() as db:
+            completed = db.query(Artifact).filter_by(
+                id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            assert completed.status == "available"
+            assert completed.version == 3
+            assert completed.scan_result == "clean"
+            assert completed.scanner_sha256 == "a" * 64
+            assert completed.scanner_byte_size == 128
+            db.rollback()
 
         # A stale/reclaimed delivery must no longer be able to obtain metadata.
         with Admin() as db:
