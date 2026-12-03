@@ -72,6 +72,10 @@ class _ReconciliationDB(_Session):
         self.renew = renew
         self.record = record
         self.calls = []
+        self.commit_count = 0
+
+    def commit(self):
+        self.commit_count += 1
 
     def execute(self, statement, parameters=None):
         sql = str(statement)
@@ -192,9 +196,31 @@ def test_orphan_inventory_page_records_candidates_through_workspace_rpc():
         org_id="00000000-0000-0000-0000-000000000001",
         workspace_id="00000000-0000-0000-0000-000000000002",
         versions=versions,
+        expected_key_marker=None,
+        expected_version_marker=None,
+        expected_offset=0,
+        next_key_marker="private/red-team/next-key",
+        next_version_marker="next-version",
+        next_offset=0,
+        is_complete=False,
     )
 
     assert result == {"observed": 2, "recorded": 2}
+    assert db.commit_count == 1
+    advance_calls = [
+        params for sql, params in db.calls
+        if "advance_red_team_evidence_inventory_scan" in sql
+    ]
+    assert advance_calls == [{
+        "expected_key_marker": None,
+        "expected_version_marker": None,
+        "expected_offset": 0,
+        "next_key_marker": "private/red-team/next-key",
+        "next_version_marker": "next-version",
+        "next_offset": 0,
+        "version_count": 2,
+        "is_complete": False,
+    }]
     calls = [params for sql, params in db.calls if "record_red_team_evidence_orphan_candidate" in sql]
     assert calls == [
         {
@@ -231,3 +257,72 @@ def test_orphan_inventory_page_rejects_provider_versions_outside_workspace_contr
                 is_delete_marker=False,
             )],
         )
+
+def test_inventory_scanner_resumes_provider_page_from_durable_workspace_cursor():
+    from contextlib import contextmanager
+    from app.red_team_evidence_orphan_worker import (
+        scan_red_team_evidence_inventory_in_scoped_workspace,
+    )
+
+    db = _ReconciliationDB([])
+    db.execute = lambda statement, parameters=None: (
+        db.calls.append((str(statement), parameters or {}))
+        or (
+            _Rows([{
+                "key_marker": "private/red-team/org/workspace/first",
+                "version_marker": "opaque-version-marker",
+                "offset_value": 0,
+                "status": "scanning",
+                "page_count": 3,
+                "version_count": 8,
+                "completed_at": None,
+            }])
+            if "load_red_team_evidence_inventory_scan" in str(statement)
+            else _Scalar(True)
+        )
+    )
+
+    @contextmanager
+    def scoped_factory():
+        yield db
+
+    version = SimpleNamespace(
+        artifact_id="00000000-0000-0000-0000-000000000021",
+        object_version="provider-version-21",
+        is_delete_marker=False,
+    )
+
+    class Storage:
+        def __init__(self):
+            self.calls = []
+
+        def list_private_versions_page(self, **kwargs):
+            self.calls.append(kwargs)
+            return SimpleNamespace(
+                versions=(version,),
+                is_complete=True,
+                next_key_marker=None,
+                next_version_marker=None,
+                next_offset=None,
+            )
+
+    storage = Storage()
+    result = scan_red_team_evidence_inventory_in_scoped_workspace(
+        scoped_session_factory=scoped_factory,
+        storage=storage,
+        org_id="00000000-0000-0000-0000-000000000001",
+        workspace_id="00000000-0000-0000-0000-000000000002",
+        limit=10,
+    )
+
+    assert storage.calls == [{
+        "org_id": "00000000-0000-0000-0000-000000000001",
+        "workspace_id": "00000000-0000-0000-0000-000000000002",
+        "limit": 10,
+        "key_marker": "private/red-team/org/workspace/first",
+        "version_marker": "opaque-version-marker",
+        "offset": 0,
+    }]
+    assert result == {"pages": 1, "observed": 1, "recorded": 1, "complete": True}
+    assert db.commit_count == 2
+    assert sum("renew_worker_maintenance_scope" in sql for sql, _ in db.calls) == 1
