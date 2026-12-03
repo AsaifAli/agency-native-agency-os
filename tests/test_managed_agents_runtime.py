@@ -2928,3 +2928,47 @@ def test_provider_orchestration_snapshots_capture_advisor_and_thread_messages_wi
     assert snapshots[1]["os_agent_id"] == "os-agent-research"
     assert snapshots[2]["session_thread_id"] == "sthr_research"
     assert all("content" not in item for item in snapshots)
+
+
+
+def test_workflow_events_require_valid_workflow_identity_before_snapshotting():
+    with pytest.raises(RuntimeManualReviewRequired, match="workflow-run ID"):
+        ManagedAgentsRuntime._provider_orchestration_snapshots(
+            [{"id": "sevt_run", "type": "workflow_run.created"}], "sesn_parent", {},
+        )
+
+
+def test_phase_events_require_valid_phase_identity_before_snapshotting():
+    with pytest.raises(RuntimeManualReviewRequired, match="phase ID"):
+        ManagedAgentsRuntime._provider_orchestration_snapshots(
+            [{"id": "sevt_phase", "type": "workflow_run.phase_started",
+              "workflow_run_id": "wrun_123"}], "sesn_parent", {},
+        )
+
+
+def test_non_outcome_events_do_not_copy_outcome_fields_into_audit_snapshot():
+    events = [{
+        "id": "sevt_thread",
+        "type": "session.thread_status_running",
+        "session_thread_id": "sthr_123",
+        "iteration": 2,
+        "result": "satisfied",
+    }]
+    snapshot = ManagedAgentsRuntime._provider_orchestration_snapshots(
+        events, "sesn_parent", {},
+    )[0]
+    assert snapshot["outcome_iteration"] is None
+    assert snapshot["outcome_result"] is None
+
+
+def test_invalid_provider_processed_timestamp_is_omitted_from_snapshot():
+    events = [{
+        "id": "sevt_thread",
+        "type": "session.thread_status_running",
+        "session_thread_id": "sthr_123",
+        "processed_at": "not-a-timestamp",
+    }]
+    snapshot = ManagedAgentsRuntime._provider_orchestration_snapshots(
+        events, "sesn_parent", {},
+    )[0]
+    assert snapshot["processed_at"] is None

@@ -1076,11 +1076,23 @@ class ManagedAgentsRuntime(AgentRuntime):
                 if not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None:
                     raise RuntimeManualReviewRequired("Claude returned a thread lifecycle/message event without a valid thread ID.")
             workflow_id = event.get("workflow_run_id")
+            workflow_event = event_type.startswith("workflow_run.")
+            if workflow_event and (
+                not isinstance(workflow_id, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", workflow_id) is None
+            ):
+                raise RuntimeManualReviewRequired("Claude returned a workflow event without a valid workflow-run ID.")
             if workflow_id is not None and (
                 not isinstance(workflow_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", workflow_id) is None
             ):
                 raise RuntimeManualReviewRequired("Claude returned an invalid workflow-run ID.")
             phase_id = event.get("workflow_run_phase_id") or event.get("phase_id")
+            phase_event = event_type in {"workflow_run.phase_started", "workflow_run.phase_ended"}
+            if phase_event and (
+                not isinstance(phase_id, str)
+                or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
+            ):
+                raise RuntimeManualReviewRequired("Claude returned a workflow phase event without a valid phase ID.")
             if phase_id is not None and (
                 not isinstance(phase_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
             ):
@@ -1097,19 +1109,30 @@ class ManagedAgentsRuntime(AgentRuntime):
             matched = name_matches.get(agent_name, []) if agent_name else []
             child = matched[0] if len(matched) == 1 else None
             processed_at = event.get("processed_at")
-            if not isinstance(processed_at, str) or len(processed_at) > 64 or any(not ch.isprintable() for ch in processed_at):
+            if isinstance(processed_at, str) and len(processed_at) <= 64:
+                try:
+                    parsed_processed_at = datetime.fromisoformat(
+                        processed_at.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    processed_at = None
+                else:
+                    if parsed_processed_at.tzinfo is None or parsed_processed_at.utcoffset() is None:
+                        processed_at = None
+            else:
                 processed_at = None
             outcome_id = event.get("outcome_id")
             if event_type.startswith("span.outcome_") or event_type == "user.define_outcome":
                 if not isinstance(outcome_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", outcome_id) is None:
                     raise RuntimeManualReviewRequired("Claude returned an outcome event without a valid outcome ID.")
-            outcome_iteration = event.get("iteration")
+            outcome_event = event_type.startswith("span.outcome_") or event_type == "user.define_outcome"
+            outcome_iteration = event.get("iteration") if outcome_event else None
             if outcome_iteration is not None and (
                 isinstance(outcome_iteration, bool) or not isinstance(outcome_iteration, int)
                 or not 0 <= outcome_iteration <= 20
             ):
                 outcome_iteration = None
-            outcome_result = event.get("result")
+            outcome_result = event.get("result") if outcome_event else None
             if not isinstance(outcome_result, str) or outcome_result not in {
                 "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
             }:
@@ -1125,7 +1148,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "phase_id": phase_id,
                 "workflow_result_type": (
                     event.get("result", {}).get("type")
-                    if isinstance(event.get("result"), dict)
+                    if event_type in {"workflow_run.status_ended", "workflow_run.error"}
+                    and isinstance(event.get("result"), dict)
                     and isinstance(event.get("result", {}).get("type"), str)
                     and event.get("result", {}).get("type") in {"completed", "error", "stopped"}
                     else None
