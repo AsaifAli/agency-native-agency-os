@@ -65,6 +65,8 @@ def _snapshot(
         except (TypeError, ValueError) as exc:
             raise ValueError("Unsupported Agent data class") from exc
     safe_runtime_config = validate_runtime_config(runtime, runtime_config)
+    if safe_runtime_config.get("native_research") is True and data_class not in {DataClass.public, DataClass.synthetic}:
+        raise ValueError("native_research is restricted to public or synthetic Agent data classes")
     return {
         "name": name.strip(),
         "department": department.strip(),

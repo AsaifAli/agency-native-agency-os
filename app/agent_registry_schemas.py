@@ -33,6 +33,8 @@ class AgentVersionCreate(BaseModel):
             or not isinstance(self.runtime_config["native_research"], bool)
         ):
             raise ValueError("native_research must be a boolean for Claude Managed Agents")
+        if self.runtime_config.get("native_research") is True and self.data_class not in {"public", "synthetic"}:
+            raise ValueError("native_research is restricted to public or synthetic Agent data classes")
         return self
 
 

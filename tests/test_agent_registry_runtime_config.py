@@ -54,3 +54,33 @@ def test_agent_version_api_schema_rejects_non_boolean_native_research(value):
             runtime_config={"native_research": value},
             change_reason="Invalid runtime option",
         )
+
+
+@pytest.mark.parametrize("data_class", ["commercial", "confidential", "regulated"])
+def test_agent_version_api_schema_rejects_native_research_for_ineligible_data_class(data_class):
+    from app.agent_registry_schemas import AgentVersionCreate
+
+    with pytest.raises(ValueError, match="public or synthetic"):
+        AgentVersionCreate(
+            name="Research Agent",
+            department="Market Research Intelligence",
+            runtime="claude_managed_agents",
+            data_class=data_class,
+            runtime_config={"native_research": True},
+            change_reason="Reject ineligible data classification",
+        )
+
+
+def test_agent_version_snapshot_rejects_native_research_for_ineligible_data_class():
+    from app.agent_registry_service import _snapshot
+    from app.models import DataClass
+
+    with pytest.raises(ValueError, match="public or synthetic"):
+        _snapshot(
+            name="Research Agent",
+            department="Market Research Intelligence",
+            instructions="Research public sources.",
+            runtime="claude_managed_agents",
+            data_class=DataClass.commercial,
+            runtime_config={"native_research": True},
+        )
