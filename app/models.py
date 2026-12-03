@@ -356,6 +356,7 @@ class Execution(Base):
             "next_retry_at",
             "queued_at",
         ),
+        Index("ix_execution_status_deadline", "status", "deadline_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -395,6 +396,10 @@ class Execution(Base):
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(default=3, nullable=False)
     next_retry_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Absolute OS-owned deadline shared across attempts and retries.
+    deadline_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     last_attempt_at: Mapped[datetime | None] = mapped_column(

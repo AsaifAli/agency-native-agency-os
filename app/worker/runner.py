@@ -25,6 +25,7 @@ from app.outbox_handlers import OUTBOX_HANDLERS
 from app.outbox_service import dispatch_outbox_batch, reconcile_outbox_events, summarize_outbox
 from app.operational_alert_service import sync_outbox_alerts
 from app.worker_service import (
+    expire_due_queued_executions,
     promote_due_retries,
     recover_expired_execution_leases,
     queue_ready_delegations,
@@ -64,6 +65,7 @@ def _run_maintenance(
 ) -> tuple[int, int, int]:
     """Run maintenance only inside the supplied organization/workspace scope."""
     with session_factory() as db:
+        expire_due_queued_executions(db, limit=batch_size)
         promoted_count = promote_due_retries(db, limit=batch_size)
         db.commit()
 

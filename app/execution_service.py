@@ -1,4 +1,6 @@
 
+from datetime import datetime, timedelta, timezone
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -113,6 +115,7 @@ def create_execution(
     idempotency_key: str,
     max_attempts: int = 3,
     required_capability_action: str | None = None,
+    deadline_at: datetime | None = None,
 ) -> Execution:
     """
     Create a queued execution.
@@ -157,6 +160,17 @@ def create_execution(
                 "Idempotency key was already used for a different execution"
             )
         return existing
+
+    now = datetime.now(timezone.utc)
+    if deadline_at is None:
+        deadline_at = now + timedelta(hours=1)
+    elif (
+        not isinstance(deadline_at, datetime)
+        or deadline_at.tzinfo is None
+        or deadline_at.utcoffset() is None
+        or deadline_at <= now
+    ):
+        raise ValueError("deadline_at must be a timezone-aware future timestamp")
 
     # Validate every resource within the requested organization and
     # workspace. Do not trust IDs supplied by the caller independently.
@@ -246,6 +260,7 @@ def create_execution(
         status=ExecutionStatus.queued,
         attempt_count=0,
         max_attempts=max_attempts,
+        deadline_at=deadline_at,
         request_metadata={},
     )
 

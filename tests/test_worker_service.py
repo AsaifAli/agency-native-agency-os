@@ -24,11 +24,13 @@ from app.models import (
 )
 from app.workforce_models import WorkforceMember, WorkforceCapability
 from app.worker_service import (
+    ExecutionDeadlineExceeded,
     InvalidExecutionState,
     LeaseExpired,
     WorkerOwnershipError,
     claim_next_execution,
     complete_execution,
+    expire_due_queued_executions,
     fail_execution,
     heartbeat_execution,
     promote_due_retries,
@@ -186,7 +188,15 @@ def test_claim_creates_attempt_and_audit_event(worker_context):
     assert event.payload["worker_id"] == "worker-test-1"
 
 
-def test_claim_returns_none_when_no_execution_is_queued(worker_context):
+def test_claim_skips_execution_after_os_deadline(worker_context):
+    ctx = worker_context
+    execution = create_worker_execution(ctx)
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+
+    assert claim_next_execution(ctx["db"], worker_id="deadline-worker") is None
+
+
     ctx = worker_context
     db = ctx["db"]
 
@@ -442,7 +452,53 @@ def test_complete_execution_persists_result_and_audit_event(worker_context):
     assert event.payload["attempt_id"] == attempt.id
 
 
-def test_worker_cannot_start_another_workers_attempt(worker_context):
+def test_late_completion_is_rejected_and_failure_is_not_retried(worker_context):
+    ctx = worker_context
+    db = ctx["db"]
+    execution, attempt, worker_id = start_running_attempt(ctx)
+    execution_id, attempt_id = execution.id, attempt.id
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
+
+    with pytest.raises(ExecutionDeadlineExceeded):
+        complete_execution(
+            db, execution_id=execution_id, attempt_id=attempt_id,
+            worker_id=worker_id, result={"status": "succeeded"},
+        )
+    db.rollback()
+
+    failed, failed_attempt = fail_execution(
+        db, execution_id=execution_id, attempt_id=attempt_id,
+        worker_id=worker_id, error_code="RUNTIME_TRANSIENT_ERROR",
+        error_message="Provider call exceeded its runtime window.",
+        retryable=True,
+    )
+    db.commit()
+    assert failed.status == ExecutionStatus.failed
+    assert failed.error_code == "EXECUTION_DEADLINE_EXCEEDED"
+    assert failed.finished_at is not None
+    assert failed.next_retry_at is None
+    assert failed_attempt.status == ExecutionAttemptStatus.failed
+
+
+def test_maintenance_fails_expired_queued_execution_and_audits(worker_context):
+    ctx = worker_context
+    execution = create_worker_execution(ctx)
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    ctx["db"].commit()
+
+    assert expire_due_queued_executions(ctx["db"], limit=10) == 1
+    ctx["db"].commit()
+    ctx["db"].refresh(execution)
+    assert execution.status == ExecutionStatus.failed
+    assert execution.error_code == "EXECUTION_DEADLINE_EXCEEDED"
+    assert execution.finished_at is not None
+    assert ctx["db"].query(AuditEvent).filter_by(
+        resource_id=execution.id,
+        event_type="execution.deadline_exceeded",
+    ).count() == 1
+
+
     ctx = worker_context
     execution, attempt = claim_for_lifecycle_test(ctx)
 

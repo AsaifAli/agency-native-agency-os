@@ -32,7 +32,7 @@ def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["u6b8d0f2a4c6"]
+    assert script.get_heads() == ["v9e1c3a5b7d2"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -612,3 +612,17 @@ def test_red_team_orphan_review_migration_follows_persisted_report_artifacts():
     assert revision.down_revision == "u5a7c9e1b3d5"
     assert _is_ancestor(script, "u5a7c9e1b3d5", "u6b8d0f2a4c6")
     assert script.get_heads() == ["u6b8d0f2a4c6"]
+
+
+
+def test_execution_deadline_migration_follows_current_schema_head():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+    revision = script.get_revision("v9e1c3a5b7d2")
+    assert revision.down_revision == "u6b8d0f2a4c6"
+    assert script.get_heads() == ["v9e1c3a5b7d2"]
+    migration = Path(
+        "migrations/versions/v9e1c3a5b7d2_execution_deadlines.py"
+    ).read_text(encoding="utf-8")
+    assert "deadline_at" in migration
+    assert "e.deadline_at > clock_timestamp()" in migration

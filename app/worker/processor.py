@@ -1,5 +1,6 @@
 import json
 import threading
+from datetime import datetime, timezone
 
 from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, protect_execution_request, protect_execution_result
@@ -32,6 +33,7 @@ from app.worker_service import (
     LeaseExpired,
     claim_next_execution,
     complete_execution,
+    ExecutionDeadlineExceeded,
     fail_execution,
     heartbeat_execution,
     start_execution,
@@ -330,6 +332,7 @@ def process_one_execution(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
             data_class=execution.data_class, execution_id=execution.id,
+            deadline_at=execution_deadline_at,
             client_authorized=execution.client_authorized,
             agent_name=agent_version.name if agent_version else agent.name,
             agent_department=agent_version.department if agent_version else agent.department,
@@ -414,6 +417,9 @@ def process_one_execution(
         execution_org_id = execution.org_id
         execution_workspace_id = execution.workspace_id
         execution_data_class = execution.data_class
+        execution_deadline_at = execution.deadline_at
+        if execution_deadline_at is not None and execution_deadline_at.tzinfo is None:
+            execution_deadline_at = execution_deadline_at.replace(tzinfo=timezone.utc)
         db.commit()
 
     try:
@@ -538,28 +544,44 @@ def process_one_execution(
         runtime_result = runtime.start(request)
         if request.control_check is not None and request.control_check() == "cancel":
             raise RuntimeCancelled("OS cancellation request observed after provider return.")
-        runtime_result, output_protection = protect_execution_result(runtime_result)
-        if output_protection.total_redactions:
-            try:
-                with session_factory() as audit_db:
-                    record_event(
-                        audit_db, execution_org_id, None,
-                        "execution.output_redacted", "execution", execution_id,
-                        execution_workspace_id,
-                        {
-                            "redaction_counts": output_protection.redaction_counts,
-                            "data_class": execution_data_class.value,
-                        },
+        if (
+            execution_deadline_at is not None
+            and execution_deadline_at <= datetime.now(timezone.utc)
+        ):
+            runtime_failure_usage = (
+                runtime_result.usage if isinstance(runtime_result.usage, dict) else None
+            )
+            runtime_error = (
+                "EXECUTION_DEADLINE_EXCEEDED",
+                "The OS-owned execution deadline elapsed; late provider output was discarded.",
+                False,
+            )
+        else:
+            runtime_result, output_protection = protect_execution_result(runtime_result)
+            if output_protection.total_redactions:
+                try:
+                    with session_factory() as audit_db:
+                        record_event(
+                            audit_db, execution_org_id, None,
+                            "execution.output_redacted", "execution", execution_id,
+                            execution_workspace_id,
+                            {
+                                "redaction_counts": output_protection.redaction_counts,
+                                "data_class": execution_data_class.value,
+                            },
+                        )
+                        audit_db.commit()
+                except Exception:
+                    runtime_error = (
+                        "DATA_PROTECTION_AUDIT_FAILED",
+                        "Data-protection audit could not be persisted; provider output was discarded.",
+                        False,
                     )
-                    audit_db.commit()
-            except Exception:
-                runtime_error = (
-                    "DATA_PROTECTION_AUDIT_FAILED",
-                    "Data-protection audit could not be persisted; provider output was discarded.",
-                    False,
+            if runtime_error is None:
+                serialized_result = _serialize_result(runtime_result)
+                runtime_failure_usage = (
+                    runtime_result.usage if isinstance(runtime_result.usage, dict) else None
                 )
-        if runtime_error is None:
-            serialized_result = _serialize_result(runtime_result)
     except DataProtectionBlocked as exc:
         if settings.claude_managed_mcp_enabled and "revoke_terminal_mcp_credential" in locals():
             revoke_terminal_mcp_credential("MCP_EXECUTION_DATA_PROTECTION_BLOCKED")
@@ -685,25 +707,33 @@ def process_one_execution(
         )
         return execution_id
 
-    with session_factory() as db:
-        heartbeat.assert_healthy()
-        if get_execution_control_request(
-            db,
-            execution_id=execution_id,
-            attempt_id=attempt_id,
-            worker_id=worker_id,
-        ) == "cancel":
-            acknowledge_execution_cancel(
+    try:
+        with session_factory() as db:
+            heartbeat.assert_healthy()
+            if get_execution_control_request(
                 db,
                 execution_id=execution_id,
                 attempt_id=attempt_id,
                 worker_id=worker_id,
+            ) == "cancel":
+                acknowledge_execution_cancel(
+                    db,
+                    execution_id=execution_id,
+                    attempt_id=attempt_id,
+                    worker_id=worker_id,
+                )
+                db.commit()
+                return execution_id
+            complete_execution(
+                db, execution_id=execution_id, attempt_id=attempt_id,
+                worker_id=worker_id, result=serialized_result,
             )
             db.commit()
-            return execution_id
-        complete_execution(
-            db, execution_id=execution_id, attempt_id=attempt_id,
-            worker_id=worker_id, result=serialized_result,
+    except ExecutionDeadlineExceeded:
+        _record_failure(
+            session_factory, execution_id=execution_id, attempt_id=attempt_id,
+            worker_id=worker_id, error_code="EXECUTION_DEADLINE_EXCEEDED",
+            error_message="The OS-owned execution deadline elapsed; late provider output was discarded.",
+            retryable=False, provider_usage=runtime_failure_usage,
         )
-        db.commit()
     return execution_id

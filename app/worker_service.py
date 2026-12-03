@@ -772,6 +772,7 @@ def claim_next_execution(
         db.query(Execution)
         .filter(
             Execution.status == ExecutionStatus.queued,
+            (Execution.deadline_at.is_(None)) | (Execution.deadline_at > now),
             effective_attempt_count < Execution.max_attempts,
         )
         .order_by(
@@ -840,6 +841,10 @@ class AttemptNotFound(WorkerServiceError):
 
 class WorkerOwnershipError(WorkerServiceError):
     pass
+
+
+class ExecutionDeadlineExceeded(WorkerServiceError):
+    """Successful finalization was attempted after the OS-owned deadline."""
 
 
 class InvalidExecutionState(WorkerServiceError):
@@ -1283,6 +1288,10 @@ def complete_execution(
     if attempt.status != ExecutionAttemptStatus.running:
         raise InvalidExecutionState("Attempt is not running")
 
+    now = datetime.now(timezone.utc)
+    if execution.deadline_at is not None and _as_utc(execution.deadline_at) <= now:
+        raise ExecutionDeadlineExceeded("Execution deadline elapsed before result finalization.")
+
     # Usage evidence and any linked spend settlement must be written while the
     # worker's attempt capability is still live. PostgreSQL RLS deliberately
     # scopes runtime usage inserts to the claimed/running execution attempt.
@@ -1299,8 +1308,6 @@ def complete_execution(
             attempt_id=attempt.id,
             usage=result.get("usage"),
         )
-
-    now = datetime.now(timezone.utc)
 
     execution.status = ExecutionStatus.succeeded
     metadata = dict(execution.request_metadata or {})
@@ -1409,6 +1416,14 @@ def fail_execution(
         raise InvalidExecutionState("Attempt is not running")
 
     now = datetime.now(timezone.utc)
+    deadline_elapsed = (
+        execution.deadline_at is not None
+        and _as_utc(execution.deadline_at) <= now
+    )
+    if deadline_elapsed:
+        error_code = "EXECUTION_DEADLINE_EXCEEDED"
+        error_message = "The OS-owned execution deadline elapsed; no retry will be scheduled."
+        retryable = False
 
     if provider_usage is not None:
         # The attempt-scoped RLS policy accepts failure evidence only while
@@ -1436,7 +1451,9 @@ def fail_execution(
         execution.result = {"usage": aggregated_usage}
 
     retry_scheduled = (
-        retryable and execution.attempt_count < execution.max_attempts
+        retryable
+        and execution.attempt_count < execution.max_attempts
+        and not deadline_elapsed
     )
 
     if retry_scheduled:
@@ -1608,6 +1625,56 @@ def queue_ready_delegations(db: Session, *, limit: int = 100) -> int:
     return queued
 
 
+def expire_due_queued_executions(db: Session, *, limit: int = 100) -> int:
+    """Fail queued/retry-wait executions whose shared absolute deadline elapsed."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be an integer between 1 and 1000")
+    now = datetime.now(timezone.utc)
+    candidate_ids = (
+        db.query(Execution.id)
+        .filter(
+            Execution.status.in_((ExecutionStatus.queued, ExecutionStatus.retry_wait)),
+            Execution.deadline_at.is_not(None),
+            Execution.deadline_at <= now,
+        )
+        .order_by(Execution.deadline_at.asc(), Execution.id.asc())
+        .limit(limit)
+        .all()
+    )
+    expired = 0
+    for (execution_id,) in candidate_ids:
+        execution = (
+            db.query(Execution)
+            .filter(Execution.id == execution_id)
+            .with_for_update(skip_locked=True)
+            .one_or_none()
+        )
+        if execution is None or execution.status not in (
+            ExecutionStatus.queued, ExecutionStatus.retry_wait
+        ):
+            continue
+        if execution.deadline_at is None or _as_utc(execution.deadline_at) > now:
+            continue
+        execution.status = ExecutionStatus.failed
+        execution.finished_at = now
+        execution.updated_at = now
+        execution.next_retry_at = None
+        execution.error_code = "EXECUTION_DEADLINE_EXCEEDED"
+        execution.error_message = "The OS-owned execution deadline elapsed before another attempt could start."
+        _sync_task_delegation(db, execution, "failed", execution.error_code)
+        _sync_plan_draft_execution(db, execution, "failed", execution.error_code)
+        record_event(
+            db, execution.org_id, None, "execution.deadline_exceeded",
+            "execution", execution.id, execution.workspace_id,
+            {"deadline_at": _as_utc(execution.deadline_at).isoformat(),
+             "status_at_expiry": execution.status.value},
+        )
+        expired += 1
+    if expired:
+        db.flush()
+    return expired
+
+
 def promote_due_retries(
     db: Session,
     *,
@@ -1631,6 +1698,7 @@ def promote_due_retries(
             Execution.status == ExecutionStatus.retry_wait,
             Execution.next_retry_at.is_not(None),
             Execution.next_retry_at <= now,
+            (Execution.deadline_at.is_(None)) | (Execution.deadline_at > now),
         )
         .order_by(
             Execution.next_retry_at.asc(),
@@ -1780,8 +1848,19 @@ def recover_expired_execution_leases(
         if attempt is None:
             continue
 
-        error_code = "WORKER_LEASE_EXPIRED"
-        error_message = "Worker lease expired before attempt completion."
+        deadline_elapsed = (
+            execution.deadline_at is not None
+            and _as_utc(execution.deadline_at) <= now
+        )
+        error_code = (
+            "EXECUTION_DEADLINE_EXCEEDED" if deadline_elapsed
+            else "WORKER_LEASE_EXPIRED"
+        )
+        error_message = (
+            "The OS-owned execution deadline elapsed before attempt completion."
+            if deadline_elapsed
+            else "Worker lease expired before attempt completion."
+        )
 
         attempt.status = ExecutionAttemptStatus.abandoned
         attempt.finished_at = now
@@ -1806,7 +1885,10 @@ def recover_expired_execution_leases(
         execution.error_code = error_code
         execution.error_message = error_message
 
-        retry_scheduled = execution.attempt_count < execution.max_attempts
+        retry_scheduled = (
+            not deadline_elapsed
+            and execution.attempt_count < execution.max_attempts
+        )
 
         record_event(
             db,
@@ -1876,8 +1958,12 @@ def recover_expired_execution_leases(
                     "attempt_number": attempt.attempt_number,
                     "worker_id": attempt.worker_id,
                     "error_code": error_code,
-                    "retryable": True,
-                    "attempts_exhausted": True,
+                    "retryable": not deadline_elapsed,
+                    "attempts_exhausted": (
+                        not deadline_elapsed
+                        and execution.attempt_count >= execution.max_attempts
+                    ),
+                    "deadline_elapsed": deadline_elapsed,
                     "recovery_reason": "expired_worker_lease",
                 },
             )
