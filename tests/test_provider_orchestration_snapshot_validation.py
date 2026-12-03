@@ -191,3 +191,12 @@ def test_provider_orchestration_accepts_outcome_attribution_only_on_outcome_even
     assert validate_provider_orchestration_snapshot(
         snapshot, expected_session_id="sesn_parent",
     ) == snapshot
+
+
+def test_provider_orchestration_rejects_phase_identity_on_non_phase_event():
+    snapshot = valid_snapshot()
+    snapshot["phase_id"] = "phase_1"
+    with pytest.raises(ValueError, match="phase"):
+        validate_provider_orchestration_snapshot(
+            snapshot, expected_session_id="sesn_parent",
+        )

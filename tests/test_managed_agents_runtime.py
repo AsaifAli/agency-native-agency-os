@@ -2972,3 +2972,16 @@ def test_invalid_provider_processed_timestamp_is_omitted_from_snapshot():
         events, "sesn_parent", {},
     )[0]
     assert snapshot["processed_at"] is None
+
+
+def test_non_outcome_event_does_not_copy_provider_outcome_identity():
+    events = [{
+        "id": "sevt_thread",
+        "type": "session.thread_status_running",
+        "session_thread_id": "sthr_123",
+        "outcome_id": "outc_unrelated",
+    }]
+    snapshot = ManagedAgentsRuntime._provider_orchestration_snapshots(
+        events, "sesn_parent", {},
+    )[0]
+    assert snapshot["outcome_id"] is None
