@@ -1655,6 +1655,7 @@ def expire_due_queued_executions(db: Session, *, limit: int = 100) -> int:
             continue
         if execution.deadline_at is None or _as_utc(execution.deadline_at) > now:
             continue
+        status_at_expiry = execution.status.value
         execution.status = ExecutionStatus.failed
         execution.finished_at = now
         execution.updated_at = now
@@ -1667,7 +1668,7 @@ def expire_due_queued_executions(db: Session, *, limit: int = 100) -> int:
             db, execution.org_id, None, "execution.deadline_exceeded",
             "execution", execution.id, execution.workspace_id,
             {"deadline_at": _as_utc(execution.deadline_at).isoformat(),
-             "status_at_expiry": execution.status.value},
+             "status_at_expiry": status_at_expiry},
         )
         expired += 1
     if expired:
@@ -1935,7 +1936,10 @@ def recover_expired_execution_leases(
                     "error_code": error_code,
                     "retry_delay_seconds": delay_seconds,
                     "next_retry_at": execution.next_retry_at.isoformat(),
-                    "recovery_reason": "expired_worker_lease",
+                    "recovery_reason": (
+                        "execution_deadline_exceeded"
+                        if deadline_elapsed else "expired_worker_lease"
+                    ),
                 },
             )
         else:

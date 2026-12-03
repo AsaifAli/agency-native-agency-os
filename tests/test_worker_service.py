@@ -159,6 +159,7 @@ def test_claim_creates_attempt_and_audit_event(worker_context):
     assert claimed_execution.id == execution.id
     assert claimed_execution.status == ExecutionStatus.claimed
     assert claimed_execution.attempt_count == 1
+    assert claimed_execution.deadline_at is not None
 
     assert attempt.execution_id == execution.id
     assert attempt.attempt_number == 1
@@ -193,30 +194,19 @@ def test_claim_skips_execution_after_os_deadline(worker_context):
     execution = create_worker_execution(ctx)
     execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     ctx["db"].commit()
-
     assert claim_next_execution(ctx["db"], worker_id="deadline-worker") is None
 
 
+def test_claim_returns_none_when_no_execution_is_queued(worker_context):
     ctx = worker_context
     db = ctx["db"]
-
     execution = create_worker_execution(ctx)
     db.commit()
-
-    first_claim = claim_next_execution(
-        db,
-        worker_id="worker-test-1",
-    )
+    first_claim = claim_next_execution(db, worker_id="worker-test-1")
     assert first_claim is not None
     db.commit()
-
-    second_claim = claim_next_execution(
-        db,
-        worker_id="worker-test-2",
-    )
-
+    second_claim = claim_next_execution(db, worker_id="worker-test-2")
     assert second_claim is None
-
     db.refresh(execution)
     assert execution.status == ExecutionStatus.claimed
     assert execution.attempt_count == 1
@@ -499,14 +489,30 @@ def test_maintenance_fails_expired_queued_execution_and_audits(worker_context):
     ).count() == 1
 
 
+def test_expired_lease_after_execution_deadline_is_not_retried(worker_context):
+    ctx = worker_context
+    db = ctx["db"]
+    execution, attempt, _worker_id = start_running_attempt(ctx)
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    attempt.lease_expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
+
+    assert recover_expired_execution_leases(db, limit=10) == 1
+    db.commit()
+    db.refresh(execution)
+    db.refresh(attempt)
+    assert execution.status == ExecutionStatus.failed
+    assert execution.error_code == "EXECUTION_DEADLINE_EXCEEDED"
+    assert execution.next_retry_at is None
+    assert attempt.status == ExecutionAttemptStatus.abandoned
+
+
+def test_worker_cannot_start_another_workers_attempt(worker_context):
     ctx = worker_context
     execution, attempt = claim_for_lifecycle_test(ctx)
-
     with pytest.raises(WorkerOwnershipError):
         start_execution(
-            ctx["db"],
-            execution_id=execution.id,
-            attempt_id=attempt.id,
+            ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
             worker_id="different-worker",
         )
 
