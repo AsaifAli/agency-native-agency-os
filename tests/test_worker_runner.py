@@ -57,7 +57,6 @@ def test_run_maintenance_commits_separate_transactions(monkeypatch):
     queue = Mock(return_value=4)
 
     monkeypatch.setattr(runner, "expire_due_queued_executions", expire_queued)
-    monkeypatch.setattr(runner, "expire_due_queued_executions", expire_queued)
     monkeypatch.setattr(runner, "promote_due_retries", promote)
     monkeypatch.setattr(
         runner,
@@ -134,6 +133,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     monkeypatch.setattr(runner, "scoped_worker_workspace_session_factory", lambda capability, factory: factory)
     release_scope = Mock()
     monkeypatch.setattr(runner, "_release_maintenance_scope", release_scope)
+    monkeypatch.setattr(runner, "expire_due_queued_executions", expire_queued)
     monkeypatch.setattr(runner, "promote_due_retries", promote)
     monkeypatch.setattr(
         runner,
