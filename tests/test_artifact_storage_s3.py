@@ -332,5 +332,9 @@ def test_s3_inventory_rejects_repeated_pagination_markers():
             }
 
     storage = S3PrivateObjectStorage(client=RepeatingPages(), bucket="agency-evidence", prefix="private/red-team")
+    marker = f"private/red-team/{ORG}/{WORKSPACE}/"
     with pytest.raises(StorageIntegrityError, match="pagination is invalid"):
-        storage.list_private_versions(org_id=ORG, workspace_id=WORKSPACE, limit=10)
+        storage.list_private_versions_page(
+            org_id=ORG, workspace_id=WORKSPACE, limit=10,
+            key_marker=marker, version_marker="v1",
+        )
