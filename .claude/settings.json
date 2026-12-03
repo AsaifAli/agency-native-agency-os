@@ -3,14 +3,16 @@
     "claude-plugins-official": {
       "source": {
         "source": "github",
-        "repo": "anthropics/claude-plugins-official"
+        "repo": "anthropics/claude-plugins-official",
+        "ref": "e599fbcef8b361848e833ec5e3f5de10f450dac7"
       },
       "autoUpdate": false
     },
     "anthropic-agent-skills": {
       "source": {
         "source": "github",
-        "repo": "anthropics/skills"
+        "repo": "anthropics/skills",
+        "ref": "6e83444ffacecd38b93d1be8381967de84a427f6"
       },
       "autoUpdate": false
     }

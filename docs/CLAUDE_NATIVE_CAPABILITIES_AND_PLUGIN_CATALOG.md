@@ -15,7 +15,7 @@ The project-level `.claude/settings.json` registers only the two official Anthro
 | `anthropic-agent-skills` | `document-skills` | Official Excel, Word, PowerPoint and PDF skills |
 | `anthropic-agent-skills` | `claude-api` | Claude API, Managed Agents and SDK documentation |
 
-Marketplace auto-update is disabled in the project configuration so plugin changes are reviewed rather than silently changing the engineering workbench. Project settings register/enable plugins but do not install them automatically. `security-guidance` is deliberately disabled by default: its Stop/commit hooks transmit diffs and related source files to a model endpoint. Enable it only after approving that code-egress path and its credential configuration. On a trusted project checkout, install once:
+Both official marketplaces are pinned to reviewed Git commit SHAs and auto-update is disabled, so upstream changes do not silently alter the engineering workbench. Update those pins only through a reviewed change. Project settings register/enable plugins but do not install them automatically. `security-guidance` is deliberately disabled by default: its Stop/commit hooks transmit diffs and related source files to a model endpoint. Enable it only after approving that code-egress path and its credential configuration. On a trusted project checkout, install once:
 
 ```bash
 claude plugin marketplace add anthropics/claude-plugins-official
