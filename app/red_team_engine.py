@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from threading import Event
 from datetime import datetime, timezone
-import math
 import re
 import time
 from typing import Any, Callable, Mapping
@@ -265,7 +264,6 @@ def execute_assessment(
     if timeout_seconds is not None and (
         isinstance(timeout_seconds, bool)
         or not isinstance(timeout_seconds, (int, float))
-        or not math.isfinite(timeout_seconds)
         or not 1 <= timeout_seconds <= 900
     ):
         raise AuthorizationError("attempt timeout must be a finite value between 1 and 900 seconds")
