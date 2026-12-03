@@ -158,6 +158,8 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
     tools = [definitions[name] for name in tool_names]
 
     skills = manifest.get("skills", [])
+    if not isinstance(skills, list):
+        raise AgentProvisioningError("skills must be a list of pinned references.")
     try:
         validated = validate_runtime_config("claude_managed_agents", {"skills": skills})["skills"] if skills else []
     except ValueError as exc:
@@ -249,10 +251,18 @@ def provision_agent(
     if current is not None:
         if not isinstance(current, dict) or current.get("status") in {"create_pending", "update_pending", "manual_review"}:
             raise AgentProvisioningError("A previous provider write is ambiguous; reconcile it before retrying.")
-        if current.get("config_sha256") == digest and current.get("status") == "ready":
-            return {"key": key, "agent_id": current["agent_id"], "version": current["version"], "status": "unchanged"}
-        if existing_agent_id is None:
-            existing_agent_id = current.get("agent_id")
+        if current.get("status") == "ready":
+            mapped_id, mapped_version = current.get("agent_id"), current.get("version")
+            if (
+                not isinstance(mapped_id, str) or not _AGENT_ID_RE.fullmatch(mapped_id)
+                or isinstance(mapped_version, bool) or not isinstance(mapped_version, int)
+                or mapped_version < 1
+            ):
+                raise AgentProvisioningError("Provisioning journal is missing a valid provider Agent ID/version.")
+            if current.get("config_sha256") == digest:
+                return {"key": key, "agent_id": mapped_id, "version": mapped_version, "status": "unchanged"}
+            if existing_agent_id is None:
+                existing_agent_id = mapped_id
     if existing_agent_id is not None and not _AGENT_ID_RE.fullmatch(existing_agent_id):
         raise AgentProvisioningError("existing_agent_id is invalid.")
     if existing_agent_id:
