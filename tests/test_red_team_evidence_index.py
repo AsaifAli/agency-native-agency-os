@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint
 
 from app.red_team_models import RedTeamEvidenceObject
 
@@ -117,6 +117,12 @@ def test_orphan_candidate_model_is_workspace_scoped_and_never_authorizes_deletio
         constraint.name == "uq_red_team_evidence_orphan_exact_version"
         for constraint in table.constraints
     )
+    workspace_scope = next(
+        constraint for constraint in table.constraints
+        if isinstance(constraint, ForeignKeyConstraint)
+        and constraint.name == "fk_red_team_evidence_orphan_workspace_scope"
+    )
+    assert list(workspace_scope.column_keys) == ["org_id", "workspace_id"]
     status_check = next(
         constraint for constraint in table.constraints
         if isinstance(constraint, CheckConstraint)
