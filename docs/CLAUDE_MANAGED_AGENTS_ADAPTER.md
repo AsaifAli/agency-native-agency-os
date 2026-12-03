@@ -70,7 +70,15 @@ Optional controls:
 
 The provider Agent and Environment can be created through the founder-invoked utilities `scripts/provision_claude_agents.py` and `scripts/provision_claude_environment.py`. Both are dry-run by default, write private mode-0600 journals, and stop on ambiguous outcomes. They have not been run against an Anthropic account; provider responses and actual sandbox isolation still require integration verification. Provider-side configuration must be reviewed and approved before setting the enable flag. Native research additionally requires `CLAUDE_MANAGED_NATIVE_RESEARCH_ENABLED=true`, a comma-separated `CLAUDE_MANAGED_NATIVE_RESEARCH_ALLOWED_DOMAINS` allowlist (1–64 bare hostnames), and an environment `allowed_hosts` list that matches those domains exactly. Set `native_research: true` only in the versioned runtime config of reviewed research agents; the runtime rejects commercial, confidential and regulated data.
 
-For an Agent that will use OS tools, configure only the exact custom-tool definitions produced by `managed_agent_custom_tool_definitions()`. The adapter compares provider-side names, descriptions and JSON schemas to the code-owned registry on every attempt. A mismatch blocks execution. Do not add built-in toolsets, MCP servers, skills or multiagent settings.
+Provider Agent configuration is deliberately narrow:
+
+- **OS custom tools:** configure only the exact no-approval custom-tool definitions produced by `managed_agent_custom_tool_definitions()`. The adapter compares provider-side names, descriptions and JSON schemas on every attempt. A mismatch blocks execution.
+- **Skills:** attach only immutable, version-pinned references in the OS AgentVersion. Custom Skills must match the reviewed OS catalog digest and public/synthetic-only policy. The only built-in toolset permitted for Skills is the read-only `read` capability with every other tool disabled.
+- **Multiagent:** use only the resolved, version-pinned predefined roster. Inline agents must be disabled. Child Agents are read-only specialists with no OS tools, MCP servers or nested delegation. Provider workflow and child events are correlated to the parent OS execution and persisted to audit.
+- **Native web research:** `web_search` and `web_fetch` are per-session overrides, not persistent base-Agent tools. They require explicit version opt-in, public/synthetic data and an exact deployment/domain egress allowlist.
+- **MCP:** provider Agent MCP servers remain disabled. Claude Code/Cowork use the separate OS MCP gateway; do not enable the Vault-backed provider-MCP compatibility path alongside it.
+
+Any unrecognized provider tool, toolset, Skill, MCP server or delegation setting fails closed.
 
 Provision a founder-approved machine identity for the agent in the intended workspace. For public research capture, the required scopes are `sessions:create`, `tools:invoke` and `tool:revenue.lead.research.capture`, with `public` as the only allowed data class. Never copy the machine credential into a prompt; the worker resolves the active identity from OS state.
 
