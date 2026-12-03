@@ -8,6 +8,7 @@ turn reaches end_turn.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -34,6 +35,34 @@ from app.integrations.runtime import (
 )
 from app.policy import assert_managed_agents_eligible
 from app.tool_registry import get_tool_by_provider_name, managed_agent_custom_tool_definitions
+
+
+_NATIVE_RESEARCH_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+)
+
+
+def _parse_native_research_domains(raw_domains: object) -> list[str]:
+    """Parse a strict, bounded hostname allowlist for provider-side web tools."""
+    if not isinstance(raw_domains, str):
+        raise RuntimeNotConfiguredError("Claude native research requires a domain allowlist.")
+    domains = [item.strip().lower() for item in raw_domains.split(",") if item.strip()]
+    if not 1 <= len(domains) <= 64 or len(domains) != len(set(domains)):
+        raise RuntimeNotConfiguredError("Claude native research requires 1 to 64 unique domains.")
+    for domain in domains:
+        if (
+            not _NATIVE_RESEARCH_DOMAIN.fullmatch(domain)
+            or domain.endswith((".localhost", ".local", ".internal", ".localdomain", ".invalid"))
+            or domain in {"localhost"}
+        ):
+            raise RuntimeNotConfiguredError("Claude native research domain allowlist contains an invalid hostname.")
+        try:
+            ipaddress.ip_address(domain)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeNotConfiguredError("IP addresses are not permitted in the Claude research domain allowlist.")
+    return domains
 
 
 class ManagedAgentsRuntime(AgentRuntime):
@@ -88,7 +117,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "Claude Managed Agents returned an invalid response."
             ) from exc
 
-    def _validate_provider_environment(self, client: httpx.Client) -> None:
+    def _validate_provider_environment(
+        self, client: httpx.Client, request: ExecutionRequest | None = None
+    ) -> None:
         """Fail closed unless the configured cloud sandbox has an exact egress allowlist."""
         environment = self._request(
             client, "GET", f"/v1/environments/{self.config.claude_managed_environment_id}"
@@ -138,6 +169,8 @@ class ManagedAgentsRuntime(AgentRuntime):
             if not isinstance(host, str) or not host:
                 raise RuntimeNotConfiguredError("Claude MCP requires a valid public service hostname.")
             expected_hosts.add(host.lower())
+        if request is not None and (request.runtime_config or {}).get("native_research") is True:
+            expected_hosts.update(self._native_research_domains(request))
 
         if {host.lower() for host in allowed_hosts} != expected_hosts:
             raise RuntimeNotConfiguredError(
@@ -374,7 +407,39 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "The provider credential was archived but OS archival state could not be persisted."
             ) from exc
 
-    def _mcp_agent_override(self, enabled_tools: dict, mcp_url: str) -> dict:
+    def _native_research_domains(self, request: ExecutionRequest) -> list[str]:
+        runtime_config = request.runtime_config or {}
+        if not isinstance(runtime_config, dict) or runtime_config.get("native_research") is not True:
+            return []
+        if getattr(self.config, "claude_managed_native_research_enabled", False) is not True:
+            raise RuntimeNotConfiguredError("Claude native research is not enabled by the deployment policy.")
+        data_class = getattr(request.data_class, "value", request.data_class)
+        if data_class not in {"public", "synthetic"}:
+            raise RuntimeNotConfiguredError("Claude native research is restricted to public or synthetic data.")
+        return _parse_native_research_domains(
+            getattr(self.config, "claude_managed_native_research_allowed_domains", "")
+        )
+
+    def _native_research_toolset(self, request: ExecutionRequest) -> dict | None:
+        domains = self._native_research_domains(request)
+        if not domains:
+            return None
+        max_content_tokens = getattr(self.config, "claude_managed_web_fetch_max_content_tokens", 20000)
+        if isinstance(max_content_tokens, bool) or not isinstance(max_content_tokens, int) or not 1000 <= max_content_tokens <= 50000:
+            raise RuntimeNotConfiguredError("Claude web-fetch content limit is outside the permitted range.")
+        return {
+            "type": "agent_toolset_20260401",
+            "default_config": {"enabled": False},
+            "configs": [
+                {"type": "web_search", "name": "web_search", "enabled": True, "allowed_domains": domains},
+                {"type": "web_fetch", "name": "web_fetch", "enabled": True, "allowed_domains": domains,
+                 "max_content_tokens": max_content_tokens},
+            ],
+        }
+
+    def _mcp_agent_override(
+        self, enabled_tools: dict, mcp_url: str | None, request: ExecutionRequest | None = None
+    ) -> dict:
         custom_tools = [
             tool for tool in managed_agent_custom_tool_definitions()
             if tool.get("name") in enabled_tools
@@ -384,7 +449,11 @@ class ManagedAgentsRuntime(AgentRuntime):
             for key in self.config.claude_managed_mcp_enabled_tool_keys.split(",")
             if key.strip()
         )
-        mcp_toolset = {
+        tools = list(custom_tools)
+        mcp_servers = []
+        if mcp_url is not None:
+            mcp_servers = [{"type": "url", "name": "agency_os", "url": mcp_url}]
+            mcp_toolset = {
             "type": "mcp_toolset",
             "mcp_server_name": "agency_os",
             "default_config": {
@@ -400,11 +469,16 @@ class ManagedAgentsRuntime(AgentRuntime):
                 for key in configured_keys
             ],
         }
+            tools.append(mcp_toolset)
+        if request is not None:
+            native_toolset = self._native_research_toolset(request)
+            if native_toolset is not None:
+                tools.append(native_toolset)
         return {
             "type": "agent_with_overrides",
             "id": self.config.claude_managed_agent_id,
-            "mcp_servers": [{"type": "url", "name": "agency_os", "url": mcp_url}],
-            "tools": [*custom_tools, mcp_toolset],
+            "mcp_servers": mcp_servers,
+            "tools": tools,
         }
 
     def _task_prompt(self, request: ExecutionRequest) -> str:
@@ -907,13 +981,25 @@ class ManagedAgentsRuntime(AgentRuntime):
             # adjustments during provider polling cannot extend this budget.
             shared_deadline = self.clock() + remaining_seconds
 
+        runtime_config = request.runtime_config or {}
+        if not isinstance(runtime_config, dict) or set(runtime_config) - {"timeout_seconds", "native_research"}:
+            raise RuntimeNotConfiguredError("The versioned Managed Agents runtime configuration is invalid.")
+        native_research = runtime_config.get("native_research", False)
+        if not isinstance(native_research, bool):
+            raise RuntimeNotConfiguredError("The native_research runtime setting must be boolean.")
+        timeout_seconds = runtime_config.get("timeout_seconds", self.config.claude_managed_timeout_seconds)
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int) or not 30 <= timeout_seconds <= 3600:
+            raise RuntimeNotConfiguredError("The versioned Managed Agents timeout is outside the permitted range.")
+        if native_research:
+            self._native_research_toolset(request)
+
         with self.client_factory() as client:
             # Validate the provider Agent on every attempt, including recovery of a
             # persisted session. Provider-side configuration can change between retries.
             enabled_tools = self._validate_provider_agent(client, request)
             # Validate the sandbox on every attempt, including retries: provider-side
             # environment configuration may have changed since the last session.
-            self._validate_provider_environment(client)
+            self._validate_provider_environment(client, request)
             resuming_existing_session = bool(request.external_run_id)
             session_id = request.external_run_id
             mcp_state: dict | None = None
@@ -1050,8 +1136,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                 body = {
                     # The Agent may expose only exact custom tools from the OS registry.
                     "agent": (
-                        self._mcp_agent_override(enabled_tools, mcp_url)
-                        if mcp_state is not None
+                        self._mcp_agent_override(enabled_tools, mcp_url, request)
+                        if mcp_state is not None or native_research
                         else self.config.claude_managed_agent_id
                     ),
                     "environment_id": self.config.claude_managed_environment_id,
@@ -1244,22 +1330,6 @@ class ManagedAgentsRuntime(AgentRuntime):
                             raise RuntimeManualReviewRequired("No durable resume-event persistence callback is available.")
                         request.persist_resume_event(resume_token, sent_events[0]["id"])
 
-            runtime_config = request.runtime_config or {}
-            if not isinstance(runtime_config, dict) or set(runtime_config) - {"timeout_seconds"}:
-                raise RuntimeNotConfiguredError(
-                    "The versioned Managed Agents runtime configuration is invalid."
-                )
-            timeout_seconds = runtime_config.get(
-                "timeout_seconds", self.config.claude_managed_timeout_seconds,
-            )
-            if (
-                isinstance(timeout_seconds, bool)
-                or not isinstance(timeout_seconds, int)
-                or not 30 <= timeout_seconds <= 3600
-            ):
-                raise RuntimeNotConfiguredError(
-                    "The versioned Managed Agents timeout is outside the permitted range."
-                )
             deadline = self.clock() + timeout_seconds
             if shared_deadline is not None:
                 deadline = min(deadline, shared_deadline)

@@ -32,6 +32,9 @@ def config(**overrides):
         "claude_managed_timeout_seconds": 60,
         "claude_managed_poll_interval_seconds": 0.2,
         "anthropic_request_timeout_seconds": 5,
+        "claude_managed_native_research_enabled": False,
+        "claude_managed_native_research_allowed_domains": "",
+        "claude_managed_web_fetch_max_content_tokens": 20000,
         "claude_managed_mcp_enabled": False,
         "claude_managed_mcp_public_base_url": "",
         "claude_managed_mcp_vault_id": "",
@@ -2074,3 +2077,67 @@ def test_managed_agents_discards_tool_result_when_callback_finishes_after_deadli
         runtime.start(req)
 
     assert posted == []
+
+
+
+def test_native_research_override_enables_only_domain_scoped_web_tools():
+    runtime = ManagedAgentsRuntime(config(
+        claude_managed_native_research_enabled=True,
+        claude_managed_native_research_allowed_domains="arxiv.org,docs.python.org",
+        claude_managed_web_fetch_max_content_tokens=12000,
+    ))
+    override = runtime._mcp_agent_override(
+        {},
+        None,
+        request(data_class=DataClass.public, runtime_config={"native_research": True}),
+    )
+    assert override["mcp_servers"] == []
+    assert len(override["tools"]) == 1
+    toolset = override["tools"][0]
+    assert toolset == {
+        "type": "agent_toolset_20260401",
+        "default_config": {"enabled": False},
+        "configs": [
+            {"type": "web_search", "name": "web_search", "enabled": True,
+             "allowed_domains": ["arxiv.org", "docs.python.org"]},
+            {"type": "web_fetch", "name": "web_fetch", "enabled": True,
+             "allowed_domains": ["arxiv.org", "docs.python.org"],
+             "max_content_tokens": 12000},
+        ],
+    }
+
+
+def test_native_research_is_denied_when_deployment_feature_flag_is_off():
+    runtime = ManagedAgentsRuntime(config())
+    with pytest.raises(RuntimeNotConfiguredError, match="not enabled"):
+        runtime._native_research_toolset(
+            request(data_class=DataClass.public, runtime_config={"native_research": True})
+        )
+
+
+@pytest.mark.parametrize("data_class", [DataClass.commercial, DataClass.confidential, DataClass.regulated])
+def test_native_research_rejects_non_public_and_non_synthetic_data(data_class):
+    runtime = ManagedAgentsRuntime(config(
+        claude_managed_native_research_enabled=True,
+        claude_managed_native_research_allowed_domains="example.com",
+    ))
+    with pytest.raises(RuntimeNotConfiguredError, match="public or synthetic"):
+        runtime._native_research_toolset(
+            request(data_class=data_class, runtime_config={"native_research": True})
+        )
+
+
+@pytest.mark.parametrize("domains", [
+    "", "example.com,example.com", "https://example.com", "127.0.0.1",
+    "localhost", "example.com:443", "*.example.com", "example.com/path",
+    "example.com,internal.local",
+])
+def test_native_research_rejects_invalid_domain_allowlists(domains):
+    runtime = ManagedAgentsRuntime(config(
+        claude_managed_native_research_enabled=True,
+        claude_managed_native_research_allowed_domains=domains,
+    ))
+    with pytest.raises(RuntimeNotConfiguredError):
+        runtime._native_research_toolset(
+            request(data_class=DataClass.public, runtime_config={"native_research": True})
+        )

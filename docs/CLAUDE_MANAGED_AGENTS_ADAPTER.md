@@ -49,7 +49,7 @@ Every invocation is re-authorized by the OS:
 
 The provider receives only the tool result or a generic error. Raw exceptions, credentials and internal authorization details are not returned to the model. A tool that requires an approval adapter is not exposed to Managed Agents.
 
-The initial adapter intentionally disables native provider tools, MCP servers, skills and multiagent workflows. This is a safe baseline, not the target capability ceiling. See `docs/CLAUDE_DELEGATION_AND_OS_CONTROL_BOUNDARY.md` for the phased plan to enable Claude predefined specialists, subagents, dynamic workflows, skills and MCP while preserving OS-owned tasks, permissions, budgets, approvals and audit. Do not enable provider-side child execution until child-thread correlation, per-child budgets, cancellation and reconciliation are implemented and tested.
+The base provider Agent remains limited to exact OS-registered custom tools. Native web research is an optional per-session override: it can enable only `web_search` and `web_fetch`, with every other built-in tool disabled, a required explicit domain allowlist, and public/synthetic data only. MCP servers, provider skills and multiagent workflows remain disabled in this initial integration. This is a safe incremental capability, not the target capability ceiling. See `docs/CLAUDE_DELEGATION_AND_OS_CONTROL_BOUNDARY.md` for the phased plan to enable Claude predefined specialists, subagents, dynamic workflows, skills and MCP while preserving OS-owned tasks, permissions, budgets, approvals and audit. Do not enable provider-side child execution until child-thread correlation, per-child budgets, cancellation and reconciliation are implemented and tested.
 
 The worker uses the OS database identity directly; it does not place a machine token or provider secret in prompts or provider event content. Prompts are not the security boundary. Explicit policy denials return a generic tool error to the agent; unexpected gateway/database failures propagate to the worker retry path instead of being presented as a successful tool response.
 
@@ -68,7 +68,7 @@ Optional controls:
 - `CLAUDE_MANAGED_TIMEOUT_SECONDS=900`
 - `CLAUDE_MANAGED_POLL_INTERVAL_SECONDS=2`
 
-The Agent and Environment must already exist. The current implementation has no live provider provisioning workflow. Provider-side configuration must be reviewed and approved before setting the enable flag.
+The Agent and Environment must already exist. The current implementation has no live provider provisioning workflow. Provider-side configuration must be reviewed and approved before setting the enable flag. Native research additionally requires `CLAUDE_MANAGED_NATIVE_RESEARCH_ENABLED=true`, a comma-separated `CLAUDE_MANAGED_NATIVE_RESEARCH_ALLOWED_DOMAINS` allowlist (1–64 bare hostnames), and an environment `allowed_hosts` list that matches those domains exactly. Set `native_research: true` only in the versioned runtime config of reviewed research agents; the runtime rejects commercial, confidential and regulated data.
 
 For an Agent that will use OS tools, configure only the exact custom-tool definitions produced by `managed_agent_custom_tool_definitions()`. The adapter compares provider-side names, descriptions and JSON schemas to the code-owned registry on every attempt. A mismatch blocks execution. Do not add built-in toolsets, MCP servers, skills or multiagent settings.
 

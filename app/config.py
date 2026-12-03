@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     claude_managed_timeout_seconds: int = Field(default=900, ge=30, le=3600)
     claude_managed_poll_interval_seconds: float = Field(default=2.0, ge=0.2, le=30)
     anthropic_request_timeout_seconds: float = Field(default=20.0, ge=1, le=120)
+    # Native Claude web research is a per-agent opt-in, restricted to explicit domains.
+    claude_managed_native_research_enabled: bool = False
+    claude_managed_native_research_allowed_domains: str = ""
+    claude_managed_web_fetch_max_content_tokens: int = Field(default=20000, ge=1000, le=50000)
 
     # Generic Agency MCP transport for founder-provisioned Code/Cowork/service
     # identities. It does not require an Anthropic Vault.

@@ -22,7 +22,7 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         return {}
     if not isinstance(runtime_config, dict):
         raise ValueError("runtime_config must be an object")
-    unknown = set(runtime_config) - {"timeout_seconds"}
+    unknown = set(runtime_config) - {"timeout_seconds", "native_research"}
     if unknown:
         raise ValueError("runtime_config contains unsupported keys")
     if "timeout_seconds" in runtime_config:
@@ -34,6 +34,11 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
             or not 30 <= timeout <= 3600
         ):
             raise ValueError("timeout_seconds must be an integer from 30 to 3600 for Managed Agents")
+    if "native_research" in runtime_config and (
+        runtime != "claude_managed_agents"
+        or not isinstance(runtime_config["native_research"], bool)
+    ):
+        raise ValueError("native_research must be a boolean for Claude Managed Agents")
     return dict(runtime_config)
 
 
