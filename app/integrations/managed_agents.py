@@ -175,6 +175,21 @@ class ManagedAgentsRuntime(AgentRuntime):
                 session_id = session.get("id")
                 agent = session.get("agent")
                 metadata = session.get("metadata")
+                created_at = session.get("created_at")
+                if not isinstance(created_at, str):
+                    continue
+                try:
+                    created_at_utc = datetime.fromisoformat(
+                        created_at.replace("Z", "+00:00")
+                    )
+                except ValueError:
+                    continue
+                if (
+                    created_at_utc.tzinfo is None
+                    or created_at_utc.utcoffset() is None
+                    or created_at_utc.astimezone(timezone.utc) < created_after.astimezone(timezone.utc)
+                ):
+                    continue
                 if (
                     not isinstance(session_id, str)
                     or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None
@@ -1806,7 +1821,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     if mcp_state is not None:
                         cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
                     raise
-                create_started_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+                create_started_at = datetime.now(timezone.utc) - timedelta(seconds=30)
                 self._assert_request_live(
                     request, check_control=False, check_lease=False,
                 )
