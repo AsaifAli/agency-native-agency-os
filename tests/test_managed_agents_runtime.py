@@ -2281,3 +2281,38 @@ def test_provider_agent_rejects_unconfigured_or_drifted_skill():
     with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(RuntimeNotConfiguredError, match="Skills differ"):
             runtime._validate_provider_agent(client, request())
+
+
+
+def test_managed_agents_uses_versioned_per_agent_provider_id():
+    posted = []
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_specialist_01":
+            return httpx.Response(200, json={
+                "id": "agent_specialist_01", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            posted.append(json.loads(req.content))
+            return httpx.Response(200, json={"id": "sesn_specialist"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_specialist":
+            return httpx.Response(200, json={"id": "sesn_specialist", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_specialist/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Specialist done."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    result = runtime.start(request(runtime_config={"provider_agent_id": "agent_specialist_01"}))
+    assert result.status == "succeeded"
+    assert posted[0]["agent"] == "agent_specialist_01"

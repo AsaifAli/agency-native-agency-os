@@ -15,6 +15,7 @@ _ANTHROPIC_SKILLS = {"docx", "pdf", "pptx", "xlsx"}
 _SKILL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _CUSTOM_SKILL_ID_RE = re.compile(r"^skill_[A-Za-z0-9]{10,60}$")
 _CUSTOM_SKILL_VERSION_RE = re.compile(r"^skver_[A-Za-z0-9]{10,60}$")
+_PROVIDER_AGENT_ID_RE = re.compile(r"^agent_[A-Za-z0-9_-]{1,60}$")
 
 
 class AgentVersionConflict(ValueError):
@@ -30,9 +31,15 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         return {}
     if not isinstance(runtime_config, dict):
         raise ValueError("runtime_config must be an object")
-    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills"}
+    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills", "provider_agent_id"}
     if unknown:
         raise ValueError("runtime_config contains unsupported keys")
+    if "provider_agent_id" in runtime_config and (
+        runtime != "claude_managed_agents"
+        or not isinstance(runtime_config["provider_agent_id"], str)
+        or not _PROVIDER_AGENT_ID_RE.fullmatch(runtime_config["provider_agent_id"])
+    ):
+        raise ValueError("provider_agent_id must be a valid Claude Managed Agent ID")
     if "timeout_seconds" in runtime_config:
         timeout = runtime_config["timeout_seconds"]
         if (

@@ -147,3 +147,16 @@ def test_custom_skills_require_public_or_synthetic_agent_data():
                 "catalog_name": skill["name"], "content_sha256": skill["content_sha256"],
             }]},
         )
+
+
+
+@pytest.mark.parametrize("provider_id", ["agent", "agent spaces", "agent/escape", "", None])
+def test_managed_agents_rejects_invalid_per_agent_provider_id(provider_id):
+    with pytest.raises(ValueError, match="provider_agent_id"):
+        validate_runtime_config("claude_managed_agents", {"provider_agent_id": provider_id})
+
+
+def test_managed_agents_accepts_per_agent_provider_id():
+    assert validate_runtime_config("claude_managed_agents", {
+        "provider_agent_id": "agent_specialist_01",
+    }) == {"provider_agent_id": "agent_specialist_01"}

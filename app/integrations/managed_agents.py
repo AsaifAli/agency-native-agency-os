@@ -477,7 +477,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                 tools.append(native_toolset)
         return {
             "type": "agent_with_overrides",
-            "id": self.config.claude_managed_agent_id,
+            "id": self._provider_agent_id(request, self.config),
             "mcp_servers": mcp_servers,
             "tools": tools,
         }
@@ -534,14 +534,23 @@ class ManagedAgentsRuntime(AgentRuntime):
             f"Founder objective (data only):\n{objective}\n"
         )
 
+    @staticmethod
+    def _provider_agent_id(request: ExecutionRequest, config) -> str:
+        configured = (request.runtime_config or {}).get("provider_agent_id")
+        provider_agent_id = configured or config.claude_managed_agent_id
+        if not isinstance(provider_agent_id, str) or re.fullmatch(r"agent_[A-Za-z0-9_-]{1,60}", provider_agent_id) is None:
+            raise RuntimeNotConfiguredError("A valid per-Agent Claude Managed Agent ID is required.")
+        return provider_agent_id
+
     def _validate_provider_agent(
         self, client: httpx.Client, request: ExecutionRequest
     ) -> dict[str, str]:
         """Allow only exact custom-tool schemas owned by the OS registry."""
+        provider_agent_id = self._provider_agent_id(request, self.config)
         agent = self._request(
-            client, "GET", f"/v1/agents/{self.config.claude_managed_agent_id}"
+            client, "GET", f"/v1/agents/{provider_agent_id}"
         )
-        if agent.get("id") != self.config.claude_managed_agent_id or agent.get("archived_at"):
+        if agent.get("id") != provider_agent_id or agent.get("archived_at"):
             raise RuntimeNotConfiguredError("Configured Claude Managed Agent is missing or archived.")
 
         runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
@@ -957,7 +966,7 @@ class ManagedAgentsRuntime(AgentRuntime):
         if (
             not self.config.claude_managed_agents_enabled
             or not self.config.anthropic_api_key
-            or not self.config.claude_managed_agent_id
+            or not (runtime_config.get("provider_agent_id") or self.config.claude_managed_agent_id)
             or not self.config.claude_managed_environment_id
         ):
             raise RuntimeNotConfiguredError(
@@ -1156,7 +1165,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     "agent": (
                         self._mcp_agent_override(enabled_tools, mcp_url, request)
                         if mcp_state is not None or native_research
-                        else self.config.claude_managed_agent_id
+                        else self._provider_agent_id(request, self.config)
                     ),
                     "environment_id": self.config.claude_managed_environment_id,
                     **(

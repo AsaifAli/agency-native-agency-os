@@ -106,3 +106,8 @@ Custom skill bundles are uploaded to the Anthropic Skills API during controlled 
 ### Controlled custom Skill synchronization
 
 Use `python -m scripts.sync_claude_skills --skills claude-runtime-engineering,market-research-briefing` to validate selected catalog assets without network access. Add `--apply` only during a founder-approved provisioning window with `ANTHROPIC_API_KEY` supplied through the environment. The default mapping is stored outside the repository at `~/.config/agency-os/claude-skills.json`; it contains provider IDs and version references, not credentials. The sync journal writes a pending state before each provider mutation and refuses to repeat an ambiguous create/version request. Resolve such entries against the Anthropic workspace before retrying. Never commit the mapping file.
+
+
+## Per-Agent provider binding
+
+Each immutable Agent version may pin its own `runtime_config.provider_agent_id`. The worker uses that provider Agent instead of the legacy deployment-wide default, and the adapter inspects its exact tools, Skills, MCP and multiagent settings before every attempt. This supports separately provisioned Chief of Staff and department specialist configurations without creating provider Agents in the execution hot path. The deployment-wide `CLAUDE_MANAGED_AGENT_ID` remains a compatibility fallback only; new Agent versions should pin their provider ID explicitly. Provider IDs are identifiers, not credentials, and must be provisioned in the configured Anthropic workspace.
