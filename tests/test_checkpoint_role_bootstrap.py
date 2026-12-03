@@ -27,8 +27,8 @@ def test_checkpoint_worker_role_is_separate_and_has_no_runtime_grants():
     assert "NOBYPASSRLS" in test_init
     assert "NOINHERIT" in test_init
 
-    ordinary_worker = compose.split("  worker:\\n", 1)[1].split("  checkpoint-worker:", 1)[0]
-    checkpoint_worker = compose.split("  checkpoint-worker:", 1)[1].split("\\nvolumes:", 1)[0]
+    ordinary_worker = compose.split("  worker:\n", 1)[1].split("  checkpoint-worker:", 1)[0]
+    checkpoint_worker = compose.split("  checkpoint-worker:", 1)[1].split("\nvolumes:", 1)[0]
     assert "agency_os_checkpoint_worker" not in ordinary_worker
     assert "agency_os_checkpoint_worker" in checkpoint_worker
     assert 'profiles: ["checkpoint"]' in checkpoint_worker
