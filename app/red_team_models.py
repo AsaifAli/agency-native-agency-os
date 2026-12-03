@@ -470,10 +470,6 @@ class RedTeamEvidenceOrphanCandidate(Base):
             ondelete="RESTRICT",
             name="fk_red_team_evidence_orphan_workspace_scope",
         ),
-        ForeignKeyConstraint(
-            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
-            ondelete="RESTRICT", name="fk_red_team_evidence_orphan_workspace_scope",
-        ),
         CheckConstraint(
             "status IN ('discovered','manual_review','resolved')",
             name="ck_red_team_evidence_orphan_candidate_status",
