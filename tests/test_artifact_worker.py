@@ -164,6 +164,7 @@ def test_postgres_artifact_repository_uses_exact_event_attempt_for_scan_completi
     db = _CompletionDB()
     context = SimpleNamespace(
         outbox_event_id="event-1", attempts=4,
+        object_version="version-7", sha256="a" * 64, byte_size=128,
     )
     repository = PostgresArtifactLifecycleRepository(lambda: db)
     evidence = {
@@ -189,7 +190,10 @@ def test_postgres_artifact_repository_rejects_stale_scan_completion():
     )
 
     db = _CompletionDB(value=False)
-    context = SimpleNamespace(outbox_event_id="event-1", attempts=4)
+    context = SimpleNamespace(
+        outbox_event_id="event-1", attempts=4,
+        object_version="version-7", sha256="a" * 64, byte_size=128,
+    )
     repository = PostgresArtifactLifecycleRepository(lambda: db)
     evidence = {
         "status": "clean", "scanner": "scanner", "version": "1.0",
