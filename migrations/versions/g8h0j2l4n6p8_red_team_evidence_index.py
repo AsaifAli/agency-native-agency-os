@@ -132,9 +132,9 @@ def upgrade() -> None:
                 LOOP
                     parts := regexp_match(
                         evidence_reference,
-                        '^evidence://([0-9a-f-]{36})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,9})$'
+                        '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
                     );
-                    IF parts IS NULL THEN
+                    IF parts IS NULL OR parts[4]::integer > 65536 THEN
                         RAISE EXCEPTION 'invalid exact Red Team evidence reference'
                             USING ERRCODE = '22023';
                     END IF;
