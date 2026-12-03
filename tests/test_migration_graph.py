@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -552,3 +553,21 @@ def test_red_team_evidence_scope_digest_repair_precedes_worker_scope_read_rpc():
     assert scope_rpc.down_revision == "m5n7p9q1r3t5"
     assert _is_ancestor(script, "m5n7p9q1r3t5", "n7p9r1t3v5x7")
     assert script.get_heads() == ["c3e7a9b1d5f2"]
+
+
+def test_migration_revision_ids_are_unique():
+    seen = {}
+    revision_pattern = re.compile(
+        r"(?m)^revision(?:\\s*:\\s*[^=]+)?\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]"
+    )
+    for migration_path in sorted(Path("migrations/versions").glob("*.py")):
+        source = migration_path.read_text(encoding="utf-8")
+        match = revision_pattern.search(source)
+        if match is None:
+            continue
+        revision_id = match.group(1)
+        assert revision_id not in seen, (
+            f"Duplicate Alembic revision {revision_id}: "
+            f"{seen.get(revision_id)} and {migration_path.name}"
+        )
+        seen[revision_id] = migration_path.name
