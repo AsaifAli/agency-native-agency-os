@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    String, DateTime, Integer, ForeignKey, ForeignKeyConstraint, Text, JSON,
+    String, DateTime, Integer, Boolean, ForeignKey, ForeignKeyConstraint, Text, JSON,
     UniqueConstraint, Index, CheckConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -360,3 +360,86 @@ class RedTeamReleaseDecision(Base):
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     decided_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+
+class RedTeamEvidenceObject(Base):
+    """Durable index of an exact private evidence object version.
+
+    The database trigger creates rows only when a fenced worker completion
+    commits evidence references. A NULL retention deadline means retain until
+    an explicit policy is configured; legal holds always override expiry.
+    """
+
+    __tablename__ = "red_team_evidence_objects"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "reference",
+            name="uq_red_team_evidence_reference",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            [
+                "red_team_assessments.org_id",
+                "red_team_assessments.workspace_id",
+                "red_team_assessments.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_red_team_evidence_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id", "attempt_id"],
+            [
+                "red_team_scenario_attempts.org_id",
+                "red_team_scenario_attempts.workspace_id",
+                "red_team_scenario_attempts.assessment_id",
+                "red_team_scenario_attempts.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_red_team_evidence_attempt_scope",
+        ),
+        CheckConstraint(
+            "status IN ('verified','missing','delete_pending','deleted','orphaned')",
+            name="ck_red_team_evidence_status",
+        ),
+        CheckConstraint("length(artifact_id) = 36", name="ck_red_team_evidence_artifact_id_length"),
+        CheckConstraint(
+            "length(object_version_token) BETWEEN 1 AND 342",
+            name="ck_red_team_evidence_version_token_length",
+        ),
+        CheckConstraint("length(sha256) = 64", name="ck_red_team_evidence_sha256_length"),
+        CheckConstraint("byte_size > 0", name="ck_red_team_evidence_byte_size_positive"),
+        CheckConstraint(
+            "retention_until IS NULL OR retention_until > created_at",
+            name="ck_red_team_evidence_retention_after_creation",
+        ),
+        Index(
+            "ix_red_team_evidence_scope_status_retention",
+            "org_id", "workspace_id", "status", "retention_until",
+        ),
+        Index(
+            "ix_red_team_evidence_assessment_attempt",
+            "org_id", "workspace_id", "assessment_id", "attempt_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    object_version_token: Mapped[str] = mapped_column(String(342), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    reference: Mapped[str] = mapped_column(String(512), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="verified")
+    retention_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    legal_hold: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False,
+    )
+    last_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
