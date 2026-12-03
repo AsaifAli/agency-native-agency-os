@@ -124,6 +124,7 @@ services:
     restart: on-failure:5
     stop_grace_period: 45s
     depends_on:
+      postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
