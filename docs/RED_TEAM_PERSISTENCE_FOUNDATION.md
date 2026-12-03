@@ -1,52 +1,65 @@
-# Red Team persistence foundation
+# Red Team persistence and release-governance foundation
 
-## What is present
+## Current status
 
-The schema introduces seven tenant-scoped tables:
+The Red Team backend is implemented as a bounded, synthetic/public-data capability with workspace-scoped persistence and founder-controlled clearance. It is **not** a live client-scanning service and is **not** connected to a production deployment adapter. No production scan, deployment, compliance certification or client-data assessment is authorized by this foundation.
 
-- `red_team_assessments`: the approved assessment boundary, project/asset reference, target commit, restricted environment/data class, pack version, exact scenario IDs, expiry and lifecycle.
-- `red_team_scenario_attempts`: one durable row per numbered attempt, scoped to its parent assessment. A uniqueness constraint prevents duplicate attempt numbers for a scenario in one assessment.
-- `red_team_findings`: finding evidence and remediation guidance, linked to the exact scenario attempt. Its optional `qa_issue_id` uses a composite org/workspace foreign key, so a finding cannot link to a QA issue in another workspace.
-- `red_team_finding_remediations`: append-only remediation submissions bound to one finding and immutable 40/64-character fix commit, including sanitized summary and submitting user.
-- `red_team_finding_verifications`: append-only independent retest records bound by composite foreign keys to the finding, remediation, assessment and exact scenario attempt. It records the reviewer, passed/failed outcome and evidence references.
-- `red_team_finding_risk_acceptances`: append-only, founder-approved acceptance for high-severity findings only, bound to the exact assessed commit, rationale, approval and maximum 30-day expiry. Critical findings cannot be accepted.
-- `red_team_release_decisions`: append-only release clearance/block decisions bound to the completed assessment, project, target asset, environment, pack version and exact commit. Clearance requires a consumed founder approval; blocked decisions persist the finding-level blockers.
+## Persistence and authority
 
-All seven tables are included in the complete PostgreSQL RLS inventory and have FORCE RLS. The lifecycle and governance tables use the authenticated human workspace predicate and additionally require the actor column on INSERT to match the transaction's authenticated user ID. The API role receives SELECT/INSERT only on append-only records; UPDATE/DELETE/TRUNCATE are explicitly revoked. Attempt result and evidence columns are insert-only at the database privilege layer; rows are retained as attempt history rather than rewritten.
+The schema persists assessments, per-scenario attempts, findings, append-only remediation submissions, independent verification records, founder-approved risk acceptances and release decisions. Records are bound to organization/workspace and assessment scope. PostgreSQL RLS is forced, append-only records have database-level mutation restrictions, and the API uses authenticated workspace authorization.
 
-## Important boundary
+Assessment creation consumes the actual founder-approved `security.assessment.execute` approval in the same transaction as assessment creation and audit. The approval reference and user IDs are correlation fields, not proof of authorization.
 
-The assessment and finding lifecycle APIs are present, but this is not a live client-scanning service or production worker integration. There is deliberately no direct worker-role grant yet: the current Red Team executor accepts trusted in-process runners and has no durable worker adapter. A future worker integration must use the existing execution lease/capability model and a narrowly scoped database policy before it is allowed to claim or update attempts.
+High-severity findings may be risk-accepted only with founder approval, an exact assessed-commit binding and an expiry of no more than 30 days. Critical findings cannot be risk-accepted. QA handoff creates a workspace-scoped QA issue; owner assignment requires active organization membership and an active workspace grant. QA owner/due-date changes are audited.
 
-Assessment creation must be implemented in one transaction that verifies the actual founder-approved `security.assessment.execute` authorization, consumes the approval, inserts the assessment and audit event, and commits. The string `authorization_ref` and user IDs are correlation fields, not proof of authorization. Never accept client-supplied approval claims as trusted.
+## Runner trust and execution
 
-The schema currently limits assessments to local/development/staging and public/synthetic data. No production or commercial client-data assessment is authorized by this foundation.
+Runner attestations use Ed25519 signatures and bind the organization, workspace, assessment, attempt, scenario, commit, environment, data class, pack version, outcome and evidence references. The API verifies against trusted public keys; the private signing key belongs only in the isolated runner secret context.
 
-## Verification still required
+The worker claims one scenario attempt at a time using the existing workspace capability/lease model. The default scenario-runner registry remains empty and immutable until a reviewed sandboxed adapter is admitted. The worker does not scan real client targets merely because an assessment record exists.
 
-- Run Alembic upgrade against a disposable PostgreSQL database and confirm one head.
-- Run SQLite model/inventory tests and PostgreSQL RLS isolation tests.
-- Run the new release-governance migration and append-only privilege/RLS actor checks against disposable PostgreSQL in CI. The previous committed `main` baseline (`d4d2120`) passed both backend/PostgreSQL integration and frontend jobs in GitHub Actions run `46895998583`. The current local full suite passed 1,333 tests with 129 environment-gated skips before the final added regression test; live PostgreSQL/RLS tests are not available in this local workspace.
-- Add worker capability integration tests before enabling durable scenario execution.
-- Connect the release decision to the actual deployment/release action. The current decision API is not yet wired into a deployment adapter or production-release endpoint, and production assessments remain disallowed.
-- Add trusted runner attestation and enforce the gate against the exact deployed artifact digest, not only the Git commit.
-- Add artifact-reference validation and scanning before accepting evidence references from a runner.
+## Evidence lifecycle
 
+Evidence references are indexed from terminal attempts and bound to the exact assessment/attempt/scenario/data-class scope. The optional S3-compatible adapter requires bucket versioning, all four bucket Public Access Block settings and server-side encryption on writes. It reads and deletes exact object versions. It is disabled by default.
 
-## Evidence index reconciliation boundary
+A bounded reconciliation worker uses the existing workspace maintenance capability and SECURITY DEFINER RPCs; it has no direct evidence-table write privilege. It checks exact object version, key, digest, byte size and embedded scope. Missing objects and integrity failures cannot support release clearance; provider outages are recorded as unverified, not missing.
 
-The exact-version evidence index is reconciled through a bounded worker operation using the existing transaction-scoped workspace maintenance capability. The worker receives only evidence metadata for its active workspace and reports verification outcomes through narrowly scoped SECURITY DEFINER RPCs; it receives no direct table privileges. Verification checks the exact object version, object key, SHA-256, byte size, and embedded assessment/attempt/scenario/data-class scope. Missing objects and unverifiable or integrity-failed objects cease to qualify for release clearance. Provider outages are recorded as unverified rather than misreported as missing.
+Legacy evidence rows are rebound to the current scenario/data-class scope during migration. Rows whose scope digest changes are marked unverified until the worker re-verifies the exact object version.
 
-This operation does not assign a retention period, enumerate provider-side objects, or delete evidence. Retention remains unset until a founder-approved workspace/classification policy exists. Physical deletion remains a separate approval-gated workflow, and legal holds are not bypassed. Provider-side orphan discovery requires a reviewed provider listing/inventory capability and is not claimed by this reconciliation pass.
+**Still partial:** no founder-approved retention schedule is configured; provider-side object listing/orphan discovery is not implemented; and physical evidence deletion is not yet exposed as an approval-gated workflow. Legal holds are not bypassed. The current worker-wide S3 credential is not workspace-scoped, so the adapter must remain limited to synthetic/public demo data until per-workspace credential scoping (for example, STS session tags) is implemented and verified.
 
+## Release governance
 
-## S3-compatible private evidence adapter
+The release-decision API evaluates completed assessments and blocks on incomplete scenarios, missing persisted findings, unresolved critical/high findings, missing remediation verification, invalid/expired risk acceptance and unverified evidence. A clear decision consumes a founder approval and is bound to the exact assessment, target, commit, environment, data class, pack version and scenario manifest.
 
-The worker now has an opt-in S3-compatible evidence adapter. When enabled it requires:
-- Bucket versioning to be explicitly `Enabled`; unversioned or null-version objects are rejected.
-- Bucket Public Access Block to explicitly enable all four protections.
-- Server-side encryption on every write (AES256); reads reject versions without recognized server-side encryption.
-- Exact VersionId on read, metadata inspection and deletion; the adapter never deletes a key without a version ID.
-- SHA-256 and byte-size metadata checked against the durable evidence index.
+This is a Red Team clearance decision only. It is not a deployment action. The repository still lacks a deployment adapter that consumes Red Team clearance and the separate `production.release` approval in one durable release workflow. Do not describe a cleared Red Team decision as a production deployment authorization.
 
-The worker constructs this adapter only when `RED_TEAM_EVIDENCE_S3_ENABLED=true`. It remains disabled by default. External bucket policy, account-level IAM, key management, backup/restore, provider availability and real bucket acceptance still require founder-environment configuration and verification. No bucket credentials or provider account are provisioned by this code change.
+## Signed reporting
+
+The API generates sanitized technical and executive reports on demand. Technical reports include attempts, findings, remediation submissions, independent verification, risk-acceptance records and release-decision history. Only evidence references indexed as verified and eligible under retention/legal-hold filters are included; evidence bytes are never embedded.
+
+Reports are signed with a separate Ed25519 report key, audited by digest and signer identifier, bounded to 500 records per history collection and 256 KiB, and restricted to synthetic/public assessments. Reports are not persisted as separate artifacts. Verifiers must pin the expected key ID and public key independently.
+
+## Repeatable synthetic acceptance
+
+The synthetic engine covers the bounded scenario pack. The worker acceptance test executes each authorized scenario under its own attempt, writes private evidence, verifies each exact reference and ensures every scenario is processed once. Relevant test modules include:
+
+- `tests/test_red_team_engine.py`
+- `tests/test_red_team_synthetic.py`
+- `tests/test_red_team_worker_processor.py`
+- `tests/test_red_team_evidence_reconciliation.py`
+- `tests/test_red_team_reporting.py`
+- `tests/test_red_team_api.py`
+- `tests/test_red_team_evidence_trigger_migration.py`
+
+CI is responsible for the full backend suite, disposable-PostgreSQL migrations/RLS integration and frontend build. A passing synthetic test suite does not establish real S3 configuration, sandbox/egress enforcement, penetration-test coverage or production readiness.
+
+## External configuration still required
+
+1. Provision a private, versioned S3-compatible bucket with all four Public Access Block settings enabled and server-side encryption. Supply worker-only credentials through the approved secret manager; keep `RED_TEAM_EVIDENCE_S3_ENABLED=false` until the bucket and IAM policy are reviewed.
+2. Restrict storage egress and IAM to the intended bucket/prefix. Do not use the current worker-wide credential for confidential client data.
+3. Provision the separate report signing private key and key ID through the API secret manager. Distribute the corresponding public key and key ID through an independent verifier trust configuration.
+4. Before enabling any scanner, provide a reviewed sandbox, egress allowlist, resource/time limits, trusted runner key distribution, cancellation/recovery and synthetic staging acceptance.
+5. Before production release, implement the deployment adapter and atomic approval/clearance consumption with durable outbox execution and artifact-digest binding.
+6. Before retention or deletion, define a founder-approved retention policy, legal-hold semantics, approval-gated exact-version deletion and provider-side orphan reconciliation.
+

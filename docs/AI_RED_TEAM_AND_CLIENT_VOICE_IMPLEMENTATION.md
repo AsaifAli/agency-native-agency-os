@@ -197,20 +197,22 @@ Before live calls, implement:
 
 ### Added by this change
 
-- Reviewed, disabled-by-default AI red-team assessment skill and bounded synthetic scenario engine.
-- Workspace-scoped PostgreSQL assessment, attempt and finding persistence with migrations and scoped worker capabilities.
-- Private versioned evidence storage and verification; evidence-backed finding creation on failed synthetic scenarios.
-- Worker attempt lease renewal and expiry recovery support. The production runner registry remains empty and the current worker does not inject a scanner or evidence provider, so attempts are not executed.
-- Evidence-based `ai_red_team` evaluation pack registered in the existing Evaluation Harness.
+- Bounded synthetic Red Team scenario engine and immutable, disabled-by-default production runner registry.
+- Workspace-scoped assessment/attempt/finding persistence, founder approval consumption, remediation, independent verification, high-risk-only expiring risk acceptance and commit-bound Red Team release decisions.
+- Ed25519 runner attestations bound to exact workspace/assessment/attempt/scenario/commit/environment/data-class/pack/outcome/evidence context.
+- Durable evidence index, exact-version private evidence verification, bounded workspace-capability reconciliation and opt-in versioned S3-compatible storage adapter.
+- Signed technical/executive reports with PII sanitization, independent pinned report key verification and audit events.
+- QA finding handoff with workspace-scoped owner assignment and due-date tracking.
+- Repeatable synthetic worker acceptance that executes each authorized scenario under its own attempt and verifies its evidence reference.
 - Reviewed, disabled-by-default client voice point-of-contact skill and deterministic voice-session policy guard.
-- Role definitions and implementation/acceptance contract for both capabilities.
 
 ### Not implemented or enabled
 
-- Runtime provisioning/activation of these agents and production registration of reviewed scanner adapters.
-- External scanner integrations (Promptfoo/Garak/PyRIT/Semgrep/Trivy), isolated execution environment and trusted runner attestation.
-- QA closure enforcement for independently verified critical/high findings; complete commit-bound release gate and expiring risk-acceptance workflow remain outstanding.
+- Production scanner registration, external scanner adapters, sandbox enforcement, egress allowlisting and verified resource/time limits. The default runner registry remains empty.
+- Provider-side evidence orphan discovery, founder-approved retention schedule and approval-gated physical evidence deletion. The S3 adapter remains disabled by default and its worker-wide credentials are not suitable for confidential client data.
+- Deployment adapter connecting Red Team clearance and the separate `production.release` approval to a durable, artifact-digest-bound release execution.
+- Persisted report artifacts; signed reports are generated on demand and audit-logged but not stored as separate artifacts.
 - Live telephony provider, real-time media service, STT/TTS/turn detection, caller verification integration, signed webhook adapter or executed human transfer.
 - Client-facing production calls, recording or transcription provider execution.
 
-No live call, vulnerability scan, client-data assessment, deployment or compliance certification is claimed by this document.
+No live client scan, confidential client-data assessment, deployment, production call or compliance certification is claimed by this document.
