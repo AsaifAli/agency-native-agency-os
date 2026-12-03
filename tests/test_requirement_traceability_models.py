@@ -64,6 +64,9 @@ def test_requirement_revision_history_has_monotonic_unique_revision_identity():
         "org_id", "workspace_id", "requirement_id", "revision_number"
     ) in _unique_keys(table)
     assert (
+        "org_id", "workspace_id", "project_id", "requirement_id"
+    ) not in _unique_keys(table), "A requirement must support multiple revisions"
+    assert (
         ("org_id", "workspace_id", "project_id", "requirement_id"),
         (
             "project_requirements.org_id",

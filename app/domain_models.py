@@ -668,10 +668,6 @@ class ProjectRequirementRevision(Base):
             "org_id", "workspace_id", "requirement_id", "revision_number",
             name="uq_project_requirement_revision_number",
         ),
-        UniqueConstraint(
-            "org_id", "workspace_id", "project_id", "requirement_id",
-            name="uq_project_requirement_revision_scope_id",
-        ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id", "project_id", "requirement_id"],
             [
