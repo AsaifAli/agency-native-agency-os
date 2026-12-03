@@ -239,16 +239,23 @@ def test_orphan_and_inventory_records_restrict_workspace_deletion():
 def test_orphan_candidate_workspace_foreign_key_is_applied_after_inventory_schema():
     from pathlib import Path
 
-    migration = (
+    candidate_migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "p6q8r0t2v4x6_red_team_evidence_orphan_candidates.py"
+    ).read_text()
+    guard_migration = (
         Path(__file__).resolve().parents[1]
         / "migrations" / "versions"
         / "q8s0u2w4y6a8_red_team_orphan_candidate_capability_rpc.py"
     ).read_text()
-    assert 'down_revision = "r8s0t2v4x6z8"' in migration
-    assert "fk_red_team_evidence_orphan_workspace_scope" in migration
-    assert '"org_id", "workspace_id"' in migration
-    assert "fk_red_team_evidence_orphan_workspace_scope" in migration
-    assert "orphan candidate workspace scope constraint is missing" in migration
+    assert 'down_revision = "d4f6a8c0e2b4"' in candidate_migration
+    assert '"org_id", "workspace_id"' in candidate_migration
+    assert 'ondelete="RESTRICT"' in candidate_migration
+    assert "fk_red_team_evidence_orphan_workspace_scope" in candidate_migration
+    assert 'down_revision = "r8s0t2v4x6z8"' in guard_migration
+    assert "fk_red_team_evidence_orphan_workspace_scope" in guard_migration
+    assert "orphan candidate workspace scope constraint is missing" in guard_migration
 
 def test_inventory_cursor_rpcs_require_worker_capability_and_advance_atomically():
     from pathlib import Path
