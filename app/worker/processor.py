@@ -345,6 +345,15 @@ def process_one_execution(
             if approved_knowledge:
                 runtime_metadata["approved_knowledge"] = approved_knowledge
 
+        provider_multiagent = None
+        provider_agent_roster = {}
+        if execution.runtime == "claude_managed_agents" and agent_version and (agent_version.runtime_config or {}).get("multiagent"):
+            from app.managed_agent_orchestration import resolve_provider_multiagent
+            provider_multiagent, provider_agent_roster = resolve_provider_multiagent(
+                db, org_id=execution.org_id, workspace_id=execution.workspace_id,
+                parent_agent_id=execution.agent_id, runtime_config=agent_version.runtime_config or {},
+            )
+
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
@@ -355,6 +364,8 @@ def process_one_execution(
             agent_department=agent_version.department if agent_version else agent.department,
             agent_instructions=agent_version.instructions if agent_version else agent.instructions,
             runtime_config=(agent_version.runtime_config or {}) if agent_version else {},
+            provider_multiagent=provider_multiagent,
+            provider_agent_roster=provider_agent_roster,
             task_title=task.title,
             task_description=task.description,
             external_run_id=prior_attempt.external_run_id if prior_attempt else None,

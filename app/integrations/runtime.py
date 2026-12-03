@@ -21,6 +21,9 @@ class ExecutionRequest:
     agent_department: str = ""
     agent_instructions: str = ""
     runtime_config: dict = field(default_factory=dict)
+    provider_multiagent: dict | None = None
+    provider_agent_roster: dict = field(default_factory=dict)
+    persist_provider_event: Callable[[dict], None] | None = None
     task_title: str = ""
     task_description: str = ""
     external_run_id: str | None = None

@@ -16,6 +16,8 @@ _SKILL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _CUSTOM_SKILL_ID_RE = re.compile(r"^skill_[A-Za-z0-9]{10,60}$")
 _CUSTOM_SKILL_VERSION_RE = re.compile(r"^skver_[A-Za-z0-9]{10,60}$")
 _PROVIDER_AGENT_ID_RE = re.compile(r"^agent_[A-Za-z0-9_-]{1,60}$")
+_PROVIDER_AGENT_VERSION_MIN = 1
+_PROVIDER_AGENT_VERSION_MAX = 1_000_000
 
 
 class AgentVersionConflict(ValueError):
@@ -31,7 +33,7 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         return {}
     if not isinstance(runtime_config, dict):
         raise ValueError("runtime_config must be an object")
-    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills", "provider_agent_id"}
+    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills", "provider_agent_id", "provider_agent_version", "multiagent"}
     if unknown:
         raise ValueError("runtime_config contains unsupported keys")
     if "provider_agent_id" in runtime_config and (
@@ -40,6 +42,23 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         or not _PROVIDER_AGENT_ID_RE.fullmatch(runtime_config["provider_agent_id"])
     ):
         raise ValueError("provider_agent_id must be a valid Claude Managed Agent ID")
+    if "provider_agent_version" in runtime_config:
+        version = runtime_config["provider_agent_version"]
+        if (
+            runtime != "claude_managed_agents"
+            or "provider_agent_id" not in runtime_config
+            or isinstance(version, bool)
+            or not isinstance(version, int)
+            or not _PROVIDER_AGENT_VERSION_MIN <= version <= _PROVIDER_AGENT_VERSION_MAX
+        ):
+            raise ValueError("provider_agent_version must be a positive pinned version paired with provider_agent_id")
+    if "multiagent" in runtime_config:
+        if runtime != "claude_managed_agents":
+            raise ValueError("multiagent is supported only by Claude Managed Agents")
+        from app.managed_agent_orchestration import validate_multiagent_config
+        runtime_config = {**runtime_config, "multiagent": validate_multiagent_config(runtime_config["multiagent"])}
+        if not runtime_config.get("provider_agent_id") or not runtime_config.get("provider_agent_version"):
+            raise ValueError("multiagent requires a pinned provider_agent_id and provider_agent_version")
     if "timeout_seconds" in runtime_config:
         timeout = runtime_config["timeout_seconds"]
         if (
@@ -134,6 +153,8 @@ def _snapshot(
         raise ValueError("native_research is restricted to public or synthetic Agent data classes")
     if any(item["type"] == "custom" for item in safe_runtime_config.get("skills", [])) and data_class not in {DataClass.public, DataClass.synthetic}:
         raise ValueError("custom Claude Skills are restricted to public or synthetic Agent data classes")
+    if safe_runtime_config.get("multiagent") is not None and data_class not in {DataClass.public, DataClass.synthetic}:
+        raise ValueError("Claude multiagent execution is restricted to public or synthetic Agent data classes")
     return {
         "name": name.strip(),
         "department": department.strip(),

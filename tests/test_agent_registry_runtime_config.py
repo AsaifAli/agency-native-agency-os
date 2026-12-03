@@ -160,3 +160,36 @@ def test_managed_agents_accepts_per_agent_provider_id():
     assert validate_runtime_config("claude_managed_agents", {
         "provider_agent_id": "agent_specialist_01",
     }) == {"provider_agent_id": "agent_specialist_01"}
+
+
+
+def test_multiagent_config_requires_pinned_os_agent_versions():
+    from app.managed_agent_orchestration import validate_multiagent_config
+
+    with pytest.raises(ValueError, match="pin an OS Agent"):
+        validate_multiagent_config({"subagents": [{"agent_id": "not-a-uuid", "version_id": "also-not"}]})
+
+
+def test_multiagent_config_validates_predefined_agents_and_advisor():
+    from app.managed_agent_orchestration import validate_multiagent_config
+
+    value = validate_multiagent_config({
+        "subagents": [{
+            "agent_id": "12345678-1234-1234-1234-123456789abc",
+            "version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab",
+        }],
+        "workflows": [],
+        "advisor_model": "claude-opus-5-5",
+    })
+    assert value["subagents"][0]["agent_id"] == "12345678-1234-1234-1234-123456789abc"
+    assert value["advisor_model"] == "claude-opus-5-5"
+
+
+def test_multiagent_config_rejects_unbounded_or_empty_roster():
+    from app.managed_agent_orchestration import validate_multiagent_config
+
+    entry = {"agent_id": "12345678-1234-1234-1234-123456789abc", "version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab"}
+    with pytest.raises(ValueError, match="at most 20"):
+        validate_multiagent_config({"subagents": [entry] * 21})
+    with pytest.raises(ValueError, match="at least one"):
+        validate_multiagent_config({"subagents": [], "workflows": []})
