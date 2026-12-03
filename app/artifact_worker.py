@@ -284,3 +284,33 @@ def load_artifact_operation_context(
         outbox_event_id=message.id,
         attempts=message.attempts,
     )
+
+
+def create_artifact_operation_handler(*, session_factory, storage, scanner=None):
+    """Build an outbox handler bound to one workspace-scoped session factory.
+
+    The caller must provide the current workspace capability session factory.
+    This factory is intentionally not registered globally until production
+    storage and scanner adapters have passed their provider-specific review.
+    """
+    if not callable(session_factory):
+        raise ValueError("a workspace-scoped artifact session factory is required")
+    if storage is None:
+        raise ValueError("private artifact storage must be configured before handler creation")
+
+    from app.artifact_processing import process_artifact_operation
+
+    def handle(message: OutboxMessage) -> None:
+        with session_factory() as db:
+            context = load_artifact_operation_context(db, message)
+            db.commit()
+
+        repository = PostgresArtifactLifecycleRepository(session_factory)
+        process_artifact_operation(
+            context,
+            storage=storage,
+            scanner=scanner,
+            repository=repository,
+        )
+
+    return handle
