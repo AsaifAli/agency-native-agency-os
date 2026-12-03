@@ -320,7 +320,7 @@ def test_outbox_reconciliation_runs_without_registered_handlers(monkeypatch):
         sessions.append(session)
         return session
 
-    monkeypatch.setattr(runner, "OUTBOX_HANDLERS", {})
+    monkeypatch.setattr(runner, "build_outbox_handlers", lambda **kwargs: {})
     monkeypatch.setattr(runner, "reconcile_outbox_events", reconcile)
     monkeypatch.setattr(runner, "dispatch_outbox_batch", dispatch)
 
@@ -352,7 +352,7 @@ def test_outbox_dispatch_runs_after_reconciliation_when_handlers_exist(
         sessions.append(session)
         return session
 
-    monkeypatch.setattr(runner, "OUTBOX_HANDLERS", handlers)
+    monkeypatch.setattr(runner, "build_outbox_handlers", lambda **kwargs: handlers)
     monkeypatch.setattr(runner, "reconcile_outbox_events", reconcile)
     monkeypatch.setattr(runner, "dispatch_outbox_batch", dispatch)
 
