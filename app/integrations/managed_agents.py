@@ -1052,7 +1052,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     "Claude child/workflow events could not be persisted to the Agency OS audit log."
                 ) from exc
 
-    def _archive_completed_child_threads(self, session_id: str) -> int:
+    def _archive_completed_child_threads(self, client: httpx.Client, session_id: str) -> int:
         """Archive idle, non-workflow child threads after the parent turn succeeds.
 
         Claude keeps idle subagent threads allocated against the 25-child-thread
@@ -1069,7 +1069,7 @@ class ManagedAgentsRuntime(AgentRuntime):
             if page is not None:
                 params["page"] = page
             result = self._request(
-                self._active_client,
+                client,
                 "GET",
                 f"/v1/sessions/{session_id}/threads",
                 params=params,
@@ -1095,7 +1095,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         "A child thread is not idle after the parent session completed; manual reconciliation is required."
                     )
                 archived_thread = self._request(
-                    self._active_client,
+                    client,
                     "POST",
                     f"/v1/sessions/{session_id}/threads/{thread_id}/archive",
                 )
@@ -1860,7 +1860,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))
                             if request.provider_multiagent is not None:
-                                self._archive_completed_child_threads(session_id)
+                                self._archive_completed_child_threads(client, session_id)
                         finally:
                             cleanup_mcp("MCP_SESSION_COMPLETED")
                         return result

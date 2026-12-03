@@ -2622,8 +2622,7 @@ def test_archive_completed_child_threads_archives_only_idle_non_workflow_childre
         ),
     )
     with runtime.client_factory() as client:
-        runtime._active_client = client
-        assert runtime._archive_completed_child_threads("sesn_test") == 1
+        assert runtime._archive_completed_child_threads(client, "sesn_test") == 1
     assert calls == [
         ("GET", "/v1/sessions/sesn_test/threads"),
         ("POST", "/v1/sessions/sesn_test/threads/sthr_idle/archive"),
@@ -2645,9 +2644,8 @@ def test_archive_completed_child_threads_fails_closed_if_child_is_still_running(
         ),
     )
     with runtime.client_factory() as client:
-        runtime._active_client = client
         with pytest.raises(RuntimeManualReviewRequired, match="not idle"):
-            runtime._archive_completed_child_threads("sesn_test")
+            runtime._archive_completed_child_threads(client, "sesn_test")
 
 
 def test_archive_completed_child_threads_rejects_repeated_pagination_cursor():
@@ -2664,7 +2662,6 @@ def test_archive_completed_child_threads_rejects_repeated_pagination_cursor():
         ),
     )
     with runtime.client_factory() as client:
-        runtime._active_client = client
         with pytest.raises(RuntimeManualReviewRequired, match="repeated"):
-            runtime._archive_completed_child_threads("sesn_test")
+            runtime._archive_completed_child_threads(client, "sesn_test")
     assert calls == 2
