@@ -166,7 +166,8 @@ def test_orphan_candidate_rpc_is_worker_capability_scoped_and_compares_exact_ver
     assert "worker_workspace_transaction_context" in migration
     assert "worker_has_workspace_context" in migration
     assert "evidence.artifact_id = p_artifact_id" in migration
-    assert "evidence.object_version_token = p_object_version_token" in migration
+    assert "evidence.object_version_token = encoded_version_token" in migration
+    assert "encode(convert_to(p_object_version_token, 'UTF8'), 'base64')" in migration
     assert "ON CONFLICT" in migration
     assert "observation_count" in migration
     assert "red_team.evidence.orphan_candidate.observed" in migration
