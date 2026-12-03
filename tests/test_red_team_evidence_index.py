@@ -151,3 +151,27 @@ def test_orphan_candidate_migration_is_tenant_isolated_and_non_mutable_by_app_or
     assert "GRANT INSERT" not in migration
     assert "GRANT UPDATE" not in migration
     assert "GRANT DELETE" not in migration
+
+
+def test_orphan_candidate_rpc_is_worker_capability_scoped_and_compares_exact_versions():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "q7r9s1u3w5y7_red_team_orphan_candidate_rpc.py"
+    ).read_text()
+    assert "record_red_team_evidence_orphan_candidate" in migration
+    assert "session_user <> 'agency_os_worker'" in migration
+    assert "worker_workspace_transaction_context" in migration
+    assert "worker_has_workspace_context" in migration
+    assert "evidence.artifact_id = p_artifact_id" in migration
+    assert "evidence.object_version_token = p_object_version_token" in migration
+    assert "ON CONFLICT" in migration
+    assert "observation_count" in migration
+    assert "red_team.evidence.orphan_candidate.observed" in migration
+    assert "REVOKE ALL ON FUNCTION" in migration
+    assert "GRANT EXECUTE ON FUNCTION" in migration
+    assert "TO agency_os_worker" in migration
+    assert "GRANT INSERT" not in migration
+    assert "GRANT DELETE" not in migration
