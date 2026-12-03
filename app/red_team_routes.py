@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from sqlalchemy import or_
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, aliased
 
@@ -35,7 +36,7 @@ from app.red_team_engine import AssessmentScope, AuthorizationError, new_assessm
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingRemediation, RedTeamFindingVerification,
-    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
+    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision, RedTeamEvidenceObject,
 )
 from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
 
@@ -1166,11 +1167,26 @@ def create_red_team_release_decision(
         RedTeamScenarioAttempt.scenario_id.asc(),
         RedTeamScenarioAttempt.attempt_number.asc(),
     ).all()
+    indexed_evidence_rows = db.query(
+        RedTeamEvidenceObject.reference,
+    ).filter(
+        RedTeamEvidenceObject.org_id == org_id,
+        RedTeamEvidenceObject.workspace_id == body.workspace_id,
+        RedTeamEvidenceObject.assessment_id == assessment.id,
+        RedTeamEvidenceObject.status == "verified",
+        or_(
+            RedTeamEvidenceObject.retention_until.is_(None),
+            RedTeamEvidenceObject.retention_until > now,
+            RedTeamEvidenceObject.legal_hold.is_(True),
+        ),
+    ).all()
+    indexed_evidence_references = {row[0] for row in indexed_evidence_rows}
     blockers = evaluate_attempt_blockers(
         assessment, scenario_attempts,
         trusted_runner_keys=trusted_runner_keys_from_json(
             settings.red_team_trusted_runner_keys_json,
         ),
+        indexed_evidence_references=indexed_evidence_references,
     )
     findings_by_attempt = {finding.scenario_attempt_id for finding in findings}
     for attempt in scenario_attempts:
