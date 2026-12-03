@@ -11,7 +11,7 @@ from app.integrations.managed_agent_webhooks import (
 )
 
 
-def _signed_event(*, secret="whsec_dGVzdC1rZXk=", timestamp=1_800_000_000):
+def _signed_event(*, secret="whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", timestamp=1_800_000_000):
     body = {
         "type": "event",
         "id": "evt_test_123",
@@ -41,7 +41,7 @@ def _signed_event(*, secret="whsec_dGVzdC1rZXk=", timestamp=1_800_000_000):
 def test_anthropic_webhook_signature_verifies_and_returns_envelope():
     raw, headers, body = _signed_event()
     verified = verify_anthropic_webhook(
-        raw, headers, "whsec_dGVzdC1rZXk=", clock_skew_seconds=300,
+        raw, headers, "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", clock_skew_seconds=300,
         now=1_800_000_000,
     )
     assert verified["id"] == body["id"]
@@ -52,7 +52,7 @@ def test_anthropic_webhook_rejects_stale_timestamp():
     raw, headers, _ = _signed_event(timestamp=1_700_000_000)
     with pytest.raises(AnthropicWebhookAuthenticationError):
         verify_anthropic_webhook(
-            raw, headers, "whsec_dGVzdC1rZXk=", clock_skew_seconds=300,
+            raw, headers, "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", clock_skew_seconds=300,
             now=1_800_000_000,
         )
 
@@ -62,7 +62,7 @@ def test_anthropic_webhook_rejects_tampered_body():
     with pytest.raises(AnthropicWebhookAuthenticationError):
         verify_anthropic_webhook(
             raw.replace(b"session.status_idle", b"session.error"),
-            headers, "whsec_dGVzdC1rZXk=", clock_skew_seconds=300,
+            headers, "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", clock_skew_seconds=300,
             now=1_800_000_000,
         )
 
@@ -81,6 +81,6 @@ def test_anthropic_webhook_rejects_body_id_header_mismatch():
     headers["webhook-id"] = "evt_other"
     with pytest.raises(AnthropicWebhookAuthenticationError):
         verify_anthropic_webhook(
-            raw, headers, "whsec_dGVzdC1rZXk=", clock_skew_seconds=300,
+            raw, headers, "whsec_MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=", clock_skew_seconds=300,
             now=1_800_000_000,
         )

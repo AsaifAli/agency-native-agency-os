@@ -52,7 +52,7 @@ def verify_anthropic_webhook(
     timestamp = normalized.get("webhook-timestamp", "")
     supplied_signatures = normalized.get("webhook-signature", "")
     if (
-        re.fullmatch(r"[A-Za-z0-9_-]{1,200}", webhook_id) is None
+        re.fullmatch(r"[A-Za-z0-9_-]{1,160}", webhook_id) is None
         or not timestamp.isdigit()
         or len(timestamp) > 12
         or not supplied_signatures
@@ -100,7 +100,7 @@ def verify_anthropic_webhook(
         not isinstance(data.get("id"), str)
         or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", data["id"]) is None
         or not isinstance(data.get("type"), str)
-        or re.fullmatch(r"session\\.[A-Za-z0-9_.-]{1,120}", data["type"]) is None
+        or re.fullmatch(r"session\.[A-Za-z0-9_.-]{1,120}", data["type"]) is None
         or not isinstance(data.get("organization_id"), str)
         or not isinstance(data.get("workspace_id"), str)
     ):
