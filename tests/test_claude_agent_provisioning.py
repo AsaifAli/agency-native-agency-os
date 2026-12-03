@@ -117,7 +117,15 @@ def test_provision_agent_creates_and_journals_provider_identity(tmp_path):
 
 def test_provision_agent_is_idempotent_when_manifest_is_unchanged(tmp_path):
     journal = tmp_path / "agents.json"
+    calls = []
     def handler(request):
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(200, json={
+                "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+                "version": 1,
+                "archived_at": None,
+            })
         assert request.method == "GET"
         assert request.url.path == "/v1/agents/agent_01AbCdEfGhIjKlMnOpQrStUv"
         return httpx.Response(200, json={
@@ -130,6 +138,7 @@ def test_provision_agent_is_idempotent_when_manifest_is_unchanged(tmp_path):
         second = provision_agent(client, journal, "market-research", manifest())
     assert first["status"] == "created"
     assert second["status"] == "unchanged"
+    assert calls == ["POST", "GET"]
 
 
 def test_provision_agent_does_not_retry_ambiguous_create(tmp_path):
@@ -269,3 +278,23 @@ def test_provision_agent_creates_private_lock_file(tmp_path):
     )) as client:
         provision_agent(client, journal, "market-research", manifest())
     assert (tmp_path / "agents.json.lock").stat().st_mode & 0o777 == 0o600
+
+
+def test_provision_agent_refuses_to_report_unchanged_when_provider_version_drifted(tmp_path):
+    journal = tmp_path / "agents.json"
+    def handler(request):
+        if request.method == "POST":
+            return httpx.Response(200, json={
+                "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+                "version": 1,
+                "archived_at": None,
+            })
+        return httpx.Response(200, json={
+            "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": 2,
+            "archived_at": None,
+        })
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        provision_agent(client, journal, "market-research", manifest())
+        with pytest.raises(AgentProvisioningError, match="drifted or was archived"):
+            provision_agent(client, journal, "market-research", manifest())
