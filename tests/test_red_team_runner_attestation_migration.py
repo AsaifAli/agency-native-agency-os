@@ -48,3 +48,23 @@ def test_attestation_migration_is_chained_and_irreversible():
     migration.op = Operations
     with pytest.raises(RuntimeError, match="Unsafe downgrade refused"):
         migration.downgrade()
+
+
+def test_digest_pin_migration_extends_the_exact_signed_payload_schema():
+    path = (
+        ROOT / "migrations" / "versions"
+        / "f2a4c6e8b0d1_red_team_runner_digest_pins.py"
+    )
+    source = path.read_text(encoding="utf-8")
+    assert source.count("'runner_image_digest'") >= 2
+    assert source.count("'toolchain_digest'") >= 2
+    assert source.count("sha256:[0-9a-f]{64}") >= 2
+
+    spec = importlib.util.spec_from_file_location(
+        "red_team_runner_digest_pins_migration", path,
+    )
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.revision == "f2a4c6e8b0d1"
+    assert migration.down_revision == "v9e1c3a5b7d2"
+
