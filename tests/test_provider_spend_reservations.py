@@ -278,7 +278,7 @@ def test_reservation_rejects_invalid_or_float_amount(spend_context):
     ctx = spend_context
     execution, attempt = _running_attempt(ctx)
 
-    for amount in (0, -1, 2.5, True, "250"):
+    for amount in (0, -1, 2.5, True, "250", 9_223_372_036_854_775_808):
         with pytest.raises((ProviderSpendReservationError, ValueError)):
             reserve_claude_provider_session(
                 ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
