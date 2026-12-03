@@ -10,9 +10,11 @@ def test_project_plugins_are_curated_from_official_anthropic_marketplaces():
     assert set(marketplaces) == {"claude-plugins-official", "anthropic-agent-skills"}
     assert marketplaces["claude-plugins-official"]["source"] == {
         "source": "github", "repo": "anthropics/claude-plugins-official",
+        "ref": "e599fbcef8b361848e833ec5e3f5de10f450dac7",
     }
     assert marketplaces["anthropic-agent-skills"]["source"] == {
         "source": "github", "repo": "anthropics/skills",
+        "ref": "6e83444ffacecd38b93d1be8381967de84a427f6",
     }
     assert all(item["autoUpdate"] is False for item in marketplaces.values())
 
