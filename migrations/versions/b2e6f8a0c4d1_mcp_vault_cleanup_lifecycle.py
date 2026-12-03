@@ -57,12 +57,20 @@ def upgrade() -> None:
         AS $function$
         DECLARE v_org text; v_workspace text;
         BEGIN
-            v_org := nullif(current_setting('agency_os.machine_org_id', true), '');
-            v_workspace := nullif(current_setting('agency_os.machine_workspace_id', true), '');
+            SELECT ctx.org_id, ctx.workspace_id INTO v_org, v_workspace
+            FROM agency_os_private.worker_workspace_transaction_context AS ctx
+            JOIN agency_os_private.worker_workspace_capabilities AS cap
+              ON cap.id = ctx.capability_id
+            WHERE ctx.backend_pid = pg_backend_pid()
+              AND ctx.transaction_id = txid_current()
+              AND ctx.worker_id = p_worker_id
+              AND cap.invalidated_at IS NULL
+              AND cap.expires_at > clock_timestamp();
             IF session_user <> 'agency_os_worker'
                OR p_worker_id IS NULL OR length(p_worker_id) NOT BETWEEN 1 AND 160
                OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 10
                OR p_lease_seconds IS NULL OR p_lease_seconds NOT BETWEEN 15 AND 300
+               OR v_org IS NULL OR v_workspace IS NULL
                OR NOT agency_os_private.worker_has_workspace_context(v_org, v_workspace) THEN
                 RAISE EXCEPTION 'invalid or unauthorized Vault cleanup claim'
                     USING ERRCODE = '42501';
@@ -123,12 +131,20 @@ def upgrade() -> None:
         AS $function$
         DECLARE v_count integer; v_org text; v_workspace text;
         BEGIN
-            v_org := nullif(current_setting('agency_os.machine_org_id', true), '');
-            v_workspace := nullif(current_setting('agency_os.machine_workspace_id', true), '');
+            SELECT ctx.org_id, ctx.workspace_id INTO v_org, v_workspace
+            FROM agency_os_private.worker_workspace_transaction_context AS ctx
+            JOIN agency_os_private.worker_workspace_capabilities AS cap
+              ON cap.id = ctx.capability_id
+            WHERE ctx.backend_pid = pg_backend_pid()
+              AND ctx.transaction_id = txid_current()
+              AND ctx.worker_id = p_worker_id
+              AND cap.invalidated_at IS NULL
+              AND cap.expires_at > clock_timestamp();
             IF session_user <> 'agency_os_worker'
                OR p_credential_id IS NULL OR length(p_credential_id) <> 36
                OR p_provider_credential_id IS NULL
                OR p_worker_id IS NULL
+               OR v_org IS NULL OR v_workspace IS NULL
                OR NOT agency_os_private.worker_has_workspace_context(v_org, v_workspace) THEN
                 RETURN false;
             END IF;
