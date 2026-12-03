@@ -1,0 +1,118 @@
+# Isolated, disposable PostgreSQL 16 integration-test stack.
+# Uses a dedicated project name and volume; does not touch docker-compose.yml
+# or the normal Agency OS database volume.
+services:
+  postgres-test:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: agency_os_worker_test
+      POSTGRES_USER: agency_os
+      POSTGRES_PASSWORD: local-only-test-admin-password
+    ports:
+      - "55432:5432"
+    volumes:
+      - agency_os_pg_test:/var/lib/postgresql/data
+      - ./docker/postgres/test-init.sql:/docker-entrypoint-initdb.d/01-test-role.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agency_os -d agency_os_worker_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate-test:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres-test
+    environment:
+      DATABASE_URL: postgresql+psycopg://agency_os_migrator:local-only-test-migrator-password@postgres-test:5432/agency_os_worker_test
+      MIGRATION_DATABASE_URL: postgresql+psycopg://agency_os_migrator:local-only-test-migrator-password@postgres-test:5432/agency_os_worker_test
+      APP_ENV: test
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+    restart: "no"
+
+  grant-test-app:
+    image: postgres:16
+    environment:
+      PGPASSWORD: local-only-test-admin-password
+    entrypoint: ["psql"]
+    command:
+      - "-h"
+      - "postgres-test"
+      - "-U"
+      - "agency_os"
+      - "-d"
+      - "agency_os_worker_test"
+      - "-v"
+      - "ON_ERROR_STOP=1"
+      - "-c"
+      - "ALTER ROLE agency_os_worker NOBYPASSRLS"
+      - "-c"
+      - "GRANT CONNECT ON DATABASE agency_os_worker_test TO agency_os_test_app"
+      - "-c"
+      - "GRANT USAGE ON SCHEMA public TO agency_os_test_app"
+      - "-c"
+      - "GRANT USAGE ON SCHEMA agency_os_private TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_org_access(text, text) TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_workspace_access(text, text, text) TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_execution_context(text, text, text) TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.worker_has_workspace_context(text, text) TO agency_os_test_app"
+      # Remove stale/direct grants from earlier test-stack runs. The test login
+      # inherits only the narrowly scoped grants assigned to agency_os_app by migrations.
+      - "-c"
+      - "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM agency_os_test_app"
+      - "-c"
+      - "REVOKE UPDATE, DELETE ON TABLE public.audit_events FROM agency_os_test_app"
+      - "-c"
+      - "REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM agency_os_test_app"
+      - "-c"
+      - "REVOKE ALL ON TABLE public.workspace_grants FROM agency_os_test_app"
+      - "-c"
+      - "GRANT SELECT ON TABLE public.workspace_grants TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.grant_workspace_access(text, text, text, text) TO agency_os_test_app"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.revoke_workspace_access(text, text, text, text) TO agency_os_test_app"
+      - "-c"
+      - "GRANT USAGE ON SCHEMA agency_os_private TO agency_os_worker"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_org_access(text, text) TO agency_os_worker"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.user_has_workspace_access(text, text, text) TO agency_os_worker"
+      - "-c"
+      - "REVOKE EXECUTE ON FUNCTION agency_os_private.worker_workspace_scopes() FROM PUBLIC, agency_os_worker"
+      - "-c"
+      - "GRANT EXECUTE ON FUNCTION agency_os_private.prune_expired_browser_sessions(integer, integer) TO agency_os_worker"
+    depends_on:
+      migrate-test:
+        condition: service_completed_successfully
+    restart: "no"
+
+  postgres-tests:
+    build:
+      context: .
+      dockerfile: Dockerfile.postgres-test
+    environment:
+      APP_ENV: test
+      DATABASE_URL: sqlite:///./test_agency_os.db
+      DEV_AUTH_ENABLED: "true"
+      MOCK_RUNTIME_ENABLED: "true"
+      AGENCY_OS_TEST_DATABASE_URL: postgresql+psycopg://agency_os:local-only-test-admin-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_MIGRATOR_DATABASE_URL: postgresql+psycopg://agency_os_migrator:local-only-test-migrator-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL: postgresql+psycopg://agency_os:local-only-test-admin-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_RLS_DATABASE_URL: postgresql+psycopg://agency_os_test_app:local-only-test-app-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL: postgresql+psycopg://agency_os_worker:local-only-test-worker-password@postgres-test:5432/agency_os_worker_test
+      AGENCY_OS_TEST_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker:local-only-test-checkpoint-password@postgres-test:5432/agency_os_worker_test
+    depends_on:
+      grant-test-app:
+        condition: service_completed_successfully
+    restart: "no"
+
+volumes:
+  agency_os_pg_test:

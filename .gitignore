@@ -1,0 +1,16 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.db
+.coverage
+dist/
+build/
+# Ignore local environment files; retain safe examples
+.env*
+!.env.example
+!.env.runtime.example
+node_modules/
+.next/
+frontend/.next/

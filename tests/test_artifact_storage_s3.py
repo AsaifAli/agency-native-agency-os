@@ -1,0 +1,178 @@
+import hashlib
+from io import BytesIO
+
+import pytest
+
+from app.artifact_storage import (
+    ObjectNotFound, ObjectStorageError, S3PrivateObjectStorage,
+    StorageIntegrityError, build_red_team_evidence_storage,
+)
+from app.artifact_gateway import build_object_key
+
+
+ORG = "00000000-0000-0000-0000-000000000001"
+WORKSPACE = "00000000-0000-0000-0000-000000000002"
+ARTIFACT = "00000000-0000-0000-0000-000000000003"
+
+
+class FakeS3Error(Exception):
+    def __init__(self, code):
+        self.response = {"Error": {"Code": code}, "ResponseMetadata": {"HTTPStatusCode": 404}}
+        super().__init__(code)
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+        self.last_body = None
+
+    def get_bucket_versioning(self, **kwargs):
+        return {"Status": "Enabled"}
+
+    def get_public_access_block(self, **kwargs):
+        return {"PublicAccessBlockConfiguration": {
+            "BlockPublicAcls": True, "IgnorePublicAcls": True,
+            "BlockPublicPolicy": True, "RestrictPublicBuckets": True,
+        }}
+
+    def put_object(self, **kwargs):
+        version = "version-1"
+        self.objects[(kwargs["Key"], version)] = {
+            "body": kwargs["Body"], "metadata": kwargs["Metadata"],
+            "encryption": kwargs["ServerSideEncryption"],
+        }
+        return {"VersionId": version}
+
+    def head_object(self, **kwargs):
+        item = self.objects.get((kwargs["Key"], kwargs["VersionId"]))
+        if item is None:
+            raise FakeS3Error("NoSuchVersion")
+        return {
+            "VersionId": kwargs["VersionId"], "ContentLength": len(item["body"]),
+            "Metadata": item["metadata"], "ServerSideEncryption": item["encryption"],
+        }
+
+    def get_object(self, **kwargs):
+        item = self.objects.get((kwargs["Key"], kwargs["VersionId"]))
+        if item is None:
+            raise FakeS3Error("NoSuchVersion")
+        self.last_body = BytesIO(item["body"])
+        return {"VersionId": kwargs["VersionId"], "Body": self.last_body}
+
+    def delete_object(self, **kwargs):
+        self.objects.pop((kwargs["Key"], kwargs["VersionId"]), None)
+        return {"VersionId": kwargs["VersionId"]}
+
+
+def test_s3_adapter_requires_versioned_bucket_and_all_public_access_blocks():
+    class Unversioned(FakeS3):
+        def get_bucket_versioning(self, **kwargs):
+            return {"Status": "Suspended"}
+
+    with pytest.raises(ObjectStorageError, match="versioning"):
+        S3PrivateObjectStorage(client=Unversioned(), bucket="agency-evidence")
+
+    class PublicBucket(FakeS3):
+        def get_public_access_block(self, **kwargs):
+            return {"PublicAccessBlockConfiguration": {"BlockPublicAcls": True}}
+
+    with pytest.raises(ObjectStorageError, match="public access"):
+        S3PrivateObjectStorage(client=PublicBucket(), bucket="agency-evidence")
+
+
+def test_s3_adapter_round_trips_and_deletes_only_the_exact_encrypted_version():
+    client = FakeS3()
+    storage = S3PrivateObjectStorage(client=client, bucket="agency-evidence", prefix="internal/red-team")
+    content = b"synthetic evidence only"
+    digest = hashlib.sha256(content).hexdigest()
+    receipt = storage.put_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        content=content, sha256=digest, byte_size=len(content),
+    )
+    assert receipt.object_key == build_object_key(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+    )
+    stored_key = next(iter(client.objects))[0]
+    assert stored_key.startswith("internal/red-team/")
+    assert storage.head_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        object_version=receipt.object_version,
+    ) == receipt
+    assert storage.read_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        object_version=receipt.object_version,
+    ) == content
+    assert client.last_body.closed is True
+    assert storage.delete_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        object_version=receipt.object_version,
+    ) is True
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+            object_version=receipt.object_version,
+        )
+
+
+def test_s3_adapter_rejects_unversioned_write_receipt():
+    class NullVersion(FakeS3):
+        def put_object(self, **kwargs):
+            return {"VersionId": "null"}
+
+    storage = S3PrivateObjectStorage(client=NullVersion(), bucket="agency-evidence")
+    content = b"evidence"
+    with pytest.raises(StorageIntegrityError, match="immutable object version"):
+        storage.put_private(
+            org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+            content=content, sha256=hashlib.sha256(content).hexdigest(),
+            byte_size=len(content),
+        )
+
+
+
+def test_s3_bucket_not_found_is_not_misreported_as_missing_evidence():
+    class MissingBucket(FakeS3):
+        def head_object(self, **kwargs):
+            error = FakeS3Error("NoSuchBucket")
+            error.response["ResponseMetadata"]["HTTPStatusCode"] = 404
+            raise error
+
+    storage = S3PrivateObjectStorage(client=MissingBucket(), bucket="agency-evidence")
+    with pytest.raises(ObjectStorageError, match="metadata could not be read"):
+        storage.head_private(
+            org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+            object_version="version-1",
+        )
+
+
+
+def test_s3_storage_builder_stays_disabled_without_explicit_enablement():
+    from types import SimpleNamespace
+
+    assert build_red_team_evidence_storage(
+        SimpleNamespace(red_team_evidence_s3_enabled=False)
+    ) is None
+
+
+
+def test_s3_adapter_round_trips_through_red_team_evidence_writer():
+    from app.red_team_evidence import write_red_team_evidence
+
+    client = FakeS3()
+    storage = S3PrivateObjectStorage(
+        client=client, bucket="agency-evidence", prefix="private/red-team",
+    )
+    receipt = write_red_team_evidence(
+        storage,
+        org_id=ORG,
+        workspace_id=WORKSPACE,
+        assessment_id="00000000-0000-0000-0000-000000000004",
+        attempt_id="00000000-0000-0000-0000-000000000005",
+        scenario_id="synthetic.storage-roundtrip",
+        data_class="synthetic",
+        evidence={"observed": "SYNTHETIC_ONLY"},
+    )
+    assert receipt.reference.startswith("evidence://")
+    assert len(client.objects) == 1
+    stored_key = next(iter(client.objects))[0]
+    assert stored_key.startswith("private/red-team/")
