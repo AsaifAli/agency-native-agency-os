@@ -178,7 +178,7 @@ def test_environment_factory_builds_only_a_small_checkpoint_role_pool(monkeypatc
 
     monkeypatch.setenv(
         "AGENCY_OS_CHECKPOINT_DATABASE_URL",
-        "postgresql://agency_os_checkpoint_worker:secret@localhost/agency_os",
+        "postgresql://agency_os_checkpoint_worker_local:secret@localhost/agency_os",
     )
     engine = Mock()
     engine.dialect.name = "postgresql"
@@ -193,7 +193,7 @@ def test_environment_factory_builds_only_a_small_checkpoint_role_pool(monkeypatc
     verify_role.assert_called_once_with(engine)
 
     create_engine.assert_called_once_with(
-        "postgresql://agency_os_checkpoint_worker:secret@localhost/agency_os",
+        "postgresql://agency_os_checkpoint_worker_local:secret@localhost/agency_os",
         pool_pre_ping=True,
         pool_size=2,
         max_overflow=0,
