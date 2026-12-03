@@ -9,7 +9,7 @@ import sqlalchemy as sa
 revision = "z9d4f6a8b0c2"
 down_revision = "z8b2d4f6a1c3"
 branch_labels = None
-depends_on = None
+depends_on = "f0a1b2c3d4e5"
 
 
 def upgrade() -> None:
