@@ -554,3 +554,31 @@ def test_dispatch_does_not_ack_after_lease_is_reclaimed_during_handler(outbox_co
     assert row.attempts == 2
     assert row.published_at is None
 
+
+
+def test_acknowledge_accepts_atomic_consumer_completion_for_same_claim_generation(outbox_context):
+    from app.outbox_service import _acknowledge, _message
+
+    ctx = outbox_context
+    event_id = add_event(ctx)
+    messages = claim_outbox_batch(
+        ctx["db"], worker_id="atomic-worker", event_types={"test.event"},
+        limit=1, lease_seconds=60,
+    )
+    ctx["db"].commit()
+    message = messages[0]
+
+    row = ctx["db"].query(OutboxEvent).filter_by(id=event_id).one()
+    row.status = "published"
+    row.published_at = datetime.now(timezone.utc)
+    row.claimed_by = None
+    row.lease_expires_at = None
+    ctx["db"].commit()
+
+    # A capability RPC may atomically commit its domain transition and outbox
+    # acknowledgement. The dispatcher acknowledgement must treat that same
+    # attempt as complete rather than misclassifying it as lost ownership.
+    _acknowledge(ctx["Session"], message=message, worker_id="atomic-worker")
+
+    assert row.status == "published"
+    assert row.attempts == 1
