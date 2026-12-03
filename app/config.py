@@ -127,6 +127,8 @@ class Settings(BaseSettings):
     agency_mcp_enabled: bool = False
     agency_mcp_public_base_url: str = ""
     agency_mcp_enabled_tool_keys: str = ""
+    # Read-only SEP-2640 Skills extension; skills never grant OS tools or permissions.
+    agency_mcp_enabled_skill_names: str = "claude-runtime-engineering,market-research-briefing,cowork-hybrid-operations,research-first-engineering,secure-skill-admission,release-readiness"
     agency_mcp_requests_per_minute: int = Field(default=120, ge=1, le=1000)
     agency_mcp_max_concurrent_requests: int = Field(default=8, ge=1, le=64)
     agency_mcp_max_request_body_bytes: int = Field(default=1048576, ge=1024, le=4194304)

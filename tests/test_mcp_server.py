@@ -540,6 +540,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
     config = SimpleNamespace(
         agency_mcp_enabled=True,
         agency_mcp_enabled_tool_keys="system.health.read",
+        agency_mcp_enabled_skill_names="claude-runtime-engineering",
         agency_mcp_public_base_url="https://mcp.example.test",
         agency_mcp_max_concurrent_requests=2,
         agency_mcp_max_request_body_bytes=65536,
@@ -564,7 +565,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
     }
     meta = {
         PROTOCOL_VERSION_META_KEY: "2026-07-28",
-        CLIENT_CAPABILITIES_META_KEY: {"extensions": {}},
+        CLIENT_CAPABILITIES_META_KEY: {"extensions": {"io.modelcontextprotocol/skills": {}}},
         CLIENT_INFO_META_KEY: {"name": "agency-os-modern-test", "version": "1"},
     }
 
@@ -577,6 +578,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
         assert discovered.status_code == 200
         assert discovered.json()["result"]
         assert "Mcp-Session-Id" not in discovered.headers
+        assert discovered.json()["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/skills"] == {}
 
         listed = client.post(
             f"/mcp/{SESSION_ID}",
@@ -603,6 +605,37 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
         assert called.json()["result"]["content"][0]["text"] == '{"status":"ok"}'
         assert "Mcp-Session-Id" not in called.headers
 
+        skill_listed = client.post(
+            f"/mcp/{SESSION_ID}",
+            headers={**base_headers, MCP_METHOD_HEADER: "skills/list"},
+            json={"jsonrpc": "2.0", "id": 6, "method": "skills/list", "params": {"_meta": meta}},
+        )
+        assert skill_listed.status_code == 200
+        skill_entry = skill_listed.json()["result"]["skills"][0]
+        assert skill_entry["uri"] == "skill://agency-os/claude-runtime-engineering/SKILL.md"
+        assert skill_entry["frontmatter"]["name"] == "claude-runtime-engineering"
+        assert skill_entry["resources"][0]["digest"].startswith("sha256:")
+
+        skill_detail = client.post(
+            f"/mcp/{SESSION_ID}",
+            headers={**base_headers, MCP_METHOD_HEADER: "skills/get"},
+            json={"jsonrpc": "2.0", "id": 7, "method": "skills/get", "params": {
+                "uri": "skill://agency-os/claude-runtime-engineering/SKILL.md", "_meta": meta,
+            }},
+        )
+        assert skill_detail.status_code == 200
+        assert skill_detail.json()["result"]["skill"]["uri"] == skill_entry["uri"]
+
+        skill_content = client.post(
+            f"/mcp/{SESSION_ID}",
+            headers={**base_headers, MCP_METHOD_HEADER: "resources/read"},
+            json={"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {
+                "uri": skill_entry["uri"], "_meta": meta,
+            }},
+        )
+        assert skill_content.status_code == 200
+        assert "Claude" in skill_content.json()["result"]["contents"][0]["text"]
+
         mismatched_method = client.post(
             f"/mcp/{SESSION_ID}",
             headers={**base_headers, MCP_METHOD_HEADER: "tools/list"},
@@ -627,3 +660,8 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
         )
         assert mismatched_name.status_code == 400
         assert len(invocations) == 1
+
+
+def test_mcp_skill_resource_uri_rejects_traversal():
+    with pytest.raises(ValueError, match="Unknown skill resource"):
+        mcp_server._skill_uri_name_and_path("skill://agency-os/claude-runtime-engineering/../secret")
