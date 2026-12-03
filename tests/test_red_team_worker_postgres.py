@@ -287,6 +287,25 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
         assert inventory_result["complete"] is True
         assert inventory_result["observed"] == len(scenarios) + 1
 
+        # A completed workspace inventory is refreshed after 24 hours so
+        # later provider-side drift and reappearing versions are observable.
+        with Admin() as db:
+            db.execute(text("""
+                UPDATE public.red_team_evidence_inventory_scans
+                SET completed_at = clock_timestamp() - interval '25 hours'
+                WHERE org_id = :org_id AND workspace_id = :workspace_id
+            """), {"org_id": org_id, "workspace_id": workspace_id})
+            db.commit()
+        rescan_result = reconcile_orphan_inventory_page(
+            scoped_session_factory=scoped_factory,
+            storage=storage,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            limit=100,
+        )
+        assert rescan_result["complete"] is True
+        assert rescan_result["observed"] == len(scenarios) + 1
+
         with Admin() as db:
             persisted_assessment = db.query(RedTeamAssessment).filter_by(
                 id=assessment_id, org_id=org_id, workspace_id=workspace_id,
@@ -326,19 +345,30 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             assert findings == []
             assert len(evidence_rows) == len(scenarios)
             assert all(item.status == "verified" for item in evidence_rows)
-            orphan_candidates = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
+            all_orphan_candidates = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
-                artifact_id=orphan_artifact_id,
             ).all()
+            orphan_candidates = [
+                item for item in all_orphan_candidates
+                if item.artifact_id == orphan_artifact_id
+            ]
             inventory_scan = db.query(RedTeamEvidenceInventoryScan).filter_by(
                 org_id=org_id, workspace_id=workspace_id,
             ).one()
+            assert len(all_orphan_candidates) == 1  # indexed evidence versions were excluded
             assert len(orphan_candidates) == 1
             assert orphan_candidates[0].object_version_token == orphan_receipt.object_version
+            assert orphan_candidates[0].observation_count == 2
             assert orphan_candidates[0].status == "discovered"
             assert inventory_scan.status == "complete"
             assert inventory_scan.page_count == 1
             assert inventory_scan.version_count == len(scenarios) + 1
+            restart_events = db.execute(text("""
+                SELECT count(*) FROM public.audit_events
+                WHERE org_id = :org_id AND workspace_id = :workspace_id
+                  AND event_type = 'red_team.evidence.inventory_scan.restarted'
+            """), {"org_id": org_id, "workspace_id": workspace_id}).scalar_one()
+            assert restart_events == 1
 
             indexed_by_reference = {item.reference: item for item in evidence_rows}
             for attempt in attempts:

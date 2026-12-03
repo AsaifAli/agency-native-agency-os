@@ -297,3 +297,18 @@ def test_inventory_cursor_load_rpc_casts_varchar_columns_to_declared_text_types(
     assert "scan.key_marker::text" in migration
     assert "scan.version_marker::text" in migration
     assert "scan.status::text" in migration
+
+
+def test_inventory_scan_restarts_completed_workspace_scan_after_24_hours():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "t3v5x7z9b1d3_red_team_inventory_scan_recurrence.py"
+    ).read_text()
+    assert 'revision = "t3v5x7z9b1d3"' in migration
+    assert 'down_revision = "t2u4v6x8z0a2"' in migration
+    assert "interval '24 hours'" in migration
+    assert "red_team.evidence.inventory_scan.restarted" in migration
+    assert "status = 'ready'" in migration
