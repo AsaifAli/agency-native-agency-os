@@ -31,3 +31,10 @@ The schema currently limits assessments to local/development/staging and public/
 - Connect the release decision to the actual deployment/release action. The current decision API is not yet wired into a deployment adapter or production-release endpoint, and production assessments remain disallowed.
 - Add trusted runner attestation and enforce the gate against the exact deployed artifact digest, not only the Git commit.
 - Add artifact-reference validation and scanning before accepting evidence references from a runner.
+
+
+## Evidence index reconciliation boundary
+
+The exact-version evidence index is reconciled through a bounded worker operation using the existing transaction-scoped workspace maintenance capability. The worker receives only evidence metadata for its active workspace and reports verification outcomes through narrowly scoped SECURITY DEFINER RPCs; it receives no direct table privileges. Verification checks the exact object version, object key, SHA-256, byte size, and embedded assessment/attempt/scenario/data-class scope. Missing objects and unverifiable or integrity-failed objects cease to qualify for release clearance. Provider outages are recorded as unverified rather than misreported as missing.
+
+This operation does not assign a retention period, enumerate provider-side objects, or delete evidence. Retention remains unset until a founder-approved workspace/classification policy exists. Physical deletion remains a separate approval-gated workflow, and legal holds are not bypassed. Provider-side orphan discovery requires a reviewed provider listing/inventory capability and is not claimed by this reconciliation pass.
