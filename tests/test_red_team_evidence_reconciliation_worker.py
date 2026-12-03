@@ -406,3 +406,51 @@ def test_orphan_inventory_reconciliation_rejects_cursor_for_another_workspace(mo
             workspace_id="00000000-0000-0000-0000-000000000002",
         )
     storage.list_private_versions_page.assert_not_called()
+
+
+def test_orphan_inventory_page_rejects_workspace_scope_mismatch_before_candidate_writes():
+    from contextlib import contextmanager
+    from app.red_team_evidence_orphan_worker import record_orphan_inventory_page
+
+    db = _ReconciliationDB([])
+    db.commits = 0
+    db.rollbacks = 0
+
+    def execute(statement, parameters=None):
+        sql = str(statement)
+        db.calls.append((sql, parameters or {}))
+        if "load_red_team_evidence_inventory_scan" in sql:
+            return _Rows([{
+                "org_id": "00000000-0000-0000-0000-000000000099",
+                "workspace_id": "00000000-0000-0000-0000-000000000098",
+                "key_marker": None, "version_marker": None,
+                "offset_value": 0, "status": "ready",
+                "page_count": 0, "version_count": 0, "completed_at": None,
+            }])
+        raise AssertionError("workspace mismatch must be rejected before candidate writes")
+
+    db.execute = execute
+    db.commit = lambda: setattr(db, "commits", db.commits + 1)
+    db.rollback = lambda: setattr(db, "rollbacks", db.rollbacks + 1)
+
+    @contextmanager
+    def scoped_factory():
+        yield db
+
+    with pytest.raises(RuntimeError, match="inventory cursor workspace capability mismatch"):
+        record_orphan_inventory_page(
+            scoped_session_factory=scoped_factory,
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            versions=[SimpleNamespace(
+                artifact_id="00000000-0000-0000-0000-000000000011",
+                object_version="provider-version",
+                is_delete_marker=False,
+            )],
+            expected_cursor={"key_marker": None, "version_marker": None, "offset": 0},
+            next_cursor={"key_marker": "next", "version_marker": None, "offset": 0},
+        )
+
+    assert db.commits == 0
+    assert db.rollbacks == 1
+    assert not any("record_red_team_evidence_orphan_candidate" in sql for sql, _ in db.calls)
