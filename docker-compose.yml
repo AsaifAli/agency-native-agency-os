@@ -119,7 +119,7 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=64m
     env_file: .env.runtime
     environment:
-      AGENCY_OS_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker:${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
+      AGENCY_OS_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker_local:${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
     command: ["python", "-m", "app.audit_checkpoint_main"]
     restart: on-failure:5
     stop_grace_period: 45s
