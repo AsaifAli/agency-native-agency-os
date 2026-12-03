@@ -2293,6 +2293,14 @@ def test_managed_agents_uses_versioned_per_agent_provider_id():
     posted = []
 
     def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {"type": "cloud", "networking": {
+                    "type": "limited", "allowed_hosts": [],
+                    "allow_package_managers": False, "allow_mcp_servers": False,
+                }},
+            })
         if req.method == "GET" and req.url.path == "/v1/agents/agent_specialist_01":
             return httpx.Response(200, json={
                 "id": "agent_specialist_01", "archived_at": None,
@@ -2421,6 +2429,14 @@ def test_multiagent_thread_event_requires_valid_child_thread_id():
 def test_managed_agents_pins_provider_version_in_session_request():
     posted = []
     def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {"type": "cloud", "networking": {
+                    "type": "limited", "allowed_hosts": [],
+                    "allow_package_managers": False, "allow_mcp_servers": False,
+                }},
+            })
         if req.method == "GET" and req.url.path == "/v1/agents/agent_specialist":
             return httpx.Response(200, json={
                 "id": "agent_specialist", "version": 7, "archived_at": None,
@@ -2508,6 +2524,14 @@ def test_native_outcome_event_starts_session_and_requires_satisfied_verdict():
         "max_iterations": 2,
     }
     def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {"type": "cloud", "networking": {
+                    "type": "limited", "allowed_hosts": [],
+                    "allow_package_managers": False, "allow_mcp_servers": False,
+                }},
+            })
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={
                 "id": "agent_test", "archived_at": None,
@@ -2548,6 +2572,14 @@ def test_native_outcome_event_starts_session_and_requires_satisfied_verdict():
 
 def test_native_outcome_max_iterations_requires_manual_review():
     def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {"type": "cloud", "networking": {
+                    "type": "limited", "allowed_hosts": [],
+                    "allow_package_managers": False, "allow_mcp_servers": False,
+                }},
+            })
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={
                 "id": "agent_test", "archived_at": None,
