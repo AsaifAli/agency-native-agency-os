@@ -99,15 +99,33 @@ def upgrade() -> None:
                OR p_next_offset IS NULL OR p_next_offset < 0
                OR p_version_count IS NULL OR p_version_count NOT BETWEEN 0 AND 1000
                OR p_is_complete IS NULL
-               OR (p_next_key_marker IS NOT NULL AND length(p_next_key_marker) > 1024)
-               OR (p_next_version_marker IS NOT NULL AND length(p_next_version_marker) > 1024)
+               OR (p_expected_key_marker IS NOT NULL AND (
+                    length(p_expected_key_marker) NOT BETWEEN 1 AND 1024
+                    OR p_expected_key_marker ~ '[^!-~]'
+               ))
+               OR (p_expected_version_marker IS NOT NULL AND (
+                    p_expected_key_marker IS NULL
+                    OR length(p_expected_version_marker) NOT BETWEEN 1 AND 1024
+                    OR p_expected_version_marker ~ '[^!-~]'
+               ))
+               OR (p_next_key_marker IS NOT NULL AND (
+                    length(p_next_key_marker) NOT BETWEEN 1 AND 1024
+                    OR p_next_key_marker ~ '[^!-~]'
+               ))
+               OR (p_next_version_marker IS NOT NULL AND (
+                    p_next_key_marker IS NULL
+                    OR length(p_next_version_marker) NOT BETWEEN 1 AND 1024
+                    OR p_next_version_marker ~ '[^!-~]'
+               ))
+               OR (p_expected_key_marker IS NOT NULL AND p_expected_offset <> 0)
+               OR (p_next_key_marker IS NOT NULL AND p_next_offset <> 0)
                OR (p_is_complete AND (
                     p_next_key_marker IS NOT NULL
                     OR p_next_version_marker IS NOT NULL
                     OR p_next_offset <> 0
                ))
                OR (NOT p_is_complete AND p_next_key_marker IS NULL
-                    AND p_next_version_marker IS NULL AND p_next_offset = 0) THEN
+                    AND p_next_offset = 0) THEN
                 RAISE EXCEPTION 'invalid Red Team inventory cursor advance'
                     USING ERRCODE = '22023';
             END IF;
