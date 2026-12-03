@@ -2141,3 +2141,105 @@ def test_native_research_rejects_invalid_domain_allowlists(domains):
         runtime._native_research_toolset(
             request(data_class=DataClass.public, runtime_config={"native_research": True})
         )
+
+
+
+def test_managed_agents_native_research_is_a_session_only_override():
+    posted = []
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {
+                    "type": "cloud",
+                    "networking": {
+                        "type": "limited",
+                        "allowed_hosts": ["example.com"],
+                        "allow_package_managers": False,
+                        "allow_mcp_servers": False,
+                    },
+                },
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            body = json.loads(req.content)
+            posted.append(body)
+            assert body["agent"]["type"] == "agent_with_overrides"
+            assert body["agent"]["id"] == "agent_test"
+            assert body["agent"]["mcp_servers"] == []
+            toolset = body["agent"]["tools"][0]
+            assert toolset["type"] == "agent_toolset_20260401"
+            assert toolset["default_config"] == {"enabled": False}
+            assert {item["name"] for item in toolset["configs"]} == {"web_search", "web_fetch"}
+            return httpx.Response(200, json={"id": "sesn_native_research"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_native_research":
+            return httpx.Response(200, json={"id": "sesn_native_research", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_native_research/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Research draft prepared."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(
+            claude_managed_native_research_enabled=True,
+            claude_managed_native_research_allowed_domains="example.com",
+        ),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    result = runtime.start(request(
+        data_class=DataClass.public,
+        runtime_config={"native_research": True},
+    ))
+    assert result.status == "succeeded"
+    assert len(posted) == 1
+    assert posted[0]["agent"]["tools"][0]["configs"][0]["allowed_domains"] == ["example.com"]
+
+
+def test_managed_agents_native_research_requires_matching_environment_egress():
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {
+                    "type": "cloud",
+                    "networking": {
+                        "type": "limited",
+                        "allowed_hosts": [],
+                        "allow_package_managers": False,
+                        "allow_mcp_servers": False,
+                    },
+                },
+            })
+        raise AssertionError("No session should be created when environment egress does not match")
+
+    runtime = ManagedAgentsRuntime(
+        config(
+            claude_managed_native_research_enabled=True,
+            claude_managed_native_research_allowed_domains="example.com",
+        ),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with pytest.raises(RuntimeNotConfiguredError, match="exact OS-approved egress hosts"):
+        runtime.start(request(
+            data_class=DataClass.public,
+            runtime_config={"native_research": True},
+        ))

@@ -53,7 +53,7 @@ The base provider Agent remains limited to exact OS-registered custom tools. Nat
 
 The worker uses the OS database identity directly; it does not place a machine token or provider secret in prompts or provider event content. Prompts are not the security boundary. Explicit policy denials return a generic tool error to the agent; unexpected gateway/database failures propagate to the worker retry path instead of being presented as a successful tool response.
 
-The current registry does **not** expose web search, web fetch, arbitrary URL retrieval, contact enrichment or prospect discovery. The lead-research capture tool stores source references supplied by the agent; those references are not independently verified by this adapter. Autonomous source discovery and source verification remain a separate milestone.
+The OS Tool Registry does **not** expose web search, web fetch, arbitrary URL retrieval, contact enrichment or prospect discovery as OS custom tools. A reviewed agent may instead receive Claude-native `web_search` and `web_fetch` through the per-session override described above. Search/fetch are restricted to the deployment's explicit domain allowlist and remain unavailable unless the agent version opts in. Provider-supplied citations and URLs are still untrusted evidence: the OS does not independently verify source authenticity, freshness or factual claims, and the lead-research capture tool stores source references supplied by the agent. Contact enrichment and prospect discovery remain separate milestones.
 
 ## External configuration
 
