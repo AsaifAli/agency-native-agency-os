@@ -229,3 +229,37 @@ def test_provision_agent_journals_non_object_success_response_for_manual_review(
             provision_agent(client, journal, "market-research", manifest())
     stored = json.loads(journal.read_text())
     assert stored["agents"]["market-research"]["status"] == "manual_review"
+
+
+def test_provision_agent_rejects_journal_key_rebinding_to_another_provider_agent(tmp_path):
+    journal = tmp_path / "agents.json"
+    journal.write_text(json.dumps({
+        "schema_version": 1,
+        "agents": {"market-research": {
+            "status": "ready",
+            "agent_id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": 1,
+            "config_sha256": "0" * 64,
+        }},
+    }))
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(
+        lambda _: (_ for _ in ()).throw(AssertionError("must not contact provider"))
+    )) as client:
+        with pytest.raises(AgentProvisioningError, match="differs from this journal key"):
+            provision_agent(
+                client, journal, "market-research", manifest(),
+                existing_agent_id="agent_another",
+            )
+
+
+def test_provision_agent_creates_private_lock_file(tmp_path):
+    journal = tmp_path / "agents.json"
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={
+            "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": 1,
+            "archived_at": None,
+        })
+    )) as client:
+        provision_agent(client, journal, "market-research", manifest())
+    assert (tmp_path / "agents.json.lock").stat().st_mode & 0o777 == 0o600

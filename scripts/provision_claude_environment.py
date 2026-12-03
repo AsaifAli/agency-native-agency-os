@@ -6,12 +6,14 @@ network policy changes can broaden sandbox egress for every session using it.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import ipaddress
 import json
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -87,6 +89,23 @@ def build_environment_payload(manifest: object) -> dict[str, Any]:
     }
 
 
+@contextmanager
+def _journal_lock(path: Path):
+    """Serialize provisioning across processes; provider create APIs lack idempotency keys."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = path.with_name(path.name + ".lock")
+    if lock_path.is_symlink():
+        raise EnvironmentProvisioningError("Environment lock must not be a symbolic link.")
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
 def _load_journal(path: Path) -> dict:
     if path.is_symlink():
         raise EnvironmentProvisioningError("Environment journal must not be a symbolic link.")
@@ -123,7 +142,7 @@ def _save_journal(path: Path, value: dict) -> None:
             os.unlink(temporary)
 
 
-def provision_environment(
+def _provision_environment_locked(
     client: httpx.Client, journal_path: Path, key: str, manifest: dict,
 ) -> dict[str, Any]:
     if not isinstance(key, str) or re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,79}", key) is None:
@@ -180,6 +199,13 @@ def provision_environment(
     }
     _save_journal(journal_path, journal)
     return {"key": key, "environment_id": environment_id, "status": "created"}
+
+
+def provision_environment(
+    client: httpx.Client, journal_path: Path, key: str, manifest: dict,
+) -> dict[str, Any]:
+    with _journal_lock(journal_path):
+        return _provision_environment_locked(client, journal_path, key, manifest)
 
 
 def main() -> int:

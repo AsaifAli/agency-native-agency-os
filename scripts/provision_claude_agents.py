@@ -7,11 +7,13 @@ founder-approved immutable AgentVersion before runtime dispatch can use it.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import re
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -193,6 +195,23 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
     return payload
 
 
+@contextmanager
+def _journal_lock(path: Path):
+    """Serialize provisioning across processes; provider create APIs lack idempotency keys."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = path.with_name(path.name + ".lock")
+    if lock_path.is_symlink():
+        raise AgentProvisioningError("Provisioning lock must not be a symbolic link.")
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        os.chmod(lock_path, 0o600)
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
 def _load_journal(path: Path) -> dict:
     if path.is_symlink():
         raise AgentProvisioningError("Provisioning journal must not be a symbolic link.")
@@ -229,7 +248,7 @@ def _save_journal(path: Path, value: dict) -> None:
             os.unlink(temporary)
 
 
-def provision_agent(
+def _provision_agent_locked(
     client: httpx.Client,
     journal_path: Path,
     key: str,
@@ -259,10 +278,11 @@ def provision_agent(
                 or mapped_version < 1
             ):
                 raise AgentProvisioningError("Provisioning journal is missing a valid provider Agent ID/version.")
+            if existing_agent_id is not None and existing_agent_id != mapped_id:
+                raise AgentProvisioningError("The supplied provider Agent ID differs from this journal key.")
             if current.get("config_sha256") == digest:
                 return {"key": key, "agent_id": mapped_id, "version": mapped_version, "status": "unchanged"}
-            if existing_agent_id is None:
-                existing_agent_id = mapped_id
+            existing_agent_id = mapped_id
     if existing_agent_id is not None and not _AGENT_ID_RE.fullmatch(existing_agent_id):
         raise AgentProvisioningError("existing_agent_id is invalid.")
     if existing_agent_id:
@@ -345,6 +365,16 @@ def provision_agent(
     }
     _save_journal(journal_path, journal)
     return {"key": key, "agent_id": returned_id, "version": returned_version, "status": "updated" if was_update else "created"}
+
+
+def provision_agent(
+    client: httpx.Client, journal_path: Path, key: str, manifest: dict,
+    *, existing_agent_id: str | None = None,
+) -> dict[str, Any]:
+    with _journal_lock(journal_path):
+        return _provision_agent_locked(
+            client, journal_path, key, manifest, existing_agent_id=existing_agent_id,
+        )
 
 
 def main() -> int:

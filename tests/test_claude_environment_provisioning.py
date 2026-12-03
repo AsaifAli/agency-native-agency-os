@@ -121,3 +121,16 @@ def test_provision_environment_rejects_provider_policy_drift(tmp_path):
             provision_environment(client, journal, "synthetic-research", manifest())
     stored = json.loads(journal.read_text())
     assert stored["environments"]["synthetic-research"]["status"] == "manual_review"
+
+
+def test_provision_environment_creates_private_lock_file(tmp_path):
+    journal = tmp_path / "environments.json"
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={
+            "id": "env_01AbCdEfGhIjKlMnOpQrStUv",
+            "archived_at": None,
+            "config": build_environment_payload(manifest())["config"],
+        })
+    )) as client:
+        provision_environment(client, journal, "synthetic-research", manifest())
+    assert (tmp_path / "environments.json.lock").stat().st_mode & 0o777 == 0o600
