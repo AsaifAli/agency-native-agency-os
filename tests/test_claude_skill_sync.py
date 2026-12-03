@@ -32,14 +32,23 @@ def test_sync_creates_skill_and_persists_provider_mapping(tmp_path):
 def test_sync_is_idempotent_for_unchanged_skill(tmp_path):
     mapping = tmp_path / "skills.json"
 
-    def handler(_request):
-        raise AssertionError("unchanged skill must not call provider")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.method == "POST"
+        assert request.url.path == "/v1/skills"
+        return httpx.Response(200, json={
+            "id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+            "latest_version_id": "skver_01AbCdEfGhIjKlMnOpQrStUv",
+        })
 
     with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
         first = sync_skill(client, mapping, "claude-runtime-engineering")
         second = sync_skill(client, mapping, "claude-runtime-engineering")
     assert first["status"] == "created"
     assert second["status"] == "unchanged"
+    assert len(calls) == 1
 
 
 def test_sync_refuses_to_repeat_an_ambiguous_provider_write(tmp_path):

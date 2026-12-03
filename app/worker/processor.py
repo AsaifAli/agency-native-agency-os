@@ -368,7 +368,7 @@ def process_one_execution(
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
-            data_class=execution.data_class, execution_id=execution.id,
+            data_class=execution.data_class, runtime=execution.runtime, execution_id=execution.id,
             deadline_at=execution_deadline_at,
             client_authorized=execution.client_authorized,
             agent_name=agent_version.name if agent_version else agent.name,

@@ -27,7 +27,7 @@ def validate_multiagent_config(value: object) -> dict:
                 raise ValueError(f"each multiagent {group} entry must pin an OS Agent and AgentVersion")
             agent_id, version_id = entry.get("agent_id"), entry.get("version_id")
             if not isinstance(agent_id, str) or not _AGENT_ID_RE.fullmatch(agent_id):
-                raise ValueError("multiagent Agent ID is invalid")
+                raise ValueError("multiagent must pin an OS Agent ID")
             if not isinstance(version_id, str) or not _AGENT_ID_RE.fullmatch(version_id):
                 raise ValueError("multiagent AgentVersion ID is invalid")
             key = (agent_id, version_id)

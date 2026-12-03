@@ -13,6 +13,7 @@ class ExecutionRequest:
     task_id: str
     agent_id: str
     data_class: DataClass
+    runtime: str = "mock"
     execution_id: str | None = None
     # Absolute OS-owned deadline persisted on the execution and shared across retries.
     deadline_at: datetime | None = None
