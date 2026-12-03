@@ -1425,51 +1425,6 @@ def get_red_team_assessment_report(
 
 @router.post(
     "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
-        row[0] for row in db.query(RedTeamEvidenceObject.reference).filter(
-            RedTeamEvidenceObject.org_id == org_id,
-            RedTeamEvidenceObject.workspace_id == workspace_id,
-            RedTeamEvidenceObject.assessment_id == assessment_id,
-            RedTeamEvidenceObject.status == "verified",
-            or_(
-                RedTeamEvidenceObject.retention_until.is_(None),
-                RedTeamEvidenceObject.retention_until > now,
-                RedTeamEvidenceObject.legal_hold.is_(True),
-            ),
-        ).all()
-    }
-    document = build_red_team_report(
-        assessment=assessment,
-        attempts=attempts,
-        findings=findings,
-        verified_evidence_references=verified_evidence,
-        report_type=report_type,
-        generated_at=now,
-    )
-    try:
-        signed = sign_red_team_report(
-            document,
-            key_id=settings.red_team_report_signing_key_id,
-            private_key_b64=settings.red_team_report_signing_private_key_b64,
-        )
-    except (TypeError, ValueError):
-        raise HTTPException(503, "Red Team report signing configuration is invalid") from None
-
-    record_event(
-        db, org_id, principal.user.id, "red_team.report.generated",
-        "red_team_assessment", assessment.id, workspace_id,
-        {
-            "report_type": report_type,
-            "report_sha256": signed["sha256"],
-            "signing_key_id": signed["key_id"],
-            "schema_version": document["schema_version"],
-        },
-    )
-    db.commit()
-    return signed
-
-
-@router.post(
-    "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
     response_model=QAIssueOut,
 )
 def create_qa_issue_from_red_team_finding(
