@@ -203,6 +203,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     red_team_processed.assert_called_once()
     assert red_team_processed.call_args.kwargs == {
         "worker_id": "test-worker", "batch_size": 10,
+        "evidence_storage": evidence_storage,
     }
     assert red_team_processed.call_args.args[0] is not None
     evidence_reconciliation.assert_called_once()

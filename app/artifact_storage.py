@@ -365,6 +365,9 @@ def build_red_team_evidence_storage(settings):
         "region_name": settings.red_team_evidence_s3_region,
         "config": Config(
             signature_version="s3v4",
+            connect_timeout=5,
+            read_timeout=15,
+            retries={"max_attempts": 3, "mode": "standard"},
             s3={"addressing_style": "path" if settings.red_team_evidence_s3_force_path_style else "auto"},
         ),
     }

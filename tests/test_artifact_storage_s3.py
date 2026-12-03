@@ -3,7 +3,10 @@ from io import BytesIO
 
 import pytest
 
-from app.artifact_storage import ObjectNotFound, ObjectStorageError, S3PrivateObjectStorage, StorageIntegrityError
+from app.artifact_storage import (
+    ObjectNotFound, ObjectStorageError, S3PrivateObjectStorage,
+    StorageIntegrityError, build_red_team_evidence_storage,
+)
 
 
 ORG = "00000000-0000-0000-0000-000000000001"
@@ -132,3 +135,12 @@ def test_s3_bucket_not_found_is_not_misreported_as_missing_evidence():
             org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
             object_version="version-1",
         )
+
+
+
+def test_s3_storage_builder_stays_disabled_without_explicit_enablement():
+    from types import SimpleNamespace
+
+    assert build_red_team_evidence_storage(
+        SimpleNamespace(red_team_evidence_s3_enabled=False)
+    ) is None

@@ -92,6 +92,7 @@ def _run_red_team_attempts(
     *,
     worker_id: str,
     batch_size: int,
+    evidence_storage: PrivateObjectStorage | None = None,
 ) -> int:
     """Process a bounded number of queued attempts inside the leased workspace."""
     processed = 0
@@ -100,6 +101,7 @@ def _run_red_team_attempts(
             session_factory=session_factory,
             worker_id=worker_id,
             lease_seconds=min(settings.worker_lease_seconds, 300),
+            evidence_storage=evidence_storage,
         ):
             break
         processed += 1
@@ -364,6 +366,7 @@ def run_worker(
                         red_team_processed = _run_red_team_attempts(
                             scoped_factory, worker_id=worker_id,
                             batch_size=maintenance_batch_size,
+                            evidence_storage=red_team_evidence_storage,
                         )
                     if not stop_event.is_set() and red_team_evidence_storage is not None:
                         evidence_reconciled = reconcile_red_team_evidence_in_scoped_workspace(
