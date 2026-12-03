@@ -634,8 +634,7 @@ def test_checkpoint_identity_and_red_team_history_have_a_nonredundant_release_he
 
     identity = script.get_revision("r5c6d7e8f9a0")
     release = script.get_revision("m8n0p2r4t6v8")
-    assert set(_revision_parents(identity)) == {
-        "q4b2c3d4e5f6", "f2a4c6e8b0d1",
-    }
+    assert identity.down_revision == "f2a4c6e8b0d1"
+    assert _is_ancestor(script, "q4b2c3d4e5f6", "r5c6d7e8f9a0")
     assert release.down_revision == "r5c6d7e8f9a0"
     assert script.get_heads() == ["m8n0p2r4t6v8"]
