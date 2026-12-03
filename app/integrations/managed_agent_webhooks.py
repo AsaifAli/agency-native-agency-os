@@ -191,26 +191,49 @@ async def receive_managed_agent_webhook(request: Request, db: Session = Depends(
     return {"accepted": True, "duplicate": False}
 
 
+def _validated_webhook_outbox_payload(message) -> dict:
+    """Validate the persisted provider event again at the worker trust boundary."""
+    payload = message.payload
+    required = {
+        "provider_webhook_id", "provider_event_type",
+        "provider_session_id", "provider_event_created_at",
+    }
+    if (
+        message.event_type != "claude.managed_agent.webhook_received"
+        or isinstance(message.schema_version, bool) or message.schema_version != 1
+        or message.aggregate_type != "provider_session"
+        or not isinstance(message.org_id, str) or not message.org_id
+        or not isinstance(message.workspace_id, str) or not message.workspace_id
+        or message.aggregate_id != message.workspace_id
+        or not isinstance(message.idempotency_key, str)
+        or not isinstance(payload, dict) or set(payload) != required
+    ):
+        raise ValueError("Invalid Managed Agents webhook outbox event")
+
+    webhook_id = payload.get("provider_webhook_id")
+    session_id = payload.get("provider_session_id")
+    event_type = payload.get("provider_event_type")
+    created_at = payload.get("provider_event_created_at")
+    if (
+        not isinstance(webhook_id, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,160}", webhook_id) is None
+        or not isinstance(session_id, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None
+        or not isinstance(event_type, str)
+        or re.fullmatch(r"session\\.[A-Za-z0-9_.-]{1,120}", event_type) is None
+        or not isinstance(created_at, str) or len(created_at) > 64
+        or any(not character.isprintable() for character in created_at)
+        or message.idempotency_key != f"claude-managed-agent-webhook:{webhook_id}"
+    ):
+        raise ValueError("Invalid Managed Agents webhook outbox payload")
+    return payload
+
+
 def create_managed_agent_webhook_handler(*, session_factory):
     """Build an idempotent audit consumer bound to a leased OS workspace."""
 
     def consume(message):
-        payload = message.payload
-        required = {
-            "provider_webhook_id", "provider_event_type",
-            "provider_session_id", "provider_event_created_at",
-        }
-        if (
-            message.event_type != "claude.managed_agent.webhook_received"
-            or message.schema_version != 1
-            or message.aggregate_type != "provider_session"
-            or not message.org_id or not message.workspace_id
-            or not isinstance(payload, dict) or set(payload) != required
-            or not isinstance(payload.get("provider_webhook_id"), str)
-            or not isinstance(payload.get("provider_session_id"), str)
-            or not isinstance(payload.get("provider_event_type"), str)
-        ):
-            raise ValueError("Invalid Managed Agents webhook outbox event")
+        payload = _validated_webhook_outbox_payload(message)
 
         with session_factory() as db:
             matches = (
