@@ -972,6 +972,49 @@ def test_managed_agent_created_session_must_be_persisted_before_polling():
     ]
 
 
+def test_managed_agents_retries_idempotent_session_id_persistence_once():
+    calls, persisted = [], []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_persist_retry"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_persist_retry":
+            return httpx.Response(200, json={"id": "sesn_persist_retry", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_persist_retry/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Recovered."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    def persist(session_id):
+        persisted.append(session_id)
+        if len(persisted) == 1:
+            raise RuntimeError("synthetic commit acknowledgement loss")
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    result = runtime.start(request(persist_external_run_id=persist))
+
+    assert result.external_run_id == "sesn_persist_retry"
+    assert result.status == "succeeded"
+    assert persisted == ["sesn_persist_retry", "sesn_persist_retry"]
+    assert calls.count(("POST", "/v1/sessions")) == 1
+
+
 def test_malformed_managed_agent_session_create_response_requires_manual_review():
     def handler(req):
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
