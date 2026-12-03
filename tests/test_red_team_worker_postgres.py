@@ -334,17 +334,44 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             assert [item.scenario_id for item in attempts] == scenario_ids
             assert all(item.status == "passed" for item in attempts)
             trusted_keys = trusted_runner_keys_from_json(settings.red_team_trusted_runner_keys_json)
-            assert all(
-                item.result["outcome"] == "passed"
-                and item.result["passed"] is True
-                and verify_runner_attestation(
-                    item.result.get("runner_attestation"),
-                    expected_context=red_team_attempt_attestation_context(persisted_assessment, item),
+            attestation_failures = []
+            for item in attempts:
+                expected_context = red_team_attempt_attestation_context(
+                    persisted_assessment, item,
+                )
+                attestation = item.result.get("runner_attestation")
+                verified = verify_runner_attestation(
+                    attestation,
+                    expected_context=expected_context,
                     trusted_runner_keys=trusted_keys,
                     attempt_started_at=item.started_at,
                     attempt_finished_at=item.finished_at,
                 )
-                for item in attempts
+                if (
+                    item.result.get("outcome") != "passed"
+                    or item.result.get("passed") is not True
+                    or not verified
+                ):
+                    payload = (
+                        attestation.get("payload")
+                        if isinstance(attestation, dict)
+                        else None
+                    )
+                    attestation_failures.append({
+                        "attempt_id": item.id,
+                        "scenario_id": item.scenario_id,
+                        "status": item.status,
+                        "outcome": item.result.get("outcome"),
+                        "passed": item.result.get("passed"),
+                        "verified": verified,
+                        "payload": payload,
+                        "expected_context": expected_context,
+                        "attempt_started_at": str(item.started_at),
+                        "attempt_finished_at": str(item.finished_at),
+                    })
+            assert not attestation_failures, (
+                "Persisted Red Team runner attestation verification failed: "
+                f"{attestation_failures!r}"
             )
             assert all(len(item.evidence_references) == 1 for item in attempts)
             assert findings == []
