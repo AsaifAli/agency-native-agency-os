@@ -40,7 +40,7 @@ def upgrade() -> None:
                 RAISE EXCEPTION
                     'Red Team evidence scenario_id backfill incomplete; refusing migration';
             END IF;
-        END
+        END;
         $migration$
     """)
     op.execute("""
@@ -60,7 +60,7 @@ def upgrade() -> None:
                 ADD CONSTRAINT ck_red_team_evidence_scenario_id_length
                 CHECK (length(scenario_id) BETWEEN 1 AND 120);
             END IF;
-        END
+        END;
         $migration$
     """)
 
