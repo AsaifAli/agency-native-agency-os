@@ -112,7 +112,10 @@ def main() -> None:
             "Checkpoint provider initialization failed; error_type=%s",
             type(exc).__name__,
         )
-        raise RuntimeError("checkpoint provider initialization failed") from None
+        raise RuntimeError(
+            "checkpoint provider initialization failed; verify "
+            "AGENCY_OS_CHECKPOINT_ADAPTER_FACTORY"
+        ) from None
 
     try:
         database = PostgresCheckpointDatabase.from_environment()
@@ -121,7 +124,10 @@ def main() -> None:
             "Checkpoint database initialization failed; error_type=%s",
             type(exc).__name__,
         )
-        raise RuntimeError("checkpoint database initialization failed") from None
+        raise RuntimeError(
+            "checkpoint database initialization failed; verify "
+            "AGENCY_OS_CHECKPOINT_DATABASE_URL"
+        ) from None
 
     worker_id = database.worker_id
     logger.info("Starting isolated audit-checkpoint worker: worker_id=%s", worker_id)
