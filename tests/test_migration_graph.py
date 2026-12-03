@@ -558,7 +558,7 @@ def test_red_team_evidence_scope_digest_repair_precedes_worker_scope_read_rpc():
 def test_migration_revision_ids_are_unique():
     seen = {}
     revision_pattern = re.compile(
-        r"(?m)^revision(?:\\s*:\\s*[^=]+)?\\s*=\\s*['\\\"]([^'\\\"]+)['\\\"]"
+        r"(?m)^revision(?:[ \t]*:[ \t]*[^=]+)?[ \t]*=[ \t]*['"]([^'"]+)['"]"
     )
     for migration_path in sorted(Path("migrations/versions").glob("*.py")):
         source = migration_path.read_text(encoding="utf-8")
