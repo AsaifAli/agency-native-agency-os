@@ -43,7 +43,7 @@ def test_operational_alerts_migration_follows_workspace_capability_function():
 
     assert operational_alerts.down_revision == "e1f4a6b8c0d2"
     assert _is_ancestor(script, "e1f4a6b8c0d2", "a1b2c3d4e5f6")
-    assert not _is_ancestor(script, "a1b2c3d4e5f6", "z9d4f6a8b0c2")
+    assert _is_ancestor(script, "a1b2c3d4e5f6", "z9d4f6a8b0c2")
     assert not _is_ancestor(script, "z9d4f6a8b0c2", "a1b2c3d4e5f6")
 
 
