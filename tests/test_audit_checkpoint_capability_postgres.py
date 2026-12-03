@@ -105,7 +105,7 @@ def test_checkpoint_claim_and_material_are_bound_to_one_null_workspace_event():
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
     token = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, chain = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -163,7 +163,7 @@ def test_checkpoint_capability_rejects_event_substitution_and_stale_generation()
     org_a = audit_a = event_a = None
     org_b = audit_b = event_b = None
     token_a = token_b = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_a, audit_a, event_a, _ = _create_checkpoint_event(
             admin, suffix=f"{suffix}-a",
@@ -273,7 +273,7 @@ def test_expired_exhausted_checkpoint_lease_dead_letters_and_invalidates_capabil
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -321,7 +321,7 @@ def test_checkpoint_completion_publishes_only_the_active_event_and_invalidates_c
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
     token = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -369,7 +369,7 @@ def test_checkpoint_failure_requeues_with_bounded_backoff_and_safe_error_code():
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
     token = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -421,7 +421,7 @@ def test_checkpoint_failure_dead_letters_after_attempt_budget_is_exhausted():
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
     token = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -472,16 +472,23 @@ def test_concurrent_checkpoint_claims_never_issue_the_same_event_twice():
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
         )
-        worker_ids = (
-            f"checkpoint-worker-a-{suffix}",
-            f"checkpoint-worker-b-{suffix}",
+        peer_checkpoint = create_engine(
+            make_url(CHECKPOINT_URL).set(username="agency_os_checkpoint_worker_peer"),
+            pool_pre_ping=True,
         )
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [
-                executor.submit(_claim, checkpoint, worker_id=worker_id)
-                for worker_id in worker_ids
-            ]
-            results = [future.result(timeout=15) for future in futures]
+        worker_ids = (
+            "agency_os_checkpoint_worker_local",
+            "agency_os_checkpoint_worker_peer",
+        )
+        try:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [
+                    executor.submit(_claim, checkpoint, worker_id=worker_ids[0]),
+                    executor.submit(_claim, peer_checkpoint, worker_id=worker_ids[1]),
+                ]
+                results = [future.result(timeout=15) for future in futures]
+        finally:
+            peer_checkpoint.dispose()
 
         claimed_event_ids = [
             claim["event_id"] for _, claim in results if claim is not None
@@ -557,7 +564,7 @@ def test_checkpoint_completion_retry_is_idempotent_after_lost_ack_response():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -596,7 +603,7 @@ def test_checkpoint_failure_retry_is_idempotent_after_lost_ack_response():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -651,7 +658,7 @@ def test_checkpoint_snapshot_rpc_recomputes_chain_without_exposing_audit_payload
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, chain_sequence = _create_checkpoint_event(
             admin, suffix=suffix,
@@ -745,7 +752,7 @@ def test_checkpoint_snapshot_rpc_requires_stable_transaction_isolation():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(admin, suffix=suffix)
         token, claim = _claim(checkpoint, worker_id=worker_id)
@@ -773,7 +780,7 @@ def test_checkpoint_snapshot_rpc_rejects_expired_capability():
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(admin, suffix=suffix)
         token, claim = _claim(checkpoint, worker_id=worker_id)
@@ -812,7 +819,7 @@ def test_checkpoint_snapshot_rpc_rejects_cross_event_capability_substitution():
     suffix = uuid.uuid4().hex
     first = second = None
     org1 = audit1 = event1 = org2 = audit2 = event2 = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org1, audit1, event1, _ = _create_checkpoint_event(admin, suffix=f"{suffix}-one")
         org2, audit2, event2, _ = _create_checkpoint_event(admin, suffix=f"{suffix}-two")
@@ -857,7 +864,7 @@ def test_checkpoint_snapshot_rpc_rejects_chain_ledger_and_head_tampering(tamper_
     admin, checkpoint = _engines()
     suffix = uuid.uuid4().hex
     org_id = audit_id = event_id = None
-    worker_id = f"checkpoint-worker-{suffix}"
+    worker_id = "agency_os_checkpoint_worker_local"
     try:
         org_id, audit_id, event_id, _ = _create_checkpoint_event(admin, suffix=suffix)
         token, claim = _claim(checkpoint, worker_id=worker_id)
