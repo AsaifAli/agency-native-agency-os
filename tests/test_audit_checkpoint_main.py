@@ -120,7 +120,7 @@ def test_main_rejects_incomplete_or_unexpected_provider_factory_contract(
             create_checkpoint_adapters=lambda: factory_result
         ),
     )
-    with pytest.raises((TypeError, ValueError)):
+    with pytest.raises(RuntimeError, match="checkpoint provider initialization failed"):
         main_module.main()
 
 
