@@ -2608,6 +2608,7 @@ def test_archive_completed_child_threads_archives_only_idle_non_workflow_childre
                 {"id": "sthr_primary", "parent_thread_id": None, "status": "idle", "archived_at": None},
                 {"id": "sthr_idle", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": None, "workflow_run_id": None},
                 {"id": "sthr_workflow", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": None, "workflow_run_id": "wfrun_1"},
+                {"id": "sthr_advisor", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": None, "agent": {"type": "advisor", "name": "anthropic.advisor"}},
                 {"id": "sthr_archived", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": "2026-12-03T00:00:00Z"},
                 {"id": "sthr_terminated", "parent_thread_id": "sthr_primary", "status": "terminated", "archived_at": None},
             ], "next_page": None})
