@@ -151,6 +151,85 @@ def test_qa_issue_creation_is_workspace_scoped_and_audited(client):
         db.close()
 
 
+def test_qa_issue_ownership_and_due_date_are_workspace_scoped_and_audited(client):
+    created = create_issue(client)
+    assert created.status_code == 201, created.text
+    issue_id = created.json()["id"]
+    due_at = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+
+    db = client.session_factory()
+    try:
+        assignee = User(email="qa-assignee@example.test", display_name="QA Assignee")
+        db.add(assignee)
+        db.flush()
+        db.add(Membership(org_id=client.org_id, user_id=assignee.id, role=Role.operator))
+        db.add(WorkspaceGrant(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            user_id=assignee.id, granted_by=client.user_id,
+        ))
+        db.commit()
+        assignee_id = assignee.id
+    finally:
+        db.close()
+
+    response = client.patch(
+        f"/v1/orgs/{client.org_id}/qa/issues/{issue_id}/ownership",
+        headers=headers(), params={"workspace_id": client.ws_id},
+        json={"assigned_to_user_id": assignee_id, "due_at": due_at},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["assigned_to_user_id"] == assignee_id
+    assert response.json()["due_at"] is not None
+
+    db = client.session_factory()
+    try:
+        issue = db.query(QAIssue).filter_by(id=issue_id).one()
+        assert issue.assigned_to_user_id == assignee_id
+        assert issue.due_at is not None
+        from app.models import AuditEvent
+        event = db.query(AuditEvent).filter_by(
+            resource_type="qa_issue", resource_id=issue_id,
+            event_type="qa_issue.ownership_updated",
+        ).one()
+        assert event.payload["assignment_changed"] is True
+        assert event.payload["due_date_changed"] is True
+    finally:
+        db.close()
+
+
+def test_qa_issue_ownership_rejects_assignee_without_workspace_grant(client):
+    created = create_issue(client)
+    assert created.status_code == 201, created.text
+    db = client.session_factory()
+    try:
+        ungranted = User(email="qa-ungranted-owner@example.test", display_name="No Workspace Grant")
+        db.add(ungranted)
+        db.flush()
+        db.add(Membership(org_id=client.org_id, user_id=ungranted.id, role=Role.operator))
+        db.commit()
+        ungranted_id = ungranted.id
+    finally:
+        db.close()
+
+    response = client.patch(
+        f"/v1/orgs/{client.org_id}/qa/issues/{created.json()['id']}/ownership",
+        headers=headers(), params={"workspace_id": client.ws_id},
+        json={"assigned_to_user_id": ungranted_id},
+    )
+    assert response.status_code == 404
+
+
+def test_qa_issue_ownership_rejects_naive_due_date(client):
+    created = create_issue(client)
+    assert created.status_code == 201, created.text
+    response = client.patch(
+        f"/v1/orgs/{client.org_id}/qa/issues/{created.json()['id']}/ownership",
+        headers=headers(), params={"workspace_id": client.ws_id},
+        json={"due_at": "2026-12-04T12:00:00"},
+    )
+    assert response.status_code == 422
+
+
 def test_qa_issue_rejects_project_or_task_from_another_workspace(client):
     response = client.post(
         f"/v1/orgs/{client.org_id}/qa/issues",

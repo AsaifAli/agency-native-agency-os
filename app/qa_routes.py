@@ -16,7 +16,7 @@ from app.audit import record_event
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.domain_models import Milestone, Project, QAIssue
-from app.models import AuditEvent, EvaluationRun, Membership, Role, Task, WorkspaceGrant
+from app.models import AuditEvent, EvaluationRun, Membership, Role, Task, User, WorkspaceGrant
 from app.red_team_models import RedTeamFinding, RedTeamFindingVerification
 
 
@@ -47,6 +47,12 @@ class QAIssueCreate(BaseModel):
     actual_result: str = Field(default="", max_length=8000)
     evidence_references: list[str] = Field(default_factory=list, max_length=100)
     assigned_to_user_id: str | None = Field(default=None, max_length=36)
+    due_at: datetime | None = None
+
+
+class QAIssueOwnershipUpdate(BaseModel):
+    assigned_to_user_id: str | None = Field(default=None, max_length=36)
+    due_at: datetime | None = None
 
 
 class QAIssueTransition(BaseModel):
@@ -70,6 +76,7 @@ class QAIssueOut(BaseModel):
     actual_result: str
     evidence_references: list
     assigned_to_user_id: str | None
+    due_at: datetime | None
     retest_evaluation_run_id: str | None
     retest_evidence_trust: str | None
     fixed_at: datetime | None
@@ -136,9 +143,16 @@ def create_qa_issue(
         if milestone is None or milestone.project_id != body.project_id:
             raise HTTPException(409, "Task milestone does not belong to the selected project")
 
+    if body.due_at is not None and (body.due_at.tzinfo is None or body.due_at.utcoffset() is None):
+        raise HTTPException(422, "due_at must include a timezone")
+
     if body.assigned_to_user_id:
-        assigned_member = db.query(Membership).filter_by(
-            org_id=org_id, user_id=body.assigned_to_user_id,
+        assigned_member = db.query(Membership).join(
+            User, User.id == Membership.user_id,
+        ).filter(
+            Membership.org_id == org_id,
+            Membership.user_id == body.assigned_to_user_id,
+            User.active.is_(True),
         ).first()
         workspace_grant = db.query(WorkspaceGrant).filter_by(
             org_id=org_id, workspace_id=body.workspace_id,
@@ -160,6 +174,7 @@ def create_qa_issue(
         actual_result=_safe_text(body.actual_result),
         evidence_references=[_safe_text(value) for value in body.evidence_references],
         assigned_to_user_id=body.assigned_to_user_id,
+        due_at=_utc(body.due_at) if body.due_at is not None else None,
         created_by_user_id=p.user.id,
     )
     db.add(issue)
@@ -168,7 +183,9 @@ def create_qa_issue(
         db, org_id, p.user.id, "qa_issue.created", "qa_issue",
         issue.id, body.workspace_id,
         {"project_id": issue.project_id, "task_id": issue.task_id,
-         "severity": issue.severity, "status": issue.status},
+         "severity": issue.severity, "status": issue.status,
+         "assigned_to_user_id": issue.assigned_to_user_id,
+         "due_at": issue.due_at.isoformat() if issue.due_at else None},
     )
     db.commit()
     db.refresh(issue)
@@ -196,6 +213,70 @@ def list_qa_issues(
             raise HTTPException(422, "Invalid QA issue severity")
         query = query.filter(QAIssue.severity == severity)
     return query.order_by(QAIssue.updated_at.desc()).limit(limit).all()
+
+
+@router.patch("/issues/{issue_id}/ownership", response_model=QAIssueOut)
+def update_qa_issue_ownership(
+    org_id: str,
+    issue_id: str,
+    body: QAIssueOwnershipUpdate,
+    workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Update a QA issue's workspace-scoped owner and due date with audit."""
+    _authorize(org_id, workspace_id, p, db, write=True)
+    changed_fields = body.model_fields_set.intersection({"assigned_to_user_id", "due_at"})
+    if not changed_fields:
+        raise HTTPException(422, "At least one ownership or due-date field is required")
+
+    if "due_at" in changed_fields and body.due_at is not None:
+        if body.due_at.tzinfo is None or body.due_at.utcoffset() is None:
+            raise HTTPException(422, "due_at must include a timezone")
+
+    issue = db.query(QAIssue).filter_by(
+        id=issue_id, org_id=org_id, workspace_id=workspace_id,
+    ).with_for_update().first()
+    if issue is None:
+        raise HTTPException(404, "QA issue not found")
+    if issue.status == "closed":
+        raise HTTPException(409, "Closed QA issues cannot be reassigned or rescheduled")
+
+    if "assigned_to_user_id" in changed_fields:
+        assignee_id = body.assigned_to_user_id
+        if assignee_id is not None:
+            member = db.query(Membership).join(
+                User, User.id == Membership.user_id,
+            ).filter(
+                Membership.org_id == org_id,
+                Membership.user_id == assignee_id,
+                User.active.is_(True),
+            ).first()
+            grant = db.query(WorkspaceGrant).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                user_id=assignee_id, revoked_at=None,
+            ).first()
+            if member is None or grant is None:
+                raise HTTPException(404, "Assignee does not have active access to this workspace")
+        issue.assigned_to_user_id = assignee_id
+
+    if "due_at" in changed_fields:
+        issue.due_at = _utc(body.due_at) if body.due_at is not None else None
+
+    issue.updated_at = datetime.now(timezone.utc)
+    record_event(
+        db, org_id, p.user.id, "qa_issue.ownership_updated", "qa_issue",
+        issue.id, workspace_id,
+        {
+            "assigned_to_user_id": issue.assigned_to_user_id,
+            "due_at": issue.due_at.isoformat() if issue.due_at else None,
+            "assignment_changed": "assigned_to_user_id" in changed_fields,
+            "due_date_changed": "due_at" in changed_fields,
+        },
+    )
+    db.commit()
+    db.refresh(issue)
+    return issue
 
 
 @router.patch("/issues/{issue_id}/transition", response_model=QAIssueOut)

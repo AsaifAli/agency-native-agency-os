@@ -612,6 +612,7 @@ class QAIssue(Base):
     actual_result: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     evidence_references: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     assigned_to_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retest_evaluation_run_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     retest_evidence_trust: Mapped[str | None] = mapped_column(String(32), nullable=True)
     fixed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
