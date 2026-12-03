@@ -634,3 +634,22 @@ def test_report_sha256_audit_metadata_rejects_noncanonical_digest():
             trusted_internal_id_keys={"report_sha256"},
         )
     assert error.value.code == "INVALID_REPORT_DIGEST"
+
+def test_resume_event_callback_accepts_os_generated_numeric_continuation_token():
+    persisted = []
+    resume_token = "1234567890123456789"
+    request = _request(
+        request_metadata={
+            "control_request": {
+                "action": "resume",
+                "resume_token": resume_token,
+                "resume_event_id": None,
+            },
+        },
+        persist_resume_event=lambda token, event_id: persisted.append((token, event_id)),
+    )
+    protected, _ = protect_execution_request(request)
+
+    protected.persist_resume_event(resume_token, "evt_resume_worker_1")
+
+    assert persisted == [(resume_token, "evt_resume_worker_1")]
