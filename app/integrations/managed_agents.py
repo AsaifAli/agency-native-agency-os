@@ -1132,6 +1132,18 @@ class ManagedAgentsRuntime(AgentRuntime):
             raise RuntimeManualReviewRequired("No durable OS callback is available for workflow-stop reconciliation.")
         marker = f"[AGENCY_OS_STOP_WORKFLOWS:{request.execution_id}:{request.attempt_number}]"
         persisted_control = (request.request_metadata or {}).get("control_request") or {}
+        interrupt_event_id = persisted_control.get("interrupt_event_id")
+        if (
+            persisted_control.get("action") not in {"pause", "cancel"}
+            or not isinstance(interrupt_event_id, str) or not interrupt_event_id
+            or not any(
+                event.get("type") == "user.interrupt"
+                and event.get("id") == interrupt_event_id
+                and event.get("processed_at")
+                for event in events
+            )
+        ):
+            raise RuntimeManualReviewRequired("Workflow stop requires an acknowledged, persisted OS interruption.")
         persisted_event_id = persisted_control.get("workflow_stop_event_id")
         matching = []
         for event in events:
