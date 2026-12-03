@@ -1052,6 +1052,68 @@ class ManagedAgentsRuntime(AgentRuntime):
                     "Claude child/workflow events could not be persisted to the Agency OS audit log."
                 ) from exc
 
+    def _archive_completed_child_threads(self, session_id: str) -> int:
+        """Archive idle, non-workflow child threads after the parent turn succeeds.
+
+        Claude keeps idle subagent threads allocated against the 25-child-thread
+        session limit. Workflow-run threads are provider-managed and are never
+        archived here. This is cleanup only; it does not change OS task state.
+        """
+        if not isinstance(session_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None:
+            raise RuntimeManualReviewRequired("Cannot archive child threads without a valid provider session ID.")
+        page = None
+        seen_pages: set[str] = set()
+        archived = 0
+        for _ in range(100):
+            params = {"limit": 100}
+            if page is not None:
+                params["page"] = page
+            result = self._request(
+                self._active_client,
+                "GET",
+                f"/v1/sessions/{session_id}/threads",
+                params=params,
+            )
+            if not isinstance(result, dict) or not isinstance(result.get("data"), list):
+                raise RuntimeManualReviewRequired("Claude returned an invalid session-thread listing.")
+            for thread in result["data"]:
+                if not isinstance(thread, dict):
+                    raise RuntimeManualReviewRequired("Claude returned a malformed session-thread record.")
+                thread_id = thread.get("id")
+                if not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None:
+                    raise RuntimeManualReviewRequired("Claude returned a child thread without a valid ID.")
+                if thread.get("parent_thread_id") is None or thread.get("archived_at") is not None:
+                    continue
+                # Workflow threads are owned and archived by the provider.
+                if thread.get("workflow_run_id") is not None:
+                    continue
+                status = thread.get("status")
+                if status in {"terminated"}:
+                    continue
+                if status != "idle":
+                    raise RuntimeManualReviewRequired(
+                        "A child thread is not idle after the parent session completed; manual reconciliation is required."
+                    )
+                archived_thread = self._request(
+                    self._active_client,
+                    "POST",
+                    f"/v1/sessions/{session_id}/threads/{thread_id}/archive",
+                )
+                if not isinstance(archived_thread, dict) or archived_thread.get("id") != thread_id:
+                    raise RuntimeManualReviewRequired("Claude returned an invalid child-thread archive confirmation.")
+                archived += 1
+            next_page = result.get("next_page")
+            if next_page is None:
+                return archived
+            if (
+                not isinstance(next_page, str) or not next_page or len(next_page) > 512
+                or next_page in seen_pages
+            ):
+                raise RuntimeManualReviewRequired("Claude returned an invalid or repeated thread pagination cursor.")
+            seen_pages.add(next_page)
+            page = next_page
+        raise RuntimeManualReviewRequired("Claude session-thread pagination exceeded the reconciliation bound.")
+
     @staticmethod
     def _normalize_usage(usage: object) -> dict | None:
         """Keep only bounded, numeric usage fields from the provider session."""
@@ -1797,6 +1859,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                                 continue
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))
+                            if request.provider_multiagent is not None:
+                                self._archive_completed_child_threads(session_id)
                         finally:
                             cleanup_mcp("MCP_SESSION_COMPLETED")
                         return result

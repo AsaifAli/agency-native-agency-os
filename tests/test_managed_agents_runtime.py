@@ -2597,3 +2597,74 @@ def test_outcome_events_are_reduced_to_verdict_metadata_only():
     assert snapshots[1]["outcome_iteration"] == 0
     assert snapshots[2]["outcome_result"] == "satisfied"
     assert all("description" not in item and "explanation" not in item for item in snapshots)
+
+
+def test_archive_completed_child_threads_archives_only_idle_non_workflow_children():
+    calls = []
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_test/threads":
+            return httpx.Response(200, json={"data": [
+                {"id": "sthr_primary", "parent_thread_id": None, "status": "idle", "archived_at": None},
+                {"id": "sthr_idle", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": None, "workflow_run_id": None},
+                {"id": "sthr_workflow", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": None, "workflow_run_id": "wfrun_1"},
+                {"id": "sthr_archived", "parent_thread_id": "sthr_primary", "status": "idle", "archived_at": "2026-12-03T00:00:00Z"},
+                {"id": "sthr_terminated", "parent_thread_id": "sthr_primary", "status": "terminated", "archived_at": None},
+            ], "next_page": None})
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_test/threads/sthr_idle/archive":
+            return httpx.Response(200, json={"id": "sthr_idle", "status": "idle"})
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with runtime.client_factory() as client:
+        runtime._active_client = client
+        assert runtime._archive_completed_child_threads("sesn_test") == 1
+    assert calls == [
+        ("GET", "/v1/sessions/sesn_test/threads"),
+        ("POST", "/v1/sessions/sesn_test/threads/sthr_idle/archive"),
+    ]
+
+
+def test_archive_completed_child_threads_fails_closed_if_child_is_still_running():
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_test/threads":
+            return httpx.Response(200, json={"data": [
+                {"id": "sthr_running", "parent_thread_id": "sthr_primary", "status": "running", "archived_at": None},
+            ], "next_page": None})
+        raise AssertionError("A running child must never be archived")
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with runtime.client_factory() as client:
+        runtime._active_client = client
+        with pytest.raises(RuntimeManualReviewRequired, match="not idle"):
+            runtime._archive_completed_child_threads("sesn_test")
+
+
+def test_archive_completed_child_threads_rejects_repeated_pagination_cursor():
+    calls = 0
+    def handler(req):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"data": [], "next_page": "same-page"})
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with runtime.client_factory() as client:
+        runtime._active_client = client
+        with pytest.raises(RuntimeManualReviewRequired, match="repeated"):
+            runtime._archive_completed_child_threads("sesn_test")
+    assert calls == 2
