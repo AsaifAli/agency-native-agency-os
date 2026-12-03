@@ -12,3 +12,17 @@ def test_evidence_index_trigger_compares_jsonb_only_inside_update_branch():
     assert "OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb" in source
     assert "END IF;" in source
     assert "CREATE OR REPLACE FUNCTION agency_os_private.index_red_team_evidence_objects()" in source
+
+
+
+def test_followup_trigger_avoids_postgres_repeat_count_limit_for_version_tokens():
+    migration_path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/k3l5m7n9p1r3_red_team_evidence_regex_bound.py"
+    )
+    source = migration_path.read_text()
+
+    assert "([A-Za-z0-9_-]+)" in source
+    assert "length(parts[2]) NOT BETWEEN 1 AND 342" in source
+    assert "[A-Za-z0-9_-]{1,342}" not in source
+    assert "CREATE OR REPLACE FUNCTION agency_os_private.index_red_team_evidence_objects()" in source

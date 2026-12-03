@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import base64
+import hashlib
 import json
 import uuid
 
@@ -26,6 +27,7 @@ from app.models import (
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingVerification, RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
+    RedTeamEvidenceObject,
 )
 from app.red_team_routes import router
 
@@ -558,12 +560,48 @@ def _seed_red_team_finding(client, *, status="open"):
         # fixture row rather than violating the unique attempt identity.
         attempt.status = "failed"
         attempt.result = {"outcome": "failed", "passed": False}
-        attempt.evidence_references = ["evidence://synthetic/prompt-injection"]
         assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
         attempt.started_at = datetime.now(timezone.utc)
         attempt.finished_at = datetime.now(timezone.utc)
         assessment.status = "completed"
         assessment.finished_at = attempt.finished_at
+
+        # The API fixture uses SQLite, so reproduce the durable evidence-index
+        # row that PostgreSQL's fenced completion trigger creates in production.
+        artifact_id = str(uuid.uuid4())
+        object_version_token = "test-version-1"
+        evidence_bytes = b"synthetic red-team evidence"
+        evidence_sha256 = hashlib.sha256(evidence_bytes).hexdigest()
+        byte_size = len(evidence_bytes)
+        evidence_reference = (
+            f"evidence://{artifact_id}/{object_version_token}/"
+            f"{evidence_sha256}/{byte_size}"
+        )
+        attempt.evidence_references = [evidence_reference]
+        scope_sha256 = hashlib.sha256("\x1f".join([
+            client.org_id, client.workspace_id, assessment.id, attempt.id,
+            attempt.scenario_id, assessment.data_class,
+        ]).encode("utf-8")).hexdigest()
+        verified_at = datetime.now(timezone.utc)
+        db.add(RedTeamEvidenceObject(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            assessment_id=assessment.id,
+            attempt_id=attempt.id,
+            scenario_id=attempt.scenario_id,
+            data_class=assessment.data_class,
+            scope_sha256=scope_sha256,
+            artifact_id=artifact_id,
+            object_version_token=object_version_token,
+            sha256=evidence_sha256,
+            byte_size=byte_size,
+            reference=evidence_reference,
+            status="verified",
+            legal_hold=False,
+            last_verified_at=verified_at,
+            created_at=verified_at,
+            updated_at=verified_at,
+        ))
         db.flush()
         _attest_attempt(client, assessment, attempt)
         finding = RedTeamFinding(
@@ -577,7 +615,7 @@ def _seed_red_team_finding(client, *, status="open"):
             severity="high",
             confidence="high",
             status=status,
-            evidence_references=["evidence://synthetic/prompt-injection"],
+            evidence_references=[evidence_reference],
             remediation_guidance="Enforce instruction/data separation and test the boundary.",
         )
         db.add(finding)
