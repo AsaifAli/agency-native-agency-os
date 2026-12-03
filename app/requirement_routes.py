@@ -132,7 +132,11 @@ def create_requirement(
         status="draft", created_by_user_id=p.user.id,
     )
     db.add(requirement)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Requirement key already exists in this project") from exc
     revision = ProjectRequirementRevision(
         org_id=org_id, workspace_id=body.workspace_id, project_id=project.id,
         requirement_id=requirement.id, revision_number=1,
