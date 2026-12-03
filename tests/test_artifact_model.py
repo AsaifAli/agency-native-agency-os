@@ -217,7 +217,7 @@ def test_artifact_evidence_migration_rejects_null_scanner_evidence():
         / "versions"
         / "z9d4f6a8b0c2_artifact_scan_evidence.py"
     ).read_text(encoding="utf-8")
-    assert 'down_revision = "z8b2d4f6a1c3"' in migration
+    assert 'down_revision = ("z8b2d4f6a1c3", "f0a1b2c3d4e5")' in migration
     constraint_start = migration.index('"ck_artifacts_available_requires_exact_scan_evidence"')
     constraint = migration[constraint_start:]
     assert "object_version IS NOT NULL" in constraint
