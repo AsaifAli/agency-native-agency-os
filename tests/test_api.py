@@ -1161,6 +1161,7 @@ def test_provider_spend_summary_reports_monthly_buckets_and_remaining_cap():
         headers=headers,
     )
     assert response.status_code == 200
+    assert response.json()["cost_basis"] == "provider_reported_list_cost"
     assert response.json()["reserved_minor"] == 300
     assert response.json()["settled_minor"] == 1200
     assert response.json()["unknown_minor"] == 100
