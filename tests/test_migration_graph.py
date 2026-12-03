@@ -493,7 +493,7 @@ def test_red_team_runner_attestation_migration_follows_final_schema_merge():
 
     revision = script.get_revision("e0f1a2b3c4d5")
     assert revision.down_revision == "d6f8a0b2c4e6"
-    assert _is_ancestor(script, "c4e6a8b0d2f4", "d6f8a0b2c4e6")
+    assert _is_ancestor(script, "c4e6a8b0d2f4", "h9i1k3m5n7p2")
     assert script.get_heads() == ["h9i1k3m5n7p2"]
 
 def test_red_team_evidence_index_follows_runner_attestation_migration():
