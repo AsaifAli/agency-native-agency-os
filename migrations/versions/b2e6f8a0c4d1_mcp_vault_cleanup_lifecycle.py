@@ -232,7 +232,7 @@ def upgrade() -> None:
             RETURN v_count = 1;
         END
         $function$
-    """))
+    """)
     for signature in (
         "claim_mcp_vault_cleanup(text, integer, integer)",
         "complete_mcp_vault_cleanup(text, text, text)",
