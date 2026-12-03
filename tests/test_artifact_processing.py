@@ -118,7 +118,7 @@ def test_scan_outage_fails_closed_without_promoting_artifact():
 
     with pytest.raises(ArtifactProcessingError, match="scanner"):
         process_artifact_operation(
-            context, storage= scanner and storage, scanner=scanner, repository=repository,
+            context, storage=storage, scanner=scanner, repository=repository,
         )
 
     assert repository.scans == []
@@ -214,3 +214,25 @@ def test_store_operation_is_not_processed_without_streaming_upload_transport():
         process_artifact_operation(
             store_context, storage=storage, scanner=None, repository=_Repository(),
         )
+
+
+
+def test_delete_recovers_when_exact_version_was_removed_before_database_receipt():
+    storage, context, _, _ = _stored()
+    storage.delete_private(
+        org_id=context.org_id, workspace_id=context.workspace_id,
+        artifact_id=context.artifact_id, object_version=context.object_version,
+    )
+    delete_context = _Context(
+        operation="delete", artifact_version=3,
+        object_version=context.object_version, sha256=context.sha256,
+        byte_size=context.byte_size, artifact_status="deleting",
+    )
+    repository = _Repository()
+
+    result = process_artifact_operation(
+        delete_context, storage=storage, scanner=None, repository=repository,
+    )
+
+    assert result.outcome == "deleted"
+    assert repository.deletions == [(delete_context, context.object_version)]
