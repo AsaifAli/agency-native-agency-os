@@ -65,3 +65,18 @@ def test_scenario_id_repair_migration_adds_and_backfills_existing_evidence_rows(
     assert "SET scenario_id = attempt.scenario_id" in source
     assert "ALTER COLUMN scenario_id SET NOT NULL" in source
     assert "ck_red_team_evidence_scenario_id_length" in source
+
+
+
+def test_scope_digest_repair_recomputes_legacy_scope_and_blocks_stale_clearance():
+    migration_path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/m5n7p9q1r3t5_red_team_evidence_scope_digest_repair.py"
+    )
+    source = migration_path.read_text()
+    assert "evidence.scope_sha256 IS DISTINCT FROM" in source
+    assert "attempt.scenario_id" in source
+    assert "encode(sha256(convert_to(concat_ws(" in source
+    assert "EVIDENCE_SCOPE_REPAIRED_REVERIFY_REQUIRED" in source
+    assert "status = 'unverified'" in source
+    assert "last_verified_at = NULL" in source
