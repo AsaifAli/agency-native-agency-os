@@ -601,3 +601,52 @@ class RedTeamReportArtifact(Base):
     signed_envelope: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamEvidenceOrphanReview(Base):
+    """Append-only founder decision on one exact private object-version candidate."""
+
+    __tablename__ = "red_team_evidence_orphan_reviews"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "candidate_id", "idempotency_key",
+            name="uq_red_team_evidence_orphan_review_idempotency",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "candidate_id"],
+            [
+                "red_team_evidence_orphan_candidates.org_id",
+                "red_team_evidence_orphan_candidates.workspace_id",
+                "red_team_evidence_orphan_candidates.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_red_team_evidence_orphan_review_candidate_scope",
+        ),
+        ForeignKeyConstraint(
+            ["reviewed_by_user_id"], ["users.id"],
+            ondelete="RESTRICT",
+            name="fk_red_team_evidence_orphan_review_actor",
+        ),
+        CheckConstraint(
+            "decision IN ('confirmed_orphan','retain','not_orphan','needs_investigation')",
+            name="ck_red_team_evidence_orphan_review_decision",
+        ),
+        CheckConstraint(
+            "length(idempotency_key) BETWEEN 1 AND 128",
+            name="ck_red_team_evidence_orphan_review_idempotency",
+        ),
+        Index(
+            "ix_red_team_evidence_orphan_review_candidate_created",
+            "org_id", "workspace_id", "candidate_id", "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    candidate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    note: Mapped[str] = mapped_column(String(500), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    reviewed_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
