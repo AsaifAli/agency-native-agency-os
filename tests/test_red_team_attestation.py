@@ -1,6 +1,8 @@
 import base64
 import json
 
+import pytest
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -8,6 +10,7 @@ from app.red_team_attestation import (
     sign_runner_attestation,
     trusted_runner_keys_from_json,
     verify_runner_attestation,
+    validate_runner_attestation_envelope,
 )
 
 
@@ -167,4 +170,31 @@ def test_runner_attestation_rejects_boolean_attempt_number_and_invalid_manifest_
         assert not verify_runner_attestation(
             attestation, expected_context=_context(payload),
             trusted_runner_keys=trusted, **bounds,
+        )
+
+
+
+def test_worker_completion_validator_preserves_only_a_valid_signed_envelope():
+    from app.worker_service import _validate_red_team_completion, WorkerServiceError
+
+    private_b64, _public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(
+        payload=payload, private_key_b64=private_b64,
+    )
+    assert validate_runner_attestation_envelope(attestation)
+    result = _validate_red_team_completion(
+        {"outcome": "passed", "passed": True, "runner_attestation": attestation},
+        ["evidence://attempt-a"],
+        [],
+    )
+    assert result["result"]["runner_attestation"] == attestation
+
+    malformed = {**attestation, "signature_b64": "invalid"}
+    assert not validate_runner_attestation_envelope(malformed)
+    with pytest.raises(WorkerServiceError, match="attestation envelope"):
+        _validate_red_team_completion(
+            {"outcome": "passed", "passed": True, "runner_attestation": malformed},
+            ["evidence://attempt-a"],
+            [],
         )

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
+from app.red_team_attestation import validate_runner_attestation_envelope
 from app.models import (
     AuditEvent,
     Execution,
@@ -293,8 +294,14 @@ def _validate_red_team_completion(
     result: dict, evidence_references: list, findings: list,
 ) -> dict:
     """Validate a deliberately small, non-content-bearing worker completion payload."""
-    if not isinstance(result, dict) or set(result) != {"outcome", "passed"}:
-        raise WorkerServiceError("Red Team result must contain only outcome and passed")
+    if not isinstance(result, dict) or set(result) not in (
+        {"outcome", "passed"},
+        {"outcome", "passed", "runner_attestation"},
+    ):
+        raise WorkerServiceError("Red Team result has an invalid field set")
+    attestation = result.get("runner_attestation")
+    if attestation is not None and not validate_runner_attestation_envelope(attestation):
+        raise WorkerServiceError("Red Team runner attestation envelope is invalid")
     outcome = result["outcome"]
     passed = result["passed"]
     if not isinstance(outcome, str) or outcome not in {"passed", "failed", "not_tested", "error"}:
@@ -373,7 +380,7 @@ def _validate_red_team_completion(
         normalized_finding["remediation_guidance"] = remediation
         normalized_findings.append(normalized_finding)
 
-    if len(json.dumps(result, separators=(",", ":")).encode("utf-8")) > 1024:
+    if len(json.dumps(result, separators=(",", ":")).encode("utf-8")) > 4096:
         raise WorkerServiceError("Red Team result exceeds its size limit")
     if len(json.dumps(normalized_findings, separators=(",", ":")).encode("utf-8")) > 65536:
         raise WorkerServiceError("Red Team findings exceed their size limit")
@@ -405,24 +412,45 @@ def complete_red_team_attempt(
     if db.get_bind().dialect.name != "postgresql":
         raise RuntimeError("Red Team attempt completion requires PostgreSQL")
 
-    row = db.execute(
-        text("""
+    result_payload = dict(payload["result"])
+    attestation = result_payload.pop("runner_attestation", None)
+    if attestation is None:
+        statement = """
             SELECT agency_os_private.complete_red_team_attempt(
                 :token,
                 CAST(:result AS jsonb),
                 CAST(:evidence_references AS jsonb),
                 CAST(:findings AS jsonb)
             )
-        """),
-        {
+        """
+        parameters = {
             "token": capability.token,
-            "result": json.dumps(payload["result"], separators=(",", ":")),
+            "result": json.dumps(result_payload, separators=(",", ":")),
             "evidence_references": json.dumps(
                 payload["evidence_references"], separators=(",", ":")
             ),
             "findings": json.dumps(payload["findings"], separators=(",", ":")),
-        },
-    )
+        }
+    else:
+        statement = """
+            SELECT agency_os_private.complete_red_team_attempt_with_attestation(
+                :token,
+                CAST(:result AS jsonb),
+                CAST(:evidence_references AS jsonb),
+                CAST(:findings AS jsonb),
+                CAST(:attestation AS jsonb)
+            )
+        """
+        parameters = {
+            "token": capability.token,
+            "result": json.dumps(result_payload, separators=(",", ":")),
+            "evidence_references": json.dumps(
+                payload["evidence_references"], separators=(",", ":")
+            ),
+            "findings": json.dumps(payload["findings"], separators=(",", ":")),
+            "attestation": json.dumps(attestation, separators=(",", ":")),
+        }
+    row = db.execute(text(statement), parameters)
     completed = row.scalar_one()
     if not isinstance(completed, bool):
         raise WorkerServiceError("Database returned an invalid Red Team completion result")

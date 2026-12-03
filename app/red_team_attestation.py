@@ -73,6 +73,20 @@ def sign_runner_attestation(*, payload: dict, private_key_b64: str) -> dict:
     }
 
 
+def validate_runner_attestation_envelope(attestation: object) -> bool:
+    """Validate the bounded signed envelope before it reaches the database."""
+    try:
+        if not isinstance(attestation, dict) or set(attestation) != {
+            "payload", "signature_b64",
+        }:
+            return False
+        _canonical_payload(attestation["payload"])
+        _decode_key(attestation["signature_b64"], 64)
+        return True
+    except (TypeError, ValueError, OverflowError, binascii.Error):
+        return False
+
+
 def trusted_runner_keys_from_json(raw: str | None) -> dict[str, dict[str, str]]:
     """Parse the complete trust registry; any malformed entry fails closed."""
     if not isinstance(raw, str) or not raw.strip():
@@ -133,9 +147,7 @@ def verify_runner_attestation(
 ) -> bool:
     """Verify signature, trusted runner identity, exact DB scope and execution window."""
     try:
-        if not isinstance(attestation, dict) or set(attestation) != {
-            "payload", "signature_b64",
-        }:
+        if not validate_runner_attestation_envelope(attestation):
             return False
         if (
             not isinstance(expected_context, Mapping)

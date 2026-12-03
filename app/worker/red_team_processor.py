@@ -247,7 +247,7 @@ def process_one_red_team_attempt(
             settings.red_team_runner_key_id,
             settings.red_team_runner_private_key_b64,
         )
-        if any(signing_values):
+        if any(signing_values) and result["outcome"] in {"passed", "failed"}:
             if not all(signing_values):
                 raise RuntimeError("Red Team runner signing configuration is incomplete")
             attestation_payload = {
