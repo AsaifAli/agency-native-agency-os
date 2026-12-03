@@ -32,6 +32,8 @@ def configure_test_runner_signing(monkeypatch):
     )
     monkeypatch.setattr(red_team_processor.settings, "red_team_runner_id", "test-runner")
     monkeypatch.setattr(red_team_processor.settings, "red_team_runner_key_id", "test-key")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_image_digest", "sha256:1111111111111111111111111111111111111111111111111111111111111111")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_toolchain_digest", "sha256:2222222222222222222222222222222222222222222222222222222222222222")
     monkeypatch.setattr(
         red_team_processor.settings, "red_team_runner_private_key_b64",
         base64.b64encode(private_bytes).decode("ascii"),
@@ -42,6 +44,8 @@ def configure_test_runner_signing(monkeypatch):
             "test-key": {
                 "runner_id": "test-runner",
                 "public_key_b64": base64.b64encode(public_bytes).decode("ascii"),
+                "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
             },
         }),
     )
