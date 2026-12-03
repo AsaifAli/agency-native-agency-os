@@ -21,12 +21,21 @@ def _get(value: Any, key: str, default: Any = None) -> Any:
     return getattr(value, key, default)
 
 
+def _as_utc(value: datetime) -> datetime:
+    # SQLite drops timezone metadata for DateTime(timezone=True) columns.
+    # Those persisted values are UTC by application convention; PostgreSQL
+    # returns aware timestamps and is converted without changing the instant.
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _iso(value: Any) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError("report timestamps must be timezone-aware")
-    return value.astimezone(timezone.utc).isoformat()
+    if not isinstance(value, datetime):
+        raise ValueError("report timestamps must be datetimes")
+    return _as_utc(value).isoformat()
 
 
 def _safe_text(value: Any, *, limit: int) -> str:
@@ -66,6 +75,7 @@ def build_red_team_report(
         raise ValueError("unsupported Red Team report type")
     if not isinstance(verified_evidence_references, set):
         raise ValueError("verified evidence references must be a set")
+    _iso(generated_at)
     data_class = _get(assessment, "data_class")
     if data_class not in {"synthetic", "public"}:
         raise ValueError("report data class is not eligible")
@@ -161,7 +171,7 @@ def build_red_team_report(
         expires_at_iso = _iso(expires_at)
         active = (
             isinstance(expires_at, datetime)
-            and expires_at.astimezone(timezone.utc) > generated_at.astimezone(timezone.utc)
+            and _as_utc(expires_at) > _as_utc(generated_at)
             and _get(item, "accepted_commit_sha") == assessed_commit
         )
         risk_acceptance_docs.append({

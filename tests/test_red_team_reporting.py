@@ -149,6 +149,24 @@ def test_report_signing_fails_closed_for_missing_or_invalid_key():
         sign_red_team_report(report, key_id="report-key", private_key_b64="invalid")
 
 
+def test_sqlite_naive_database_timestamps_are_serialized_as_utc():
+    assessment, attempts, findings = _fixtures()
+    assessment["created_at"] = datetime(2026, 12, 1, 0, 0, 0)
+    assessment["finished_at"] = datetime(2026, 12, 1, 1, 0, 0)
+    attempts[0]["started_at"] = datetime(2026, 12, 1, 0, 0, 0)
+    attempts[0]["finished_at"] = datetime(2026, 12, 1, 1, 0, 0)
+
+    report = build_red_team_report(
+        assessment=assessment, attempts=attempts, findings=findings,
+        verified_evidence_references={VERIFIED_REF},
+        report_type="technical",
+        generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+    )
+
+    assert report["assessment"]["created_at"] == "2026-12-01T00:00:00+00:00"
+    assert report["attempts"][0]["started_at"] == "2026-12-01T00:00:00+00:00"
+
+
 def test_report_refuses_non_synthetic_or_non_public_assessment_data():
     assessment, attempts, findings = _fixtures()
     assessment["data_class"] = "confidential"
