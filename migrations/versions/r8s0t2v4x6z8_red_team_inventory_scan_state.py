@@ -17,7 +17,7 @@ def upgrade() -> None:
         sa.Column("workspace_id", sa.String(36), nullable=False),
         sa.Column("key_marker", sa.String(1024), nullable=True),
         sa.Column("version_marker", sa.String(1024), nullable=True),
-        sa.Column("offset", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("next_offset", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("status", sa.String(16), nullable=False, server_default="ready"),
         sa.Column("page_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("version_count", sa.Integer(), nullable=False, server_default="0"),
@@ -38,7 +38,7 @@ def upgrade() -> None:
             "status IN ('ready','scanning','complete','failed')",
             name="ck_red_team_evidence_inventory_scan_status",
         ),
-        sa.CheckConstraint("offset >= 0", name="ck_red_team_evidence_inventory_scan_offset"),
+        sa.CheckConstraint("next_offset >= 0", name="ck_red_team_evidence_inventory_scan_offset"),
         sa.CheckConstraint("page_count >= 0", name="ck_red_team_evidence_inventory_scan_page_count"),
         sa.CheckConstraint("version_count >= 0", name="ck_red_team_evidence_inventory_scan_version_count"),
     )
