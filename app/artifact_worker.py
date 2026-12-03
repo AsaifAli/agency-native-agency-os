@@ -1,7 +1,9 @@
-"""Narrow worker adapter for lease-bound artifact metadata access.
+"""Workspace-scoped artifact worker adapter and completion repository.
 
-This module does not implement storage, scanning, or deletion. It deliberately
-accepts an already-scoped database session so callers cannot bypass the
+The module loads minimal artifact metadata through PostgreSQL capabilities,
+executes operations only through explicitly injected provider adapters, and
+commits terminal effects through exact outbox-attempt RPCs. It deliberately
+accepts an already-scoped session factory so callers cannot bypass the
 workspace capability established by scoped_worker_workspace_session_factory.
 """
 from __future__ import annotations
