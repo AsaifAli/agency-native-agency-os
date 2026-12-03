@@ -602,12 +602,28 @@ def process_one_execution(
             "The runtime did not complete successfully.", True,
         )
     except Exception as exc:
-        from app.provider_spend import ProviderSpendDispatchDisabled
+        from app.provider_spend import (
+            ProviderSpendDispatchDisabled,
+            ProviderSpendLimitExceeded,
+            ProviderSpendReservationError,
+        )
 
         if isinstance(exc, ProviderSpendDispatchDisabled):
             runtime_error = (
                 "PROVIDER_DISPATCH_DISABLED",
                 "New Claude provider session creation is disabled by founder policy.",
+                False,
+            )
+        elif isinstance(exc, ProviderSpendLimitExceeded):
+            runtime_error = (
+                "PROVIDER_SPEND_LIMIT_EXCEEDED",
+                "The configured monthly Claude provider spend limit has been reached.",
+                False,
+            )
+        elif isinstance(exc, ProviderSpendReservationError):
+            runtime_error = (
+                "PROVIDER_SPEND_RESERVATION_FAILED",
+                "Claude provider spend could not be safely authorized.",
                 False,
             )
         else:
