@@ -1487,6 +1487,7 @@ class ManagedAgentsRuntime(AgentRuntime):
             resuming_existing_session = bool(request.external_run_id)
             session_id = request.external_run_id
             mcp_state: dict | None = None
+            mcp_url: str | None = None
 
             def cleanup_mcp(reason: str) -> None:
                 nonlocal mcp_state

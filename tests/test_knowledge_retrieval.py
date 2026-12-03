@@ -40,7 +40,7 @@ def test_runtime_memory_returns_only_approved_public_workspace_wide_current_item
             _item(id="internal", key="internal.note", classification="internal"),
             _item(id="client", key="client.note", client_id="client-a"),
             _item(id="draft", key="draft.note", status="draft"),
-            _item(id="expired", key="expired.note", effective_until=datetime.now(timezone.utc)-timedelta(days=1)),
+            _item(id="expired", key="expired.note", effective_from=datetime.now(timezone.utc)-timedelta(days=2), effective_until=datetime.now(timezone.utc)-timedelta(days=1)),
             _item(id="other", key="other.note", workspace_id="ws-b"),
         ])
         db.commit()
