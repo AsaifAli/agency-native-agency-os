@@ -662,7 +662,8 @@ def test_protect_execution_request_wraps_provider_event_persistence_with_allowli
         "provider_event_id": "sevt_123", "provider_session_id": "sesn_123",
         "provider_event_type": "session.thread_created", "status": "created",
         "session_thread_id": "sthr_123", "workflow_run_id": None,
-        "agent_name": "Research Specialist", "phase_id": None, "workflow_result_type": None, "processed_at": None,
+        "agent_name": "Research Specialist", "phase_id": None, "workflow_result_type": None,
+        "outcome_id": None, "outcome_result": None, "outcome_iteration": None, "processed_at": None,
         "os_agent_id": "12345678-1234-1234-1234-123456789abc",
         "os_agent_version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab",
     }
@@ -681,7 +682,8 @@ def test_protect_execution_request_rejects_non_string_provider_event_type():
         "provider_event_id": "sevt_123", "provider_session_id": "sesn_123",
         "provider_event_type": ["not", "a", "string"], "status": "created",
         "session_thread_id": "sthr_123", "workflow_run_id": None,
-        "agent_name": "Research Specialist", "phase_id": None, "workflow_result_type": None, "processed_at": None,
+        "agent_name": "Research Specialist", "phase_id": None, "workflow_result_type": None,
+        "outcome_id": None, "outcome_result": None, "outcome_iteration": None, "processed_at": None,
         "os_agent_id": None, "os_agent_version_id": None,
     }
     protected, _ = protect_execution_request(_request(persist_provider_event=lambda _: None))

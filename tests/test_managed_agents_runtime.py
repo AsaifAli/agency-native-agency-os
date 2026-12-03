@@ -2579,3 +2579,21 @@ def test_native_outcome_max_iterations_requires_manual_review():
             },
             persist_provider_event=lambda _snapshot: None,
         ))
+
+
+
+def test_outcome_events_are_reduced_to_verdict_metadata_only():
+    events = [
+        {"id": "sevt_define", "type": "user.define_outcome", "outcome_id": "outc_123",
+         "description": "private outcome description"},
+        {"id": "sevt_start", "type": "span.outcome_evaluation_start",
+         "outcome_id": "outc_123", "iteration": 0, "processed_at": "2026-12-03T10:00:00Z"},
+        {"id": "sevt_end", "type": "span.outcome_evaluation_end",
+         "outcome_id": "outc_123", "iteration": 0, "result": "satisfied",
+         "explanation": "This grader explanation must not be persisted."},
+    ]
+    snapshots = ManagedAgentsRuntime._provider_orchestration_snapshots(events, "sesn_outcome", {})
+    assert snapshots[0]["status"] == "defined"
+    assert snapshots[1]["outcome_iteration"] == 0
+    assert snapshots[2]["outcome_result"] == "satisfied"
+    assert all("description" not in item and "explanation" not in item for item in snapshots)
