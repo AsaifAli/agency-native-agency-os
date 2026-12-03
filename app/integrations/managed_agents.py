@@ -51,7 +51,7 @@ def _parse_native_research_domains(raw_domains: object) -> list[str]:
         raise RuntimeNotConfiguredError("Claude native research requires 1 to 64 unique domains.")
     for domain in domains:
         if (
-            not _NATIVE_RESEARCH_DOMAIN.fullmatch(domain)
+            not _NATIVE_RESEARCH_DOMAIN_RE.fullmatch(domain)
             or domain.endswith((".localhost", ".local", ".internal", ".localdomain", ".invalid"))
             or domain in {"localhost"}
         ):
