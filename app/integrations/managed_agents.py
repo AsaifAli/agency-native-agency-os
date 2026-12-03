@@ -156,7 +156,7 @@ class ManagedAgentsRuntime(AgentRuntime):
         self, client: httpx.Client, vault_id: str
     ) -> list[dict]:
         path = f"/v1/vaults/{vault_id}/credentials"
-        params: dict[str, object] = {"limit": 100}
+        params: dict[str, object] = {"limit": 100, "include_archived": True}
         credentials: list[dict] = []
         for _page_number in range(10):
             response = self._request(client, "GET", path, params=params)
