@@ -2,8 +2,10 @@
 import uuid
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-from app.db import Base, SessionLocal, engine
+from app.db import Base
 from app.execution_service import (
     AgentNotEnabled,
     ExecutionConflict,
@@ -24,11 +26,21 @@ from app.models import (
 
 
 @pytest.fixture
-def execution_context(monkeypatch):
+def execution_context(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "app_env", "test")
     monkeypatch.setattr(settings, "mock_runtime_enabled", True)
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    # create_all() does not migrate existing tables. Use a fresh database so
+    # this fixture always reflects the current ORM schema without touching
+    # the developer's shared agency_os.db.
+    test_engine = create_engine(
+        f"sqlite:///{tmp_path / 'execution-tests.db'}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=test_engine)
+    TestSessionLocal = sessionmaker(
+        bind=test_engine, autoflush=False, autocommit=False
+    )
+    db = TestSessionLocal()
 
     suffix = uuid.uuid4().hex[:10]
 
@@ -106,6 +118,7 @@ def execution_context(monkeypatch):
     finally:
         db.rollback()
         db.close()
+        test_engine.dispose()
 
 
 def create_test_execution(ctx, **overrides):
