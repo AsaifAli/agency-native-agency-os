@@ -569,14 +569,23 @@ class ManagedAgentsRuntime(AgentRuntime):
         )
         if agent.get("id") != provider_agent_id or agent.get("archived_at"):
             raise RuntimeNotConfiguredError("Configured Claude Managed Agent is missing or archived.")
+        expected_version = (request.runtime_config or {}).get("provider_agent_version")
+        if expected_version is not None and agent.get("version") != expected_version:
+            raise RuntimeNotConfiguredError("Provider Agent version differs from the immutable OS Agent version.")
 
         runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
         expected_skills = runtime_config.get("skills", [])
         actual_skills = agent.get("skills") or []
-        if agent.get("mcp_servers") or agent.get("multiagent") not in (None, {"type": "disabled"}):
-            raise RuntimeNotConfiguredError(
-                "Provider Agent has an unapproved MCP server or multiagent configuration."
-            )
+        if agent.get("mcp_servers"):
+            raise RuntimeNotConfiguredError("Provider Agent has an unapproved MCP server.")
+        actual_multiagent = agent.get("multiagent")
+        if request.provider_multiagent is None:
+            if actual_multiagent not in (None, {"type": "disabled"}):
+                raise RuntimeNotConfiguredError("Provider Agent has unapproved multiagent features enabled.")
+        elif actual_multiagent != request.provider_multiagent:
+            raise RuntimeNotConfiguredError("Provider Agent multiagent roster differs from the immutable OS Agent version.")
+        for child in (request.provider_agent_roster or {}).values():
+            self._validate_provider_child_agent(client, child)
         if not isinstance(actual_skills, list):
             raise RuntimeNotConfiguredError("Provider Agent skill configuration is invalid.")
         normalized_actual = []
@@ -628,6 +637,37 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "Provider Agent has custom tools but no OS-authorized execution callback is available."
             )
         return enabled
+
+    def _validate_provider_child_agent(self, client: httpx.Client, child: dict) -> None:
+        """Predefined child agents are read-only specialists with no OS tools or delegation."""
+        provider_id = child.get("provider_agent_id")
+        provider_version = child.get("provider_agent_version")
+        runtime_config = validate_runtime_config("claude_managed_agents", child.get("runtime_config") or {})
+        agent = self._request(client, "GET", f"/v1/agents/{provider_id}")
+        if (
+            not isinstance(agent, dict)
+            or agent.get("id") != provider_id
+            or agent.get("archived_at")
+            or agent.get("version") != provider_version
+            or agent.get("name") != child.get("name")
+        ):
+            raise RuntimeNotConfiguredError("A predefined Claude specialist is missing, archived or version-drifted.")
+        if agent.get("tools") or agent.get("mcp_servers") or agent.get("multiagent") not in (None, {"type": "disabled"}):
+            raise RuntimeNotConfiguredError(
+                "Predefined Claude specialists must not have tools, MCP servers or nested delegation."
+            )
+        actual_skills = agent.get("skills") or []
+        expected_skills = runtime_config.get("skills", [])
+        normalized_actual = [
+            {"type": item.get("type"), "skill_id": item.get("skill_id"), "version": item.get("version")}
+            for item in actual_skills if isinstance(item, dict)
+        ] if isinstance(actual_skills, list) else None
+        normalized_expected = [
+            {"type": item["type"], "skill_id": item["skill_id"], "version": item["version"]}
+            for item in expected_skills
+        ]
+        if normalized_actual != normalized_expected:
+            raise RuntimeNotConfiguredError("Predefined Claude specialist Skills differ from its OS Agent version.")
 
     @staticmethod
     def _waiting_for_custom_tool_resume(events: list[dict], enabled_tools: dict[str, str]) -> bool:
@@ -1036,6 +1076,10 @@ class ManagedAgentsRuntime(AgentRuntime):
             raise RuntimeNotConfiguredError("The versioned Managed Agents timeout is outside the permitted range.")
         if native_research:
             self._native_research_toolset(request)
+        if request.provider_multiagent is not None and not callable(request.persist_provider_event):
+            raise RuntimeManualReviewRequired(
+                "OS provider-event persistence is required before enabling Claude subagents or workflows."
+            )
 
         with self.client_factory() as client:
             # Validate the provider Agent on every attempt, including recovery of a
@@ -1177,13 +1221,20 @@ class ManagedAgentsRuntime(AgentRuntime):
                             "The Anthropic Vault credential could not be persisted safely."
                         ) from exc
 
+                session_agent = (
+                    self._mcp_agent_override(enabled_tools, mcp_url, request)
+                    if mcp_state is not None or native_research
+                    else self._provider_agent_id(request, self.config)
+                )
+                provider_version = runtime_config.get("provider_agent_version")
+                if provider_version is not None:
+                    if isinstance(session_agent, dict):
+                        session_agent["version"] = provider_version
+                    else:
+                        session_agent = {"type": "agent", "id": session_agent, "version": provider_version}
                 body = {
                     # The Agent may expose only exact custom tools from the OS registry.
-                    "agent": (
-                        self._mcp_agent_override(enabled_tools, mcp_url, request)
-                        if mcp_state is not None or native_research
-                        else self._provider_agent_id(request, self.config)
-                    ),
+                    "agent": session_agent,
                     "environment_id": self.config.claude_managed_environment_id,
                     **(
                         {"vault_ids": [self.config.claude_managed_mcp_vault_id]}
