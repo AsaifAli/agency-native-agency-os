@@ -17,6 +17,9 @@ def test_artifact_worker_completion_migration_binds_updates_to_exact_live_lease(
     assert "outbox_row.lease_expires_at > clock_timestamp()" in sql
     assert "outbox_row.status = 'processing'" in sql
     assert "FOR UPDATE OF outbox_row" in sql
+    assert "UPDATE public.outbox_events" in sql
+    assert "status = 'published'" in sql
+    assert "published_at = clock_timestamp()" in sql
     assert "artifact.object_version IS DISTINCT FROM p_object_version" in sql
     assert "artifact.sha256 IS DISTINCT FROM p_sha256" in sql
     assert "artifact.byte_size IS DISTINCT FROM p_byte_size" in sql
