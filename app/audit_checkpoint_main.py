@@ -9,8 +9,6 @@ from __future__ import annotations
 import importlib
 import logging
 import os
-import socket
-import uuid
 from collections.abc import Mapping
 from threading import Event
 from typing import Any
@@ -108,8 +106,7 @@ def main() -> None:
     provider = _build_provider_dependencies()
     database = PostgresCheckpointDatabase.from_environment()
 
-    hostname = socket.gethostname()[:100]
-    worker_id = f"{hostname}:{uuid.uuid4().hex}"
+    worker_id = database.worker_id
     logger.info("Starting isolated audit-checkpoint worker: worker_id=%s", worker_id)
 
     run_checkpoint_process(
