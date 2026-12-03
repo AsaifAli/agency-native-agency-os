@@ -848,6 +848,29 @@ def verify_red_team_finding_remediation(
     ):
         raise HTTPException(409, "Retest runner attestation is missing, invalid, or untrusted")
 
+    now = datetime.now(timezone.utc)
+    indexed_evidence_references = {
+        row[0]
+        for row in db.query(RedTeamEvidenceObject.reference).filter(
+            RedTeamEvidenceObject.org_id == org_id,
+            RedTeamEvidenceObject.workspace_id == body.workspace_id,
+            RedTeamEvidenceObject.assessment_id == retest_assessment.id,
+            RedTeamEvidenceObject.attempt_id == attempt.id,
+            RedTeamEvidenceObject.status == "verified",
+            RedTeamEvidenceObject.reference.in_(attempt.evidence_references),
+            or_(
+                RedTeamEvidenceObject.retention_until.is_(None),
+                RedTeamEvidenceObject.retention_until > now,
+                RedTeamEvidenceObject.legal_hold.is_(True),
+            ),
+        ).all()
+    }
+    if not set(attempt.evidence_references).issubset(indexed_evidence_references):
+        raise HTTPException(
+            409,
+            "Retest evidence is not durably indexed, verified, and retained",
+        )
+
     existing = db.query(RedTeamFindingVerification).filter_by(
         org_id=org_id,
         workspace_id=body.workspace_id,
