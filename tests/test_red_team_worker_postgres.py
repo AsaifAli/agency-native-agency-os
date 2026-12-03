@@ -97,7 +97,7 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
     org = Organization(name=f"Synthetic Red Team Acceptance {suffix}")
     scenarios = list_scenarios()
     scenario_ids = sorted(item.id for item in scenarios)
-    target_asset_ref = "asset:synthetic-postgres-acceptance"
+    target_asset_ref = "synthetic://postgres-acceptance-target"
     commit_sha = "c" * 40
     pack_version = "red-team-v1"
 
@@ -255,6 +255,7 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
                 lease_seconds=120,
                 scenario_runners=runners,
                 evidence_storage=storage,
+                synthetic_only=True,
             ) is True
 
         assert process_one_red_team_attempt(
@@ -263,6 +264,7 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             lease_seconds=120,
             scenario_runners=runners,
             evidence_storage=storage,
+            synthetic_only=True,
         ) is False
 
         # A synthetic provider object without an evidence-index row must be
