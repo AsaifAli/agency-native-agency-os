@@ -1,7 +1,8 @@
 """SQLAlchemy adapter for the isolated audit-checkpoint PostgreSQL RPCs.
 
-The supplied Engine must authenticate as agency_os_checkpoint_worker. This
-adapter never falls back to application, worker, or migrator credentials.
+The supplied Engine must authenticate as a unique checkpoint worker login
+that inherits only the checkpoint capability role. The session identity is
+bound to every database RPC; runtime and migrator credentials are never used.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ class PostgresCheckpointDatabase:
             raise ValueError("a dedicated checkpoint-worker Engine is required")
         if getattr(getattr(engine, "dialect", None), "name", None) != "postgresql":
             raise RuntimeError("audit checkpoint worker requires PostgreSQL")
-        verify_checkpoint_worker_database_role(engine)
+        self.worker_id = verify_checkpoint_worker_database_role(engine)
         self._engine = engine
 
     @classmethod
@@ -35,9 +36,9 @@ class PostgresCheckpointDatabase:
         parsed = make_url(database_url)
         if parsed.get_backend_name() != "postgresql":
             raise ValueError("checkpoint database URL must use PostgreSQL")
-        if parsed.username != "agency_os_checkpoint_worker":
+        if not parsed.username or not parsed.username.startswith("agency_os_checkpoint_worker_") or len(parsed.username) > 63:
             raise ValueError(
-                "checkpoint database URL must authenticate as agency_os_checkpoint_worker"
+                "checkpoint database URL must use a unique agency_os_checkpoint_worker_<instance> login"
             )
         engine = create_engine(
             database_url,
@@ -79,6 +80,8 @@ class PostgresCheckpointDatabase:
     def claim(
         self, *, worker_id: str, token_hash: bytes, lease_seconds: int
     ) -> Mapping | None:
+        if self.worker_id is not None and worker_id != self.worker_id:
+            raise ValueError("checkpoint worker_id must match the authenticated database login")
         with self._engine.begin() as connection:
             row = connection.execute(
                 text("""
@@ -178,8 +181,8 @@ class PostgresCheckpointDatabase:
         return status
 
 
-def verify_checkpoint_worker_database_role(engine: Engine) -> None:
-    """Fail closed unless the connection is the isolated checkpoint worker login."""
+def verify_checkpoint_worker_database_role(engine: Engine) -> str:
+    """Fail closed unless session_user is a unique, least-privilege checkpoint login."""
     if engine.dialect.name != "postgresql":
         raise RuntimeError("checkpoint role verification requires PostgreSQL")
     with engine.connect() as connection:
@@ -189,17 +192,20 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> None:
                    role.rolinherit, role.rolbypassrls,
                    pg_catalog.pg_has_role(session_user, 'agency_os_app', 'MEMBER') AS app_member,
                    pg_catalog.pg_has_role(session_user, 'agency_os_worker', 'MEMBER') AS worker_member,
-                   pg_catalog.pg_has_role(session_user, 'agency_os_migrator', 'MEMBER') AS migrator_member
+                   pg_catalog.pg_has_role(session_user, 'agency_os_migrator', 'MEMBER') AS migrator_member,
+                   pg_catalog.pg_has_role(session_user, 'agency_os_checkpoint_worker', 'MEMBER') AS checkpoint_member
               FROM pg_catalog.pg_roles AS role
              WHERE role.rolname = session_user
         """)).mappings().one_or_none()
         if (
             role is None
-            or role["session_user"] != "agency_os_checkpoint_worker"
-            or role["current_user"] != "agency_os_checkpoint_worker"
+            or not str(role["session_user"]).startswith("agency_os_checkpoint_worker_")
+            or role["current_user"] != role["session_user"]
             or role["rolcanlogin"] is not True
+            or role["rolinherit"] is not True
+            or role["checkpoint_member"] is not True
             or any(role[key] for key in (
-                "rolsuper", "rolcreatedb", "rolcreaterole", "rolinherit",
+                "rolsuper", "rolcreatedb", "rolcreaterole",
                 "rolbypassrls", "app_member", "worker_member", "migrator_member",
             ))
         ):
@@ -300,3 +306,4 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> None:
             )
         ):
             raise RuntimeError("checkpoint worker RPC security properties differ from policy")
+        return str(role["session_user"])
