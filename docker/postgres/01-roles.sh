@@ -29,18 +29,25 @@ SELECT format('CREATE ROLE agency_os_worker LOGIN PASSWORD %L NOSUPERUSER NOCREA
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_worker') \gexec
 ALTER ROLE agency_os_worker LOGIN PASSWORD :'worker_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
 
--- Dedicated checkpoint identity; no inherited runtime role or direct object grants.
-SELECT format('CREATE ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS', :'checkpoint_password')
+-- The capability role is non-login. Each process authenticates with its own login.
+SELECT 'CREATE ROLE agency_os_checkpoint_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker') \gexec
-ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD :'checkpoint_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+ALTER ROLE agency_os_checkpoint_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+
+-- Local single-instance identity. Additional instances need unique login roles
+-- with the same prefix, provisioned by the database administrator.
+SELECT format('CREATE ROLE agency_os_checkpoint_worker_local LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS', :'checkpoint_password')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='agency_os_checkpoint_worker_local') \gexec
+ALTER ROLE agency_os_checkpoint_worker_local LOGIN PASSWORD :'checkpoint_password' NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+GRANT agency_os_checkpoint_worker TO agency_os_checkpoint_worker_local;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, agency_os_app, agency_os_worker, agency_os_checkpoint_worker;
 REVOKE USAGE ON SCHEMA public FROM PUBLIC;
-REVOKE ALL ON SCHEMA public FROM agency_os_checkpoint_worker;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agency_os_checkpoint_worker;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM agency_os_checkpoint_worker;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM agency_os_checkpoint_worker;
+REVOKE ALL ON SCHEMA public FROM agency_os_checkpoint_worker, agency_os_checkpoint_worker_local;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM agency_os_checkpoint_worker, agency_os_checkpoint_worker_local;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM agency_os_checkpoint_worker, agency_os_checkpoint_worker_local;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM agency_os_checkpoint_worker, agency_os_checkpoint_worker_local;
 GRANT USAGE ON SCHEMA public TO agency_os_app, agency_os_worker;
 
-GRANT CONNECT ON DATABASE agency_os TO agency_os, agency_os_app, agency_os_worker, agency_os_migrator, agency_os_checkpoint_worker;
+GRANT CONNECT ON DATABASE agency_os TO agency_os, agency_os_app, agency_os_worker, agency_os_migrator, agency_os_checkpoint_worker, agency_os_checkpoint_worker_local;
 SQL
