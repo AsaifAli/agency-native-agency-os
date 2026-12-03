@@ -102,5 +102,33 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  checkpoint-worker:
+    profiles: ["checkpoint"]
+    build: .
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 0.50
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    env_file: .env.runtime
+    environment:
+      AGENCY_OS_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker:${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
+      AGENCY_OS_CHECKPOINT_ADAPTER_FACTORY: ${AGENCY_OS_CHECKPOINT_ADAPTER_FACTORY:-}
+    command: ["python", "-m", "app.audit_checkpoint_main"]
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
 volumes:
   agency_os_pg:
