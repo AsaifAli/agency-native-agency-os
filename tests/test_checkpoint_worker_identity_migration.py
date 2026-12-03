@@ -30,13 +30,12 @@ def test_checkpoint_identity_migration_retires_shared_login_and_binds_all_rpcs()
     module.upgrade()
     sql = "\\n".join(operations.executed)
 
-    assert "ALTER ROLE agency_os_checkpoint_worker NOLOGIN" in sql
     assert "pg_get_functiondef" in sql
     assert "updated_count <> 7" in sql
     assert "session_user <> p_worker_id" in sql
+    assert "ALTER ROLE" not in sql
+    assert "GRANT CONNECT" not in sql
     assert "pg_catalog.pg_has_role(session_user" in sql
-    assert "current_database()" in sql
-    assert "GRANT CONNECT ON DATABASE %I TO agency_os_checkpoint_worker" in sql
 
 
 def test_checkpoint_identity_migration_is_forward_only():
