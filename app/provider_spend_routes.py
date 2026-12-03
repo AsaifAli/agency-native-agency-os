@@ -210,6 +210,9 @@ def get_provider_spend_summary(
         remaining = max(policy_view["limit_minor"] - committed, 0)
     return {
         **policy_view,
+        # Anthropic reports public list-cost exposure, not the customer's final
+        # negotiated invoice amount. Keep that distinction explicit for callers.
+        "cost_basis": "provider_reported_list_cost",
         "period_start": period_start,
         "period_end": period_end,
         "reserved_minor": reserved,
