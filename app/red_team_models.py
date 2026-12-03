@@ -461,6 +461,10 @@ class RedTeamEvidenceOrphanCandidate(Base):
     __tablename__ = "red_team_evidence_orphan_candidates"
     __table_args__ = (
         UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_red_team_evidence_orphan_candidates_scope_id",
+        ),
+        UniqueConstraint(
             "org_id", "workspace_id", "artifact_id", "object_version_token",
             name="uq_red_team_evidence_orphan_exact_version",
         ),
