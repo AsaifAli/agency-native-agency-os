@@ -164,10 +164,13 @@ def _canonical_report(report: dict) -> bytes:
         or report.get("schema_version") != 1
     ):
         raise ValueError("unsupported report schema")
-    return json.dumps(
+    canonical = json.dumps(
         report, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True, allow_nan=False,
     ).encode("utf-8")
+    if len(canonical) > 256 * 1024:
+        raise ValueError("report exceeds the 256 KiB limit")
+    return canonical
 
 
 def _decode_key(value: str, expected_length: int) -> bytes:
@@ -198,7 +201,7 @@ def sign_red_team_report(report: dict, *, key_id: str, private_key_b64: str) -> 
 
 
 def verify_signed_red_team_report(
-    envelope: object, *, trusted_public_key_b64: str,
+    envelope: object, *, trusted_key_id: str, trusted_public_key_b64: str,
 ) -> bool:
     """Verify against an independently pinned public key, not a key supplied by the report."""
     try:
@@ -206,7 +209,10 @@ def verify_signed_red_team_report(
             "report", "sha256", "key_id", "signature_b64",
         }:
             return False
-        if not isinstance(envelope["key_id"], str) or not envelope["key_id"].strip():
+        if (
+            not isinstance(trusted_key_id, str) or not trusted_key_id.strip()
+            or envelope["key_id"] != trusted_key_id
+        ):
             return False
         canonical = _canonical_report(envelope["report"])
         if hashlib.sha256(canonical).hexdigest() != envelope["sha256"]:

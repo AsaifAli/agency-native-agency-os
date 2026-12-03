@@ -111,14 +111,17 @@ def test_report_signatures_verify_and_detect_tampering():
     )
 
     assert verify_signed_red_team_report(
-        signed, trusted_public_key_b64=trusted_public_key_b64,
+        signed, trusted_key_id="report-key-2026-01",
+        trusted_public_key_b64=trusted_public_key_b64,
     ) is True
     assert verify_signed_red_team_report(
-        signed, trusted_public_key_b64=base64.b64encode(b"x" * 32).decode("ascii"),
+        signed, trusted_key_id="report-key-2026-01",
+        trusted_public_key_b64=base64.b64encode(b"x" * 32).decode("ascii"),
     ) is False
     signed["report"]["assessment"]["commit_sha"] = "d" * 40
     assert verify_signed_red_team_report(
-        signed, trusted_public_key_b64=trusted_public_key_b64,
+        signed, trusted_key_id="report-key-2026-01",
+        trusted_public_key_b64=trusted_public_key_b64,
     ) is False
 
 
