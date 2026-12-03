@@ -16,7 +16,6 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -96,7 +95,7 @@ def _journal_lock(path: Path):
     lock_path = path.with_name(path.name + ".lock")
     if lock_path.is_symlink():
         raise EnvironmentProvisioningError("Environment lock must not be a symbolic link.")
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
         os.chmod(lock_path, 0o600)
         fcntl.flock(descriptor, fcntl.LOCK_EX)
