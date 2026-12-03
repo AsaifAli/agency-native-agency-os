@@ -263,6 +263,19 @@ def _acknowledge(session_factory, *, message: OutboxMessage, worker_id: str) -> 
     with session_factory() as db:
         row = db.query(OutboxEvent).filter(OutboxEvent.id == message.id).with_for_update().one_or_none()
         if (
+            row is not None
+            and row.status == "published"
+            and row.attempts == message.attempts
+            and row.claimed_by is None
+            and row.lease_expires_at is None
+            and row.published_at is not None
+        ):
+            # Some domain completion RPCs atomically commit their terminal
+            # state and publish the outbox row in the same transaction. Treat
+            # the dispatcher's follow-up acknowledgement as an idempotent
+            # confirmation of that exact claim generation.
+            return
+        if (
             row is None
             or row.status != "processing"
             or row.claimed_by != worker_id
