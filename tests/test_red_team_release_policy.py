@@ -71,3 +71,49 @@ def test_release_rejects_queued_or_evidence_free_attempts():
     )
     blockers = evaluate_attempt_blockers(assessment, [attempt])
     assert blockers[0]["reason"] == "scenario_attempt_not_terminal_with_verified_evidence_and_timestamps"
+
+
+def test_release_rejects_evidence_missing_from_durable_object_index():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    assessment = SimpleNamespace(
+        scenario_ids=["scenario-a"], created_at=now, finished_at=now,
+        expires_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+    )
+    attempt = SimpleNamespace(
+        id="attempt-a", scenario_id="scenario-a", attempt_number=1,
+        status="passed", result={"outcome": "passed", "passed": True},
+        evidence_references=["evidence://artifact-a/version-a/" + "a" * 64 + "/64"],
+        started_at=now, finished_at=now,
+    )
+
+    blockers = evaluate_attempt_blockers(
+        assessment, [attempt], indexed_evidence_references=set(),
+    )
+
+    assert blockers == [{
+        "finding_id": None,
+        "severity": "assessment",
+        "scenario_id": "scenario-a",
+        "attempt_id": "attempt-a",
+        "reason": "scenario_attempt_evidence_reference_not_durably_indexed",
+    }]
+
+
+def test_release_accepts_only_exact_evidence_references_present_in_index():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    assessment = SimpleNamespace(
+        scenario_ids=["scenario-a"], created_at=now, finished_at=now,
+        expires_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
+    )
+    reference = "evidence://artifact-a/version-a/" + "a" * 64 + "/64"
+    attempt = SimpleNamespace(
+        id="attempt-a", scenario_id="scenario-a", attempt_number=1,
+        status="passed", result={"outcome": "passed", "passed": True},
+        evidence_references=[reference], started_at=now, finished_at=now,
+    )
+
+    assert evaluate_attempt_blockers(
+        assessment, [attempt], indexed_evidence_references={reference},
+    ) == []
