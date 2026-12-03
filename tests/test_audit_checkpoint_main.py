@@ -123,3 +123,33 @@ def test_main_rejects_incomplete_or_unexpected_provider_factory_contract(
     )
     with pytest.raises((TypeError, ValueError)):
         main_module.main()
+
+
+def test_main_sanitizes_provider_factory_startup_errors(monkeypatch):
+    monkeypatch.setenv(
+        "AGENCY_OS_CHECKPOINT_ADAPTER_FACTORY",
+        "test_provider:create_checkpoint_adapters",
+    )
+    database_calls = []
+
+    def fail_with_sensitive_details():
+        raise RuntimeError("provider-secret=do-not-log")
+
+    monkeypatch.setattr(
+        main_module.importlib,
+        "import_module",
+        lambda name: SimpleNamespace(
+            create_checkpoint_adapters=fail_with_sensitive_details
+        ),
+    )
+    monkeypatch.setattr(
+        main_module.PostgresCheckpointDatabase,
+        "from_environment",
+        classmethod(lambda cls: database_calls.append(True)),
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        main_module.main()
+
+    assert "provider-secret" not in str(exc_info.value)
+    assert database_calls == []
