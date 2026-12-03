@@ -61,3 +61,32 @@ if settings.n8n_webhook_enabled:
         key_id=settings.n8n_webhook_key_id,
         timeout_seconds=settings.n8n_webhook_timeout_seconds,
     )
+
+
+def build_outbox_handlers(
+    *,
+    artifact_session_factory=None,
+    artifact_storage=None,
+    artifact_scanner=None,
+) -> dict[str, OutboxHandler]:
+    """Build process-local handlers without enabling unconfigured artifact effects.
+
+    Artifact operations are registered only when a private storage adapter is
+    explicitly supplied by the worker runtime. The scanner remains mandatory
+    at execution time for scan events and fails closed when absent.
+    """
+    handlers = dict(OUTBOX_HANDLERS)
+    if artifact_storage is not None:
+        from app.artifact_worker import create_artifact_operation_handler
+
+        handler = create_artifact_operation_handler(
+            session_factory=artifact_session_factory,
+            storage=artifact_storage,
+            scanner=artifact_scanner,
+        )
+        handlers.update({
+            "artifact.store.requested": handler,
+            "artifact.scan.requested": handler,
+            "artifact.delete.requested": handler,
+        })
+    return handlers
