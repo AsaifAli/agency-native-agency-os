@@ -39,9 +39,6 @@ from mcp.types import (
     Tool,
     TextResourceContents,
 )
-from mcp.shared.skills import (
-    GetSkillParams, GetSkillResult, ListSkillsParams, ListSkillsResult,
-)
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -666,10 +663,6 @@ def create_mcp_gateway(config=settings, session_factory=SessionLocal):
         on_read_resource=read_resource_handler if enabled_skill_names else None,
     )
     if enabled_skill_names:
-        skills_extension = MCPSkills(
-            list_skills=list_skills_handler,
-            get_skill=get_skill_handler,
-        )
         server.add_request_handler("skills/list", PaginatedRequestParams, list_skills_handler)
         server.add_request_handler("skills/get", SkillsGetParams, get_skill_handler)
         server.extensions["io.modelcontextprotocol/skills"] = {}
