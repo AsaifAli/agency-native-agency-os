@@ -214,3 +214,17 @@ def test_inventory_scan_migration_is_workspace_scoped_and_worker_mutation_is_rpc
     assert "GRANT INSERT" not in migration
     assert "GRANT UPDATE" not in migration
     assert "GRANT DELETE" not in migration
+
+
+def test_orphan_and_inventory_records_restrict_workspace_deletion():
+    from app.red_team_models import (
+        RedTeamEvidenceOrphanCandidate,
+        RedTeamEvidenceInventoryScan,
+    )
+
+    for model in (RedTeamEvidenceOrphanCandidate, RedTeamEvidenceInventoryScan):
+        constraint = next(
+            item for item in model.__table__.foreign_key_constraints
+            if item.name and item.name.endswith("workspace_scope")
+        )
+        assert constraint.ondelete == "RESTRICT"
