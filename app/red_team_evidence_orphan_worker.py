@@ -113,8 +113,8 @@ def record_orphan_inventory_page(
                 raise RuntimeError("inventory cursor workspace capability mismatch")
             if actual != expected:
                 raise RuntimeError("inventory cursor changed; page must be fetched again")
-            if current["status"] == "complete":
-                raise RuntimeError("inventory scan is already complete")
+            if current["status"] not in {"ready", "scanning"}:
+                raise RuntimeError("inventory scan is not ready for another page")
             if is_complete and following != {
                 "key_marker": None, "version_marker": None, "offset": 0,
             }:
@@ -162,102 +162,6 @@ def record_orphan_inventory_page(
 
 
 
-def scan_red_team_evidence_inventory_in_scoped_workspace(
-    *,
-    scoped_session_factory: SessionFactory,
-    storage,
-    org_id: str,
-    workspace_id: str,
-    limit: int = 100,
-) -> dict[str, int | bool]:
-    """Fetch and atomically commit one provider inventory page for this workspace.
-
-    Provider I/O happens outside database transactions. The worker capability is
-    renewed before the external call; page persistence then reloads and compares
-    the cursor so concurrent/replayed pages fail closed.
-    """
-    _validate_scope_id(org_id, "org_id")
-    _validate_scope_id(workspace_id, "workspace_id")
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
-        raise ValueError("limit must be an integer between 1 and 1000")
-    if storage is None or not callable(getattr(storage, "list_private_versions_page", None)):
-        raise ValueError("a private version-inventory provider is required")
-
-    with scoped_session_factory() as db:
-        rows = db.execute(text("""
-            SELECT * FROM agency_os_private.load_red_team_evidence_inventory_scan()
-        """)).mappings().all()
-        if len(rows) != 1:
-            raise RuntimeError("workspace inventory scan state is unavailable")
-        current = rows[0]
-        if current["org_id"] != org_id or current["workspace_id"] != workspace_id:
-            raise RuntimeError("inventory cursor workspace capability mismatch")
-        cursor = {
-            "key_marker": current["key_marker"],
-            "version_marker": current["version_marker"],
-            "offset": current["offset_value"],
-        }
-        if current["status"] == "complete":
-            db.commit()
-            return {"pages": 0, "observed": 0, "recorded": 0, "complete": True}
-        db.commit()
-
-    with scoped_session_factory() as db:
-        renewed = db.execute(text(
-            "SELECT agency_os_private.renew_worker_maintenance_scope(300)"
-        )).scalar_one()
-        db.commit()
-        if renewed is not True:
-            raise RuntimeError("inventory scan workspace capability expired")
-
-    _renew_orphan_inventory_lease(scoped_session_factory)
-    page = storage.list_private_versions_page(
-        org_id=org_id,
-        workspace_id=workspace_id,
-        limit=limit,
-        key_marker=cursor["key_marker"],
-        version_marker=cursor["version_marker"],
-        offset=cursor["offset"],
-    )
-    if not isinstance(getattr(page, "is_complete", None), bool):
-        raise RuntimeError("provider inventory page has no completeness result")
-    versions = getattr(page, "versions", None)
-    if not isinstance(versions, (list, tuple)):
-        raise RuntimeError("provider inventory page has invalid versions")
-    if page.is_complete:
-        following = {"key_marker": None, "version_marker": None, "offset": 0}
-    else:
-        next_offset = getattr(page, "next_offset", None)
-        next_key = getattr(page, "next_key_marker", None)
-        next_version = getattr(page, "next_version_marker", None)
-        if next_offset is not None:
-            following = {
-                "key_marker": None, "version_marker": None, "offset": next_offset,
-            }
-        else:
-            following = {
-                "key_marker": next_key,
-                "version_marker": next_version,
-                "offset": 0,
-            }
-
-    result = record_orphan_inventory_page(
-        scoped_session_factory=scoped_session_factory,
-        org_id=org_id,
-        workspace_id=workspace_id,
-        versions=versions,
-        expected_cursor=cursor,
-        next_cursor=following,
-        is_complete=page.is_complete,
-    )
-    return {
-        "pages": 1,
-        **result,
-        "complete": page.is_complete,
-    }
-
-
-
 def load_orphan_inventory_cursor(
     *, scoped_session_factory: SessionFactory,
 ) -> dict:
@@ -298,6 +202,7 @@ def _renew_orphan_inventory_lease(
             raise RuntimeError("inventory scan workspace capability expired")
 
 
+
 def reconcile_orphan_inventory_page(
     *,
     scoped_session_factory: SessionFactory,
@@ -307,10 +212,13 @@ def reconcile_orphan_inventory_page(
     limit: int = 100,
 ) -> dict[str, int | bool | str]:
     """Fetch one provider page and atomically persist candidates plus cursor."""
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
-        raise ValueError("limit must be between 1 and 1000")
     org_id = _validate_scope_id(org_id, "org_id")
     workspace_id = _validate_scope_id(workspace_id, "workspace_id")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    if storage is None or not callable(getattr(storage, "list_private_versions_page", None)):
+        raise ValueError("a private version-inventory provider is required")
+
     cursor = load_orphan_inventory_cursor(
         scoped_session_factory=scoped_session_factory,
     )
@@ -321,11 +229,19 @@ def reconcile_orphan_inventory_page(
             "observed": 0, "recorded": 0, "complete": True,
             "status": "complete",
         }
+    if cursor["status"] not in {"ready", "scanning"}:
+        raise RuntimeError("inventory scan is not ready for another page")
+
     expected = {
         "key_marker": cursor["key_marker"],
         "version_marker": cursor["version_marker"],
         "offset": cursor["offset"],
     }
+    _validate_cursor(expected, name="expected_cursor")
+
+    # The provider call is outside a database transaction. Renew the scoped
+    # maintenance capability immediately before the potentially slow I/O.
+    _renew_orphan_inventory_lease(scoped_session_factory)
     page = storage.list_private_versions_page(
         org_id=org_id,
         workspace_id=workspace_id,
@@ -334,31 +250,63 @@ def reconcile_orphan_inventory_page(
         version_marker=expected["version_marker"],
         offset=expected["offset"],
     )
-    if not isinstance(page.is_complete, bool):
+    if not isinstance(getattr(page, "is_complete", None), bool):
         raise RuntimeError("provider inventory page has no completeness result")
-    if not isinstance(page.versions, (list, tuple)) or len(page.versions) > _MAX_PAGE_SIZE:
+    versions = getattr(page, "versions", None)
+    if not isinstance(versions, (list, tuple)) or len(versions) > _MAX_PAGE_SIZE:
         raise RuntimeError("provider inventory page exceeds its bounded contract")
+
     if page.is_complete:
-        next_cursor = {"key_marker": None, "version_marker": None, "offset": 0}
-    elif page.next_offset is not None:
-        next_cursor = _validate_cursor({
-            "key_marker": None, "version_marker": None, "offset": page.next_offset,
+        following = {"key_marker": None, "version_marker": None, "offset": 0}
+    elif getattr(page, "next_offset", None) is not None:
+        following = _validate_cursor({
+            "key_marker": None, "version_marker": None,
+            "offset": page.next_offset,
         }, name="next_cursor")
     else:
-        next_cursor = _validate_cursor({
+        following = _validate_cursor({
             "key_marker": page.next_key_marker,
             "version_marker": page.next_version_marker,
             "offset": 0,
         }, name="next_cursor")
-    if not page.is_complete and next_cursor == expected:
+    if not page.is_complete and following == expected:
         raise RuntimeError("provider inventory page did not advance its cursor")
+
     result = record_orphan_inventory_page(
         scoped_session_factory=scoped_session_factory,
         org_id=org_id,
         workspace_id=workspace_id,
-        versions=page.versions,
+        versions=versions,
         expected_cursor=expected,
-        next_cursor=next_cursor,
+        next_cursor=following,
         is_complete=page.is_complete,
     )
-    return {**result, "complete": page.is_complete, "status": "complete" if page.is_complete else "scanning"}
+    return {
+        **result,
+        "complete": page.is_complete,
+        "status": "complete" if page.is_complete else "scanning",
+    }
+
+
+def scan_red_team_evidence_inventory_in_scoped_workspace(
+    *,
+    scoped_session_factory: SessionFactory,
+    storage,
+    org_id: str,
+    workspace_id: str,
+    limit: int = 100,
+) -> dict[str, int | bool]:
+    """Compatibility name for the one-page workspace inventory scan operation."""
+    result = reconcile_orphan_inventory_page(
+        scoped_session_factory=scoped_session_factory,
+        storage=storage,
+        org_id=org_id,
+        workspace_id=workspace_id,
+        limit=limit,
+    )
+    return {
+        "pages": 0 if result["status"] == "complete" and result["observed"] == 0 else 1,
+        "observed": result["observed"],
+        "recorded": result["recorded"],
+        "complete": result["complete"],
+    }
