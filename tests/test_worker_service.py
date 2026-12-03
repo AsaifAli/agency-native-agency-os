@@ -2691,6 +2691,7 @@ def test_worker_uses_execution_pinned_agent_version_after_new_version_activates(
     assert processed == execution.id
     assert runtime.request is not None
     assert runtime.request.agent_name == "Worker Test Agent"
+    assert runtime.request.deadline_at is not None
     assert runtime.request.agent_instructions == ""
     assert runtime.request.runtime_config == {}
     assert execution.agent_version_id == original_version_id

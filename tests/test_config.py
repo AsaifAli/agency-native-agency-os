@@ -163,6 +163,14 @@ def test_red_team_s3_accepts_workspace_role_and_optional_external_id():
     assert settings.red_team_evidence_s3_workspace_external_id == "agency-os-external-id"
 
 
+def test_worker_execution_timeout_has_bounded_default_and_rejects_unbounded_values():
+    assert Settings(_env_file=None).worker_execution_timeout_seconds == 3600
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, worker_execution_timeout_seconds=86401)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, worker_execution_timeout_seconds=29)
+
+
 def test_red_team_attempt_timeout_has_bounded_default_and_rejects_unbounded_values():
     assert Settings(_env_file=None).red_team_attempt_timeout_seconds == 120
     with pytest.raises(ValidationError):

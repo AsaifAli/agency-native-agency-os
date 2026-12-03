@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
 
+from app.config import settings
 from app.audit import record_event
 from app.agent_registry_service import ensure_initial_agent_version
 from app.models import (
@@ -163,7 +164,7 @@ def create_execution(
 
     now = datetime.now(timezone.utc)
     if deadline_at is None:
-        deadline_at = now + timedelta(hours=1)
+        deadline_at = now + timedelta(seconds=settings.worker_execution_timeout_seconds)
     elif (
         not isinstance(deadline_at, datetime)
         or deadline_at.tzinfo is None
