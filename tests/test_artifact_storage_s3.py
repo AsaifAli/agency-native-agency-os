@@ -7,6 +7,7 @@ from app.artifact_storage import (
     ObjectNotFound, ObjectStorageError, S3PrivateObjectStorage,
     StorageIntegrityError, build_red_team_evidence_storage,
 )
+from app.artifact_gateway import build_object_key
 
 
 ORG = "00000000-0000-0000-0000-000000000001"
@@ -86,7 +87,11 @@ def test_s3_adapter_round_trips_and_deletes_only_the_exact_encrypted_version():
         org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
         content=content, sha256=digest, byte_size=len(content),
     )
-    assert receipt.object_key.startswith("internal/red-team/")
+    assert receipt.object_key == build_object_key(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+    )
+    stored_key = next(iter(client.objects))[0]
+    assert stored_key.startswith("internal/red-team/")
     assert storage.head_private(
         org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
         object_version=receipt.object_version,
@@ -144,3 +149,27 @@ def test_s3_storage_builder_stays_disabled_without_explicit_enablement():
     assert build_red_team_evidence_storage(
         SimpleNamespace(red_team_evidence_s3_enabled=False)
     ) is None
+
+
+
+def test_s3_adapter_round_trips_through_red_team_evidence_writer():
+    from app.red_team_evidence import write_red_team_evidence
+
+    client = FakeS3()
+    storage = S3PrivateObjectStorage(
+        client=client, bucket="agency-evidence", prefix="private/red-team",
+    )
+    receipt = write_red_team_evidence(
+        storage,
+        org_id=ORG,
+        workspace_id=WORKSPACE,
+        assessment_id="00000000-0000-0000-0000-000000000004",
+        attempt_id="00000000-0000-0000-0000-000000000005",
+        scenario_id="synthetic.storage-roundtrip",
+        data_class="synthetic",
+        evidence={"observed": "SYNTHETIC_ONLY"},
+    )
+    assert receipt.reference.startswith("evidence://")
+    assert len(client.objects) == 1
+    stored_key = next(iter(client.objects))[0]
+    assert stored_key.startswith("private/red-team/")

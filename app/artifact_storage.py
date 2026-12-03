@@ -238,10 +238,18 @@ class S3PrivateObjectStorage:
         if not isinstance(configuration, dict) or any(configuration.get(key) is not True for key in required):
             raise ObjectStorageError("S3 bucket public access block must enable all four protections")
 
-    def _object_key(self, *, org_id: str, workspace_id: str, artifact_id: str) -> str:
+    @staticmethod
+    def _logical_object_key(*, org_id: str, workspace_id: str, artifact_id: str) -> str:
         from app.artifact_gateway import build_object_key
-        scoped = build_object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
-        return f"{self._prefix}/{scoped}"
+        return build_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
+
+    def _object_key(self, *, org_id: str, workspace_id: str, artifact_id: str) -> str:
+        logical = self._logical_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
+        return f"{self._prefix}/{logical}"
 
     @staticmethod
     def _is_missing(exc: Exception) -> bool:
@@ -274,6 +282,9 @@ class S3PrivateObjectStorage:
         if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256) or actual_digest != sha256:
             raise StorageIntegrityError("private object SHA-256 does not match content")
         key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        logical_key = self._logical_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
         try:
             response = self._client.put_object(
                 Bucket=self._bucket, Key=key, Body=content, ContentLength=len(content),
@@ -285,13 +296,17 @@ class S3PrivateObjectStorage:
         except Exception:
             raise ObjectStorageError("S3 private object write failed") from None
         return PrivateObjectReceipt(
-            object_key=key, object_version=version, sha256=actual_digest, byte_size=len(content),
+            object_key=logical_key, object_version=version,
+            sha256=actual_digest, byte_size=len(content),
         )
 
     def head_private(
         self, *, org_id: str, workspace_id: str, artifact_id: str, object_version: str,
     ) -> PrivateObjectReceipt:
         key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        logical_key = self._logical_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
         version = self._require_version(object_version)
         try:
             response = self._client.head_object(Bucket=self._bucket, Key=key, VersionId=version)
@@ -311,7 +326,8 @@ class S3PrivateObjectStorage:
         ):
             raise StorageIntegrityError("S3 object version, encryption, digest, or size metadata is invalid")
         return PrivateObjectReceipt(
-            object_key=key, object_version=returned_version, sha256=digest, byte_size=size,
+            object_key=logical_key, object_version=returned_version,
+            sha256=digest, byte_size=size,
         )
 
     def read_private(
