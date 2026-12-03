@@ -194,3 +194,23 @@ def test_inventory_scan_model_persists_workspace_scoped_continuation_and_complet
         and constraint.name == "ck_red_team_evidence_inventory_scan_status"
     )
     assert "complete" in str(status_check.sqltext)
+
+
+def test_inventory_scan_migration_is_workspace_scoped_and_worker_mutation_is_rpc_only():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "r8s0t2v4x6z8_red_team_inventory_scan_state.py"
+    ).read_text()
+    assert 'down_revision = "q7r9s1u3w5y7"' in migration
+    assert "uq_red_team_evidence_inventory_scan_workspace" in migration
+    assert "key_marker" in migration and "version_marker" in migration
+    assert "FORCE ROW LEVEL SECURITY" in migration
+    assert "user_has_workspace_access" in migration
+    assert "REVOKE ALL ON TABLE public.red_team_evidence_inventory_scans" in migration
+    assert "GRANT SELECT ON TABLE public.red_team_evidence_inventory_scans" in migration
+    assert "GRANT INSERT" not in migration
+    assert "GRANT UPDATE" not in migration
+    assert "GRANT DELETE" not in migration
