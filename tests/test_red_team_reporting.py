@@ -290,3 +290,11 @@ def test_report_rejects_more_than_500_records_in_any_history_collection():
             report_type="technical",
             generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
         )
+
+
+
+def test_report_timestamp_normalizes_sqlite_naive_utc_values():
+    from app.red_team_reporting import _iso
+
+    value = datetime(2026, 12, 3, 7, 30, 22, 861154)
+    assert _iso(value) == "2026-12-03T07:30:22.861154+00:00"
