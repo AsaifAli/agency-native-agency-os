@@ -117,8 +117,14 @@ def test_provision_agent_creates_and_journals_provider_identity(tmp_path):
 
 def test_provision_agent_is_idempotent_when_manifest_is_unchanged(tmp_path):
     journal = tmp_path / "agents.json"
-    def handler(_request):
-        raise AssertionError("unchanged manifest must not write to provider")
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/v1/agents/agent_01AbCdEfGhIjKlMnOpQrStUv"
+        return httpx.Response(200, json={
+            "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": 1,
+            "archived_at": None,
+        })
     with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
         first = provision_agent(client, journal, "market-research", manifest())
         second = provision_agent(client, journal, "market-research", manifest())

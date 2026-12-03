@@ -270,19 +270,35 @@ def _provision_agent_locked(
     if current is not None:
         if not isinstance(current, dict) or current.get("status") in {"create_pending", "update_pending", "manual_review"}:
             raise AgentProvisioningError("A previous provider write is ambiguous; reconcile it before retrying.")
-        if current.get("status") == "ready":
-            mapped_id, mapped_version = current.get("agent_id"), current.get("version")
+        if current.get("status") != "ready":
+            raise AgentProvisioningError("Provisioning journal has an unknown state; reconcile it before continuing.")
+        mapped_id, mapped_version = current.get("agent_id"), current.get("version")
+        if (
+            not isinstance(mapped_id, str) or not _AGENT_ID_RE.fullmatch(mapped_id)
+            or isinstance(mapped_version, bool) or not isinstance(mapped_version, int)
+            or mapped_version < 1
+        ):
+            raise AgentProvisioningError("Provisioning journal is missing a valid provider Agent ID/version.")
+        if existing_agent_id is not None and existing_agent_id != mapped_id:
+            raise AgentProvisioningError("The supplied provider Agent ID differs from this journal key.")
+        if current.get("config_sha256") == digest:
+            try:
+                check = client.get(f"/v1/agents/{mapped_id}")
+            except httpx.HTTPError as exc:
+                raise AgentProvisioningError("Could not verify the provider Agent before reporting it unchanged.") from exc
+            if check.status_code != 200:
+                raise AgentProvisioningError(f"Provider Agent verification returned HTTP {check.status_code}.")
+            try:
+                remote = check.json()
+            except ValueError as exc:
+                raise AgentProvisioningError("Provider Agent verification returned invalid JSON.") from exc
             if (
-                not isinstance(mapped_id, str) or not _AGENT_ID_RE.fullmatch(mapped_id)
-                or isinstance(mapped_version, bool) or not isinstance(mapped_version, int)
-                or mapped_version < 1
+                not isinstance(remote, dict) or remote.get("id") != mapped_id
+                or remote.get("archived_at") is not None or remote.get("version") != mapped_version
             ):
-                raise AgentProvisioningError("Provisioning journal is missing a valid provider Agent ID/version.")
-            if existing_agent_id is not None and existing_agent_id != mapped_id:
-                raise AgentProvisioningError("The supplied provider Agent ID differs from this journal key.")
-            if current.get("config_sha256") == digest:
-                return {"key": key, "agent_id": mapped_id, "version": mapped_version, "status": "unchanged"}
-            existing_agent_id = mapped_id
+                raise AgentProvisioningError("Provider Agent drifted or was archived; reconcile before provisioning.")
+            return {"key": key, "agent_id": mapped_id, "version": mapped_version, "status": "unchanged"}
+        existing_agent_id = mapped_id
     if existing_agent_id is not None and not _AGENT_ID_RE.fullmatch(existing_agent_id):
         raise AgentProvisioningError("existing_agent_id is invalid.")
     if existing_agent_id:
