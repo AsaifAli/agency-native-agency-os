@@ -1014,7 +1014,18 @@ class ManagedAgentsRuntime(AgentRuntime):
                 # provider create request. The callback must commit its OS-owned
                 # reservation before returning; failures fail closed at dispatch.
                 try:
-                    if request.reserve_provider_session is None:
+                    if (
+                        not isinstance(request.execution_id, str)
+                        or not request.execution_id.strip()
+                    ):
+                        raise RuntimeManualReviewRequired(
+                            "An OS execution ID is required before creating a Claude Managed Agents session."
+                        )
+                    if not callable(request.persist_external_run_id):
+                        raise RuntimeManualReviewRequired(
+                            "A durable OS session-ID persistence callback is required before creating a Claude Managed Agents session."
+                        )
+                    if not callable(request.reserve_provider_session):
                         raise RuntimeManualReviewRequired(
                             "Agency OS spend reservation is required before creating a Claude Managed Agents session."
                         )
