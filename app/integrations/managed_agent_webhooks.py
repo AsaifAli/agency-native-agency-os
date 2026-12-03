@@ -220,7 +220,7 @@ def _validated_webhook_outbox_payload(message) -> dict:
         or not isinstance(session_id, str)
         or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None
         or not isinstance(event_type, str)
-        or re.fullmatch(r"session\\.[A-Za-z0-9_.-]{1,120}", event_type) is None
+        or re.fullmatch(r"session\.[A-Za-z0-9_.-]{1,120}", event_type) is None
         or not isinstance(created_at, str) or len(created_at) > 64
         or any(not character.isprintable() for character in created_at)
         or message.idempotency_key != f"claude-managed-agent-webhook:{webhook_id}"
