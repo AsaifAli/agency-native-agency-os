@@ -14,7 +14,7 @@ def mock_role_verification_for_unit_engines(monkeypatch):
     monkeypatch.setattr(
         audit_checkpoint_database,
         "verify_checkpoint_worker_database_role",
-        lambda engine: None,
+        lambda engine: "agency_os_checkpoint_worker_local",
     )
 
 
@@ -43,7 +43,7 @@ def test_claim_commits_short_rpc_and_returns_only_database_capability_fields():
     database = PostgresCheckpointDatabase(engine)
 
     result = database.claim(
-        worker_id="checkpoint-worker-1",
+        worker_id="agency_os_checkpoint_worker_local",
         token_hash=b"t" * 32,
         lease_seconds=120,
     )
@@ -52,7 +52,7 @@ def test_claim_commits_short_rpc_and_returns_only_database_capability_fields():
     sql = connection.execute.call_args.args[0].text
     assert "agency_os_checkpoint.claim_audit_checkpoint" in sql
     assert connection.execute.call_args.args[1] == {
-        "worker_id": "checkpoint-worker-1",
+        "worker_id": "agency_os_checkpoint_worker_local",
         "token_hash": b"t" * 32,
         "lease_seconds": 120,
     }
@@ -80,7 +80,7 @@ def test_snapshot_uses_repeatable_read_and_closes_transaction_before_return():
     claim = {
         "event_id": "event-1",
         "org_id": "org-1",
-        "worker_id": "checkpoint-worker-1",
+        "worker_id": "agency_os_checkpoint_worker_local",
         "token_hash": b"t" * 32,
         "lease_generation": 2,
     }
@@ -107,7 +107,7 @@ def test_expired_or_revoked_snapshot_capability_is_reported_as_lease_loss():
     claim = {
         "event_id": "event-1",
         "org_id": "org-1",
-        "worker_id": "checkpoint-worker-1",
+        "worker_id": "agency_os_checkpoint_worker_local",
         "token_hash": b"t" * 32,
         "lease_generation": 2,
     }
@@ -129,7 +129,7 @@ def test_completion_and_failure_are_separate_short_transactions():
     claim = {
         "event_id": "event-1",
         "org_id": "org-1",
-        "worker_id": "checkpoint-worker-1",
+        "worker_id": "agency_os_checkpoint_worker_local",
         "token_hash": b"t" * 32,
         "lease_generation": 2,
     }
@@ -240,3 +240,18 @@ def test_environment_factory_rejects_invalid_checkpoint_instance_login(monkeypat
         PostgresCheckpointDatabase.from_environment()
 
     create_engine.assert_not_called()
+
+
+def test_claim_rejects_worker_label_that_differs_from_authenticated_login():
+    engine = MagicMock()
+    engine.dialect.name = "postgresql"
+    database = PostgresCheckpointDatabase(engine)
+
+    with pytest.raises(ValueError, match="authenticated database login"):
+        database.claim(
+            worker_id="agency_os_checkpoint_worker_other",
+            token_hash=b"t" * 32,
+            lease_seconds=30,
+        )
+
+    engine.begin.assert_not_called()
