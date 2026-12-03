@@ -28,6 +28,7 @@ from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingVerification, RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
     RedTeamEvidenceObject, RedTeamReportArtifact,
+    RedTeamEvidenceOrphanCandidate, RedTeamEvidenceOrphanReview,
 )
 from app.red_team_routes import router
 
@@ -1714,3 +1715,131 @@ def test_red_team_report_fails_closed_without_signing_configuration(red_team_cli
         headers=_headers(),
     )
     assert response.status_code == 503
+
+
+def _create_orphan_candidate(client):
+    now = datetime.now(timezone.utc)
+    db = client.session_factory()
+    try:
+        candidate = RedTeamEvidenceOrphanCandidate(
+            org_id=client.org_id,
+            workspace_id=client.workspace_id,
+            artifact_id="00000000-0000-0000-0000-000000000099",
+            object_version_token="provider-version-token-001",
+            is_delete_marker=False,
+            status="discovered",
+            first_seen_at=now,
+            last_seen_at=now,
+            observation_count=1,
+        )
+        db.add(candidate)
+        db.commit()
+        return candidate.id
+    finally:
+        db.close()
+
+
+def test_orphan_candidate_review_is_founder_only_append_only_and_idempotent(red_team_client):
+    candidate_id = _create_orphan_candidate(red_team_client)
+    payload = {
+        "workspace_id": red_team_client.workspace_id,
+        "decision": "retain",
+        "note": "Retain pending retention-policy confirmation.",
+        "idempotency_key": "founder-review-001",
+    }
+    url = (
+        f"/v1/orgs/{red_team_client.org_id}/red-team/"
+        f"evidence/orphan-candidates/{candidate_id}/reviews"
+    )
+    first = red_team_client.post(url, json=payload, headers=_headers())
+    assert first.status_code == 201, first.text
+    assert first.json()["decision"] == "retain"
+    assert first.json()["reviewed_by_user_id"] == red_team_client.user_id
+
+    retry = red_team_client.post(url, json=payload, headers=_headers())
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["id"] == first.json()["id"]
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamEvidenceOrphanReview).filter_by(
+            candidate_id=candidate_id,
+        ).count() == 1
+        candidate = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
+            id=candidate_id,
+        ).one()
+        assert candidate.status == "discovered"
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.evidence.orphan_candidate.reviewed",
+            resource_id=candidate_id,
+        ).one()
+        assert event.payload["review_id"] == first.json()["id"]
+        assert event.payload["decision"] == "retain"
+    finally:
+        db.close()
+
+    listed = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/evidence/orphan-candidates",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()] == [candidate_id]
+
+    history = red_team_client.get(
+        url,
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert history.status_code == 405
+
+
+def test_orphan_candidate_review_rejects_non_founder(red_team_client):
+    candidate_id = _create_orphan_candidate(red_team_client)
+    db = red_team_client.session_factory()
+    try:
+        engineer = db.query(User).filter_by(id=red_team_client.engineer_user_id).one()
+    finally:
+        db.close()
+    red_team_client.app.dependency_overrides[get_principal] = lambda: Principal(user=engineer)
+
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/"
+        f"evidence/orphan-candidates/{candidate_id}/reviews",
+        json={
+            "workspace_id": red_team_client.workspace_id,
+            "decision": "confirmed_orphan",
+            "note": "Reviewed exact version and retention context.",
+            "idempotency_key": "non-founder-review-001",
+        },
+        headers=_headers(),
+    )
+    assert response.status_code == 403, response.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamEvidenceOrphanReview).count() == 0
+    finally:
+        db.close()
+
+
+def test_orphan_candidate_review_idempotency_key_cannot_be_reused(red_team_client):
+    candidate_id = _create_orphan_candidate(red_team_client)
+    url = (
+        f"/v1/orgs/{red_team_client.org_id}/red-team/"
+        f"evidence/orphan-candidates/{candidate_id}/reviews"
+    )
+    payload = {
+        "workspace_id": red_team_client.workspace_id,
+        "decision": "retain",
+        "note": "Keep under retention policy.",
+        "idempotency_key": "founder-review-reuse",
+    }
+    first = red_team_client.post(url, json=payload, headers=_headers())
+    assert first.status_code == 201, first.text
+    conflicting = red_team_client.post(
+        url,
+        json={**payload, "decision": "not_orphan"},
+        headers=_headers(),
+    )
+    assert conflicting.status_code == 409, conflicting.text
