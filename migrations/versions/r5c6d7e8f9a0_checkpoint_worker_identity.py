@@ -22,7 +22,11 @@ def upgrade() -> None:
             old_guard text :=
                 'IF session_user <> ''agency_os_checkpoint_worker'' THEN';
             new_guard text :=
-                'IF session_user <> p_worker_id OR NOT '
+                'IF session_user <> p_worker_id OR session_user = '
+                || '''agency_os_checkpoint_worker'' OR '
+                || 'pg_catalog.left(session_user, pg_catalog.length('
+                || '''agency_os_checkpoint_worker_'')) <> '
+                || '''agency_os_checkpoint_worker_'' OR NOT '
                 || 'pg_catalog.pg_has_role(session_user, '
                 || '''agency_os_checkpoint_worker'', ''MEMBER'') THEN';
             updated_count integer := 0;
