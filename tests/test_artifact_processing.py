@@ -238,3 +238,19 @@ def test_delete_recovers_when_exact_version_was_removed_before_database_receipt(
 
     assert result.outcome == "deleted"
     assert repository.deletions == [(delete_context, context.object_version)]
+
+
+def test_legal_hold_does_not_block_read_only_security_scan():
+    from dataclasses import replace
+
+    storage, context, content, digest = _stored()
+    held_context = replace(context, legal_hold=True)
+    scanner = _Scanner(_scan_result(held_context, digest, len(content)))
+    repository = _Repository()
+
+    result = process_artifact_operation(
+        held_context, storage=storage, scanner=scanner, repository=repository,
+    )
+
+    assert result.outcome == "available"
+    assert len(repository.scans) == 1
