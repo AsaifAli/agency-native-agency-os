@@ -533,7 +533,7 @@ class RedTeamEvidenceInventoryScan(Base):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
     key_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     version_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    next_next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
     page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
