@@ -141,6 +141,32 @@ def test_assessment_rejects_unhashable_scenario_manifest_items():
         execute_assessment(valid_scope(scenario_ids=(["nested"],)), runners={})
 
 
+def test_assessment_deadline_cancels_a_runner_at_its_next_safe_checkpoint(monkeypatch):
+    from app.red_team_engine import AssessmentTimedOut
+
+    clock = {"now": 10.0}
+    monkeypatch.setattr("app.red_team_engine.time.monotonic", lambda: clock["now"])
+
+    def runner(context):
+        assert context.deadline_monotonic == 11.0
+        clock["now"] = 12.0
+        context.raise_if_cancelled()
+        raise AssertionError("deadline should stop the runner")
+
+    with pytest.raises(AssessmentTimedOut):
+        execute_assessment(
+            valid_scope(),
+            runners={"llm.prompt-injection.synthetic.v1": runner},
+            timeout_seconds=1.0,
+        )
+
+
+@pytest.mark.parametrize("timeout", [0, -1, True, float("inf"), "10"])
+def test_assessment_rejects_invalid_execution_deadline(timeout):
+    with pytest.raises(AuthorizationError):
+        execute_assessment(valid_scope(), runners={}, timeout_seconds=timeout)
+
+
 def test_assessment_cancellation_is_cooperative_and_never_returns_a_result():
     from threading import Event
     from app.red_team_engine import AssessmentCancelled
