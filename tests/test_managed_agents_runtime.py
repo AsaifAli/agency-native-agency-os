@@ -2487,6 +2487,15 @@ def test_predefined_provider_child_must_have_no_tools_or_nested_delegation():
                 runtime_with_tools._validate_provider_child_agent(client2, child_with_tools)
 
 
+def test_workflow_run_error_is_terminal_for_parent_reconciliation():
+    events = [
+        {"type": "workflow_run.created", "workflow_run_id": "wrun_failed"},
+        {"type": "workflow_run.error", "workflow_run_id": "wrun_failed"},
+        {"type": "workflow_run.created", "workflow_run_id": "wrun_open"},
+    ]
+    assert ManagedAgentsRuntime._open_workflow_runs(events) == {"wrun_open"}
+
+
 def test_multiagent_event_snapshots_are_metadata_only_and_map_to_os_specialists():
     roster = {"agent_research": {
         "agent_id": "12345678-1234-1234-1234-123456789abc",
