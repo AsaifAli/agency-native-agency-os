@@ -403,6 +403,9 @@ class RedTeamEvidenceObject(Base):
             name="ck_red_team_evidence_status",
         ),
         CheckConstraint("length(artifact_id) = 36", name="ck_red_team_evidence_artifact_id_length"),
+        CheckConstraint("length(scope_sha256) = 64", name="ck_red_team_evidence_scope_sha256_length"),
+        CheckConstraint("data_class IN ('synthetic','public')", name="ck_red_team_evidence_data_class"),
+        CheckConstraint("length(scenario_id) BETWEEN 1 AND 120", name="ck_red_team_evidence_scenario_id_length"),
         CheckConstraint(
             "length(object_version_token) BETWEEN 1 AND 342",
             name="ck_red_team_evidence_version_token_length",
@@ -428,6 +431,9 @@ class RedTeamEvidenceObject(Base):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
     assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
     attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    scenario_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    data_class: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     artifact_id: Mapped[str] = mapped_column(String(36), nullable=False)
     object_version_token: Mapped[str] = mapped_column(String(342), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
