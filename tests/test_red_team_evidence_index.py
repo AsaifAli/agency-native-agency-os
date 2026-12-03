@@ -77,3 +77,33 @@ def test_evidence_reconciliation_records_audit_and_never_grants_direct_table_wri
     assert "REVOKE ALL ON FUNCTION" in migration
     assert "TO agency_os_worker" in migration
     assert "GRANT UPDATE ON TABLE public.red_team_evidence_objects" not in migration
+
+
+def test_evidence_index_has_recoverable_reconciliation_lease_metadata():
+    table = RedTeamEvidenceObject.__table__
+    assert {"reconcile_lease_owner", "reconcile_lease_expires_at", "reconcile_attempts"} <= set(table.columns.keys())
+    assert any(
+        constraint.name == "ck_red_team_evidence_reconcile_attempts"
+        for constraint in table.constraints
+    )
+    assert any(
+        index.name == "ix_red_team_evidence_reconcile_lease"
+        for index in table.indexes
+    )
+
+
+def test_evidence_reconciliation_rpc_claims_and_fences_expiring_rows():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "j2k4m6n8p0q2_red_team_evidence_reconciliation.py"
+    ).read_text()
+    assert "status = 'reconciling'" in migration
+    assert "reconcile_lease_owner = active_scope.worker_id" in migration
+    assert "reconcile_lease_expires_at <= clock_timestamp()" in migration
+    assert "FOR UPDATE SKIP LOCKED" in migration
+    assert "reconcile_attempts = evidence.reconcile_attempts + 1" in migration
+    assert "evidence.reconcile_lease_owner = active_scope.worker_id" in migration
+    assert "evidence.reconcile_lease_expires_at > clock_timestamp()" in migration
