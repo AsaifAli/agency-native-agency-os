@@ -1114,6 +1114,89 @@ class ManagedAgentsRuntime(AgentRuntime):
             page = next_page
         raise RuntimeManualReviewRequired("Claude session-thread pagination exceeded the reconciliation bound.")
 
+    def _ensure_workflow_runs_stop(
+        self, client: httpx.Client, session_id: str, request: ExecutionRequest,
+        events: list[dict], session_status: str,
+    ) -> str:
+        """Ask the interrupted coordinator to stop dynamic runs exactly once.
+
+        A deterministic marker lets a retry reconcile an accepted message whose
+        HTTP response was lost. The event ID is persisted under the active OS
+        control request before the worker proceeds.
+        """
+        if request.provider_multiagent is None:
+            raise RuntimeManualReviewRequired("An unexpected provider workflow exists without an OS-approved multiagent roster.")
+        if not isinstance(request.execution_id, str) or not request.execution_id:
+            raise RuntimeManualReviewRequired("Workflow cancellation requires a durable OS execution ID.")
+        if request.persist_workflow_stop_event is None:
+            raise RuntimeManualReviewRequired("No durable OS callback is available for workflow-stop reconciliation.")
+        marker = f"[AGENCY_OS_STOP_WORKFLOWS:{request.execution_id}:{request.attempt_number}]"
+        persisted_control = (request.request_metadata or {}).get("control_request") or {}
+        persisted_event_id = persisted_control.get("workflow_stop_event_id")
+        matching = []
+        for event in events:
+            if event.get("type") != "user.message":
+                continue
+            content = event.get("content")
+            if isinstance(content, str) and marker in content:
+                matching.append(event)
+            elif isinstance(content, list) and any(
+                isinstance(block, dict) and isinstance(block.get("text"), str) and marker in block["text"]
+                for block in content
+            ):
+                matching.append(event)
+        if len(matching) > 1:
+            raise RuntimeManualReviewRequired("Multiple workflow-stop messages exist for one OS control request.")
+        if matching:
+            event_id = matching[0].get("id")
+            if not isinstance(event_id, str) or not event_id:
+                raise RuntimeManualReviewRequired("Provider workflow-stop message has no reconcilable event ID.")
+            if persisted_event_id and persisted_event_id != event_id:
+                raise RuntimeManualReviewRequired("Provider workflow-stop event differs from the persisted OS event.")
+            if not persisted_event_id:
+                request.persist_workflow_stop_event(event_id)
+                metadata = dict(request.request_metadata or {})
+                control = dict(metadata.get("control_request") or {})
+                control["workflow_stop_event_id"] = event_id
+                metadata["control_request"] = control
+                request.request_metadata = metadata
+            return event_id
+        if persisted_event_id:
+            raise RuntimeManualReviewRequired("Persisted workflow-stop event is missing from provider history.")
+        if session_status == "idle":
+            idle_events = [event for event in events if event.get("type") == "session.status_idle"]
+            stop_reason = idle_events[-1].get("stop_reason", {}) if idle_events else {}
+            stop_type = stop_reason.get("type") if isinstance(stop_reason, dict) else None
+            if stop_type in {"requires_action", "budget_reached"}:
+                raise RuntimeManualReviewRequired(
+                    "The interrupted session is blocked on a provider action or budget; workflow stop cannot be sent safely."
+                )
+        message = (
+            "Agency OS control request: stop every active workflow run associated with this session. "
+            "Do not start new runs or delegate additional work. Let active runs end as stopped and report their final state. "
+            + marker
+        )
+        response = self._request(
+            client, "POST", f"/v1/sessions/{session_id}/events",
+            json={"events": [{"type": "user.message", "content": [{"type": "text", "text": message}]}]},
+        )
+        sent_events = response.get("data", []) if isinstance(response, dict) else None
+        if (
+            not isinstance(sent_events, list) or len(sent_events) != 1
+            or not isinstance(sent_events[0], dict)
+            or not isinstance(sent_events[0].get("id"), str)
+            or not sent_events[0]["id"]
+        ):
+            raise RuntimeManualReviewRequired("Provider accepted a workflow-stop message without a reconcilable event ID.")
+        event_id = sent_events[0]["id"]
+        request.persist_workflow_stop_event(event_id)
+        metadata = dict(request.request_metadata or {})
+        control = dict(metadata.get("control_request") or {})
+        control["workflow_stop_event_id"] = event_id
+        metadata["control_request"] = control
+        request.request_metadata = metadata
+        return event_id
+
     @staticmethod
     def _normalize_usage(usage: object) -> dict | None:
         """Keep only bounded, numeric usage fields from the provider session."""
@@ -1802,10 +1885,17 @@ class ManagedAgentsRuntime(AgentRuntime):
                         and event.get("processed_at")
                         for event in events
                     )
+                    open_runs = self._open_workflow_runs(events)
+                    if interrupt_processed and open_runs:
+                        if interrupt_action == "lease_lost":
+                            raise RuntimeManualReviewRequired(
+                                "Worker lease was lost while provider workflow runs remained open; manual reconciliation is required."
+                            )
+                        self._ensure_workflow_runs_stop(client, session_id, request, events, status)
                     if (
                         interrupt_processed
                         and status == "idle"
-                        and not self._open_workflow_runs(events)
+                        and not open_runs
                     ):
                         if interrupt_action == "lease_lost":
                             cleanup_mcp("MCP_SESSION_WORKER_LEASE_LOST")

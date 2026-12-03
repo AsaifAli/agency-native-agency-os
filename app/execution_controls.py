@@ -413,6 +413,30 @@ def persist_execution_resume_event(
 
 
 
+
+def persist_execution_workflow_stop_event(
+    db: Session, *, execution_id: str, attempt_id: str, worker_id: str,
+    provider_event_id: str,
+) -> None:
+    """Persist the coordinator's stop-workflows message while the worker owns its lease."""
+    if not isinstance(provider_event_id, str) or not provider_event_id.strip():
+        raise ValueError("provider_event_id is required")
+    execution, _attempt = _get_owned_execution_attempt(
+        db, execution_id=execution_id, attempt_id=attempt_id, worker_id=worker_id,
+    )
+    metadata = dict(execution.request_metadata or {})
+    request = dict(metadata.get("control_request") or {})
+    if request.get("action") not in {"pause", "cancel"}:
+        raise InvalidExecutionState("No active provider interruption request exists")
+    existing = request.get("workflow_stop_event_id")
+    if existing and existing != provider_event_id:
+        raise InvalidExecutionState("A different workflow-stop event is already persisted")
+    request["workflow_stop_event_id"] = provider_event_id
+    metadata["control_request"] = request
+    execution.request_metadata = metadata
+    db.flush()
+
+
 def persist_execution_control_event(
     db: Session, *, execution_id: str, attempt_id: str, worker_id: str,
     action: str, provider_event_id: str,

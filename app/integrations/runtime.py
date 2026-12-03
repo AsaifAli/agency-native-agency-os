@@ -38,6 +38,7 @@ class ExecutionRequest:
     release_provider_session: Callable[[int], None] | None = None
     persist_resume_event: Callable[[str, str], None] | None = None
     persist_control_event: Callable[[str, str], None] | None = None
+    persist_workflow_stop_event: Callable[[str], None] | None = None
     execute_custom_tool: Callable[[str, dict, str], dict] | None = None
     prepare_mcp_session: Callable[[], dict] | None = None
     get_mcp_provider_credential: Callable[[], dict | None] | None = None

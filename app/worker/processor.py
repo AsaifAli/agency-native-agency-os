@@ -441,6 +441,15 @@ def process_one_execution(
                 )
                 callback_db.commit()
 
+        def persist_workflow_stop_event(provider_event_id: str) -> None:
+            from app.execution_controls import persist_execution_workflow_stop_event
+            with session_factory() as callback_db:
+                persist_execution_workflow_stop_event(
+                    callback_db, execution_id=execution_id, attempt_id=attempt_id,
+                    worker_id=worker_id, provider_event_id=provider_event_id,
+                )
+                callback_db.commit()
+
         def persist_provider_event(snapshot: dict) -> None:
             from sqlalchemy.exc import IntegrityError
             from app.models import ExecutionAttempt
@@ -492,6 +501,7 @@ def process_one_execution(
         request.control_check = check_execution_control
         request.persist_resume_event = persist_resume_event
         request.persist_control_event = persist_control_event
+        request.persist_workflow_stop_event = persist_workflow_stop_event
         if provider_multiagent is not None or provider_outcome is not None:
             request.persist_provider_event = persist_provider_event
         runtime_name = execution.runtime

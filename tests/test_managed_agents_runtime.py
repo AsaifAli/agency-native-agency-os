@@ -2665,3 +2665,70 @@ def test_archive_completed_child_threads_rejects_repeated_pagination_cursor():
         with pytest.raises(RuntimeManualReviewRequired, match="repeated"):
             runtime._archive_completed_child_threads(client, "sesn_test")
     assert calls == 2
+
+
+def test_workflow_stop_message_is_persisted_and_reconciled_without_duplicate_send():
+    sent = []
+    persisted = []
+    request_obj = request(
+        execution_id="12345678-1234-1234-1234-123456789012",
+        attempt_number=2,
+        provider_multiagent={"type": "multiagent_20261001"},
+        persist_workflow_stop_event=persisted.append,
+    )
+    def handler(req):
+        sent.append(req)
+        return httpx.Response(200, json={"data": [{"id": "sevt_stop_workflows"}]})
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+    )
+    with runtime.client_factory() as client:
+        first = runtime._ensure_workflow_runs_stop(client, "sesn_test", request_obj, [], "running")
+        marker = "[AGENCY_OS_STOP_WORKFLOWS:12345678-1234-1234-1234-123456789012:2]"
+        events = [{"id": first, "type": "user.message", "content": [{"type": "text", "text": f"Stop runs {marker}"}]}]
+        second = runtime._ensure_workflow_runs_stop(client, "sesn_test", request_obj, events, "running")
+    assert first == second == "sevt_stop_workflows"
+    assert len(sent) == 1
+    assert persisted == ["sevt_stop_workflows"]
+
+
+def test_workflow_stop_message_refuses_provider_action_or_budget_pause():
+    request_obj = request(
+        execution_id="12345678-1234-1234-1234-123456789012",
+        provider_multiagent={"type": "multiagent_20261001"},
+        persist_workflow_stop_event=lambda _event_id: None,
+    )
+    runtime = ManagedAgentsRuntime(config())
+    for stop_type in ("requires_action", "budget_reached"):
+        with pytest.raises(RuntimeManualReviewRequired, match="blocked"):
+            runtime._ensure_workflow_runs_stop(
+                None, "sesn_test", request_obj,
+                [{"type": "session.status_idle", "stop_reason": {"type": stop_type}}],
+                "idle",
+            )
+
+
+def test_workflow_stop_message_reconciles_persisted_event_against_provider_history():
+    request_obj = request(
+        execution_id="12345678-1234-1234-1234-123456789012",
+        provider_multiagent={"type": "multiagent_20261001"},
+        persist_workflow_stop_event=lambda _event_id: None,
+    )
+    request_obj.request_metadata = {"control_request": {"workflow_stop_event_id": "sevt_missing"}}
+    runtime = ManagedAgentsRuntime(config())
+    with pytest.raises(RuntimeManualReviewRequired, match="missing from provider history"):
+        runtime._ensure_workflow_runs_stop(None, "sesn_test", request_obj, [], "running")
+
+
+def test_workflow_stop_message_refuses_if_os_persistence_callback_is_missing():
+    request_obj = request(
+        execution_id="12345678-1234-1234-1234-123456789012",
+        provider_multiagent={"type": "multiagent_20261001"},
+    )
+    runtime = ManagedAgentsRuntime(config())
+    with pytest.raises(RuntimeManualReviewRequired, match="callback"):
+        runtime._ensure_workflow_runs_stop(None, "sesn_test", request_obj, [], "running")
