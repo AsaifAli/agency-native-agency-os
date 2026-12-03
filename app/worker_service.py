@@ -918,19 +918,19 @@ def attach_external_run_id(
 
     if not attempt_was_already_linked:
         record_event(
-        db,
-        execution.org_id,
-        None,
-        "execution.external_run_linked",
-        "execution",
-        execution.id,
-        execution.workspace_id,
-        {
-            "attempt_id": attempt.id,
-            "provider": attempt.runtime,
-            "external_run_id": external_run_id,
-        },
-    )
+            db,
+            execution.org_id,
+            None,
+            "execution.external_run_linked",
+            "execution",
+            execution.id,
+            execution.workspace_id,
+            {
+                "attempt_id": attempt.id,
+                "provider": attempt.runtime,
+                "external_run_id": external_run_id,
+            },
+        )
     if spend_reservation is not None and not reservation_was_already_linked:
         record_event(
             db,
