@@ -557,7 +557,7 @@ def test_dispatch_does_not_ack_after_lease_is_reclaimed_during_handler(outbox_co
 
 
 def test_acknowledge_accepts_atomic_consumer_completion_for_same_claim_generation(outbox_context):
-    from app.outbox_service import _acknowledge, _message
+    from app.outbox_service import _acknowledge
 
     ctx = outbox_context
     event_id = add_event(ctx)
