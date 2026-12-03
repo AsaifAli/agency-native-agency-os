@@ -16,6 +16,8 @@ def upgrade() -> None:
     op.execute("""
         CREATE OR REPLACE FUNCTION agency_os_private.load_red_team_evidence_inventory_scan()
         RETURNS TABLE (
+            org_id text,
+            workspace_id text,
             key_marker text,
             version_marker text,
             offset_value integer,
@@ -59,12 +61,17 @@ def upgrade() -> None:
             END IF;
 
             RETURN QUERY
-            SELECT scan.key_marker, scan.version_marker, scan.offset,
-                   scan.status, scan.page_count, scan.version_count,
+            SELECT active_scope.org_id, active_scope.workspace_id,
+                   scan.key_marker, scan.version_marker,
+                   COALESCE(scan.next_offset, 0),
+                   COALESCE(scan.status, 'ready'),
+                   COALESCE(scan.page_count, 0),
+                   COALESCE(scan.version_count, 0),
                    scan.completed_at
-            FROM public.red_team_evidence_inventory_scans AS scan
-            WHERE scan.org_id = active_scope.org_id
-              AND scan.workspace_id = active_scope.workspace_id;
+            FROM (SELECT 1) AS singleton
+            LEFT JOIN public.red_team_evidence_inventory_scans AS scan
+              ON scan.org_id = active_scope.org_id
+             AND scan.workspace_id = active_scope.workspace_id;
         END
         $function$
     """)
@@ -127,7 +134,7 @@ def upgrade() -> None:
                     USING ERRCODE = '42501';
             END IF;
 
-            SELECT scan.id, scan.key_marker, scan.version_marker, scan.offset,
+            SELECT scan.id, scan.key_marker, scan.version_marker, scan.next_offset,
                    scan.status, scan.page_count, scan.version_count
             INTO scan_row
             FROM public.red_team_evidence_inventory_scans AS scan
@@ -143,7 +150,7 @@ def upgrade() -> None:
                 END IF;
 
                 INSERT INTO public.red_team_evidence_inventory_scans (
-                    id, org_id, workspace_id, key_marker, version_marker, offset,
+                    id, org_id, workspace_id, key_marker, version_marker, next_offset,
                     status, page_count, version_count, started_at, completed_at,
                     last_error_code, created_at, updated_at
                 ) VALUES (
@@ -157,21 +164,21 @@ def upgrade() -> None:
                     CASE WHEN p_is_complete THEN clock_timestamp() ELSE NULL END,
                     NULL, clock_timestamp(), clock_timestamp()
                 )
-                RETURNING id, key_marker, version_marker, offset, status,
+                RETURNING id, key_marker, version_marker, next_offset, status,
                           page_count, version_count
                 INTO scan_row;
             ELSE
                 IF scan_row.status = 'complete'
                    OR scan_row.key_marker IS DISTINCT FROM p_expected_key_marker
                    OR scan_row.version_marker IS DISTINCT FROM p_expected_version_marker
-                   OR scan_row.offset <> p_expected_offset THEN
+                   OR scan_row.next_offset <> p_expected_offset THEN
                     RETURN false;
                 END IF;
 
                 UPDATE public.red_team_evidence_inventory_scans AS scan
                 SET key_marker = CASE WHEN p_is_complete THEN NULL ELSE p_next_key_marker END,
                     version_marker = CASE WHEN p_is_complete THEN NULL ELSE p_next_version_marker END,
-                    offset = CASE WHEN p_is_complete THEN 0 ELSE p_next_offset END,
+                    next_offset = CASE WHEN p_is_complete THEN 0 ELSE p_next_offset END,
                     status = CASE WHEN p_is_complete THEN 'complete' ELSE 'scanning' END,
                     page_count = scan.page_count + 1,
                     version_count = scan.version_count + p_version_count,
@@ -180,7 +187,7 @@ def upgrade() -> None:
                     last_error_code = NULL,
                     updated_at = clock_timestamp()
                 WHERE scan.id = scan_row.id
-                RETURNING scan.id, scan.key_marker, scan.version_marker, scan.offset,
+                RETURNING scan.id, scan.key_marker, scan.version_marker, scan.next_offset,
                           scan.status, scan.page_count, scan.version_count
                 INTO scan_row;
             END IF;
