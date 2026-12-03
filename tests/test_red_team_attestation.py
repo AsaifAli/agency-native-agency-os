@@ -131,3 +131,40 @@ def test_trusted_runner_registry_rejects_malformed_entries_as_a_whole():
         "key-b": {"runner_id": "runner-b", "public_key_b64": "not-base64"},
     })
     assert trusted_runner_keys_from_json(malformed) == {}
+
+
+def test_runner_attestation_rejects_partial_expected_context():
+    private_b64, public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+    from datetime import datetime, timezone
+    assert not verify_runner_attestation(
+        attestation,
+        expected_context={"commit_sha": payload["commit_sha"]},
+        trusted_runner_keys={"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}},
+        attempt_started_at=datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        attempt_finished_at=datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    )
+
+
+def test_runner_attestation_rejects_boolean_attempt_number_and_invalid_manifest_values():
+    private_b64, public_b64 = _key_material()
+    from datetime import datetime, timezone
+    bounds = {
+        "attempt_started_at": datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        "attempt_finished_at": datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    }
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    for changes in (
+        {"attempt_number": True},
+        {"runner_id": ""},
+        {"commit_sha": "not-a-commit"},
+        {"environment": "production"},
+        {"data_class": "confidential"},
+    ):
+        payload = {**_payload(), **changes}
+        attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+        assert not verify_runner_attestation(
+            attestation, expected_context=_context(payload),
+            trusted_runner_keys=trusted, **bounds,
+        )
