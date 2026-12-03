@@ -30,8 +30,8 @@ def test_attestation_migration_is_chained_and_irreversible():
     )
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    assert migration.revision == "d6f8a0b2c4e6"
-    assert migration.down_revision == "c4e6a8b0d2f4"
+    assert migration.revision == "e0f1a2b3c4d5"
+    assert migration.down_revision == "d6f8a0b2c4e6"
 
     class Dialect:
         name = "postgresql"
