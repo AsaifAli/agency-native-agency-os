@@ -963,6 +963,10 @@ class ManagedAgentsRuntime(AgentRuntime):
             client_authorized=request.client_authorized,
         )
 
+        try:
+            runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
+        except ValueError as exc:
+            raise RuntimeNotConfiguredError("The versioned Managed Agents runtime configuration is invalid.") from exc
         if (
             not self.config.claude_managed_agents_enabled
             or not self.config.anthropic_api_key
@@ -1007,10 +1011,6 @@ class ManagedAgentsRuntime(AgentRuntime):
             # adjustments during provider polling cannot extend this budget.
             shared_deadline = self.clock() + remaining_seconds
 
-        try:
-            runtime_config = validate_runtime_config("claude_managed_agents", request.runtime_config or {})
-        except ValueError as exc:
-            raise RuntimeNotConfiguredError("The versioned Managed Agents runtime configuration is invalid.") from exc
         native_research = runtime_config.get("native_research", False)
         if not isinstance(native_research, bool):
             raise RuntimeNotConfiguredError("The native_research runtime setting must be boolean.")
