@@ -388,9 +388,12 @@ def _mcp_skill_snapshot(name: str) -> tuple[dict[str, Any], dict[str, bytes]]:
     if skill_uri not in file_bytes:
         raise ValueError("Reviewed skill SKILL.md is unavailable")
     content = file_bytes[skill_uri].decode("utf-8")
-    frontmatter_match = re.match(r"^---\\s*\\n(?P<header>.*?)\\n---\\s*\\n", content, re.DOTALL)
-    if frontmatter_match is None:
+    if not content.startswith("---\n"):
         raise ValueError("Reviewed skill frontmatter is invalid")
+    frontmatter_end = content.find("\n---\n", 4)
+    if frontmatter_end < 0:
+        raise ValueError("Reviewed skill frontmatter is invalid")
+    frontmatter = yaml.safe_load(content[4:frontmatter_end])
     frontmatter = yaml.safe_load(frontmatter_match.group("header"))
     if not isinstance(frontmatter, dict):
         raise ValueError("Reviewed skill frontmatter is invalid")
