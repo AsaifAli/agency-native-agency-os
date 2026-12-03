@@ -92,7 +92,8 @@ def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None, in
         valid_indexed_refs = (
             indexed_evidence_references is None
             or (
-                isinstance(indexed_evidence_references, (set, frozenset))
+                valid_refs
+                and isinstance(indexed_evidence_references, (set, frozenset))
                 and set(refs).issubset(indexed_evidence_references)
             )
         )
