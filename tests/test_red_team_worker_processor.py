@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from uuid import uuid4
 from unittest.mock import Mock
 import time
 
@@ -354,3 +355,87 @@ def test_processor_deletes_evidence_when_completion_is_rejected_by_lease_fence(m
             artifact_id=receipts[0].artifact_id,
             object_version=receipts[0].object_version,
         )
+
+
+
+def test_synthetic_acceptance_executes_each_authorized_scenario_in_its_own_attempt(monkeypatch):
+    assessment = _assessment()
+    scenarios = list_scenarios()
+    assessment.scenario_ids = tuple(item.id for item in scenarios)
+    capabilities = [
+        RedTeamAttemptCapability(
+            token=b"t" * 32,
+            org_id=assessment.org_id,
+            workspace_id=assessment.workspace_id,
+            assessment_id=assessment.id,
+            attempt_id=str(uuid4()),
+            scenario_id=scenario.id,
+            attempt_number=1,
+            worker_id="acceptance-worker",
+            lease_generation=1,
+            commit_sha=assessment.commit_sha,
+            target_asset_ref=assessment.target_asset_ref,
+            pack_version=assessment.pack_version,
+            environment=assessment.environment,
+            data_class=assessment.data_class,
+        )
+        for scenario in scenarios
+    ]
+    claim = Mock(side_effect=[*capabilities, None])
+    complete = Mock(return_value=True)
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    base_runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
+    executed = []
+
+    def wrap(scenario_id, runner):
+        def counted(context):
+            executed.append(context.scenario.id)
+            return runner(context)
+        return counted
+
+    runners = {
+        scenario_id: wrap(scenario_id, runner)
+        for scenario_id, runner in base_runners.items()
+    }
+    storage = InMemoryPrivateObjectStorage()
+
+    for _ in scenarios:
+        assert red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(assessment),
+            worker_id="acceptance-worker",
+            lease_seconds=120,
+            scenario_runners=runners,
+            evidence_storage=storage,
+        ) is True
+
+    assert red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: FakeSession(assessment),
+        worker_id="acceptance-worker",
+        lease_seconds=120,
+        scenario_runners=runners,
+        evidence_storage=storage,
+    ) is False
+
+    assert executed == [item.id for item in scenarios]
+    assert complete.call_count == len(scenarios)
+    references = []
+    for capability, call in zip(capabilities, complete.call_args_list):
+        kwargs = call.kwargs
+        assert kwargs["result"]["passed"] in (True, False)
+        assert len(kwargs["evidence_references"]) == 1
+        reference = kwargs["evidence_references"][0]
+        references.append(reference)
+        verified = verify_red_team_evidence_reference(
+            storage,
+            org_id=capability.org_id,
+            workspace_id=capability.workspace_id,
+            assessment_id=capability.assessment_id,
+            attempt_id=capability.attempt_id,
+            scenario_id=capability.scenario_id,
+            data_class=capability.data_class,
+            reference=reference,
+        )
+        assert verified["target_type"] == "synthetic_fixture"
+    assert len(set(references)) == len(scenarios)
