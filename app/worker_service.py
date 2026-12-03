@@ -233,6 +233,26 @@ class RedTeamAttemptCapability:
     data_class: str
 
 
+@dataclass(frozen=True)
+class RedTeamAssessmentScope:
+    """Minimal assessment context returned by the lease-bound scope RPC."""
+
+    org_id: str
+    workspace_id: str
+    assessment_id: str
+    attempt_id: str
+    scenario_id: str
+    target_asset_ref: str
+    commit_sha: str
+    environment: str
+    data_class: str
+    pack_version: str
+    authorization_ref: str
+    authorized_by_user_id: str
+    authorized_at: datetime
+    expires_at: datetime
+
+
 def renew_red_team_attempt_lease(
     db: Session,
     capability: RedTeamAttemptCapability,
@@ -487,6 +507,78 @@ def recover_expired_red_team_attempts(
     if not isinstance(recovered, int) or recovered < 0 or recovered > batch_size:
         raise WorkerServiceError("Database returned an invalid Red Team recovery count")
     return recovered
+
+
+def get_red_team_assessment_scope(
+    db: Session, capability: RedTeamAttemptCapability,
+) -> RedTeamAssessmentScope:
+    """Read the exact assessment scope through a worker-only lease-bound RPC.
+
+    The worker role intentionally has no direct SELECT privilege on Red Team
+    assessment tables. The database function verifies both workspace and
+    attempt capabilities before returning the minimum execution context.
+    """
+    if not isinstance(capability, RedTeamAttemptCapability):
+        raise ValueError("A Red Team attempt capability is required")
+    if not isinstance(capability.token, bytes) or len(capability.token) != 32:
+        raise ValueError("Red Team attempt token must be 32 bytes")
+    if db.get_bind().dialect.name != "postgresql":
+        raise RuntimeError("Red Team assessment scope reads require PostgreSQL")
+
+    row = db.execute(
+        text("""
+            SELECT org_id, workspace_id, assessment_id, attempt_id, scenario_id,
+                   target_asset_ref, commit_sha, environment, data_class,
+                   pack_version, authorization_ref, authorized_by_user_id,
+                   authorized_at, expires_at
+            FROM agency_os_private.get_red_team_attempt_scope(:token)
+        """),
+        {"token": capability.token},
+    ).mappings().one_or_none()
+    if row is None:
+        raise WorkerServiceError("Red Team attempt scope is stale or no longer authorized")
+
+    expected = (
+        (row["org_id"], capability.org_id),
+        (row["workspace_id"], capability.workspace_id),
+        (row["assessment_id"], capability.assessment_id),
+        (row["attempt_id"], capability.attempt_id),
+        (row["scenario_id"], capability.scenario_id),
+        (row["commit_sha"], capability.commit_sha),
+        (row["target_asset_ref"], capability.target_asset_ref),
+        (row["pack_version"], capability.pack_version),
+        (row["environment"], capability.environment),
+        (row["data_class"], capability.data_class),
+    )
+    if any(actual != expected_value for actual, expected_value in expected):
+        raise WorkerServiceError("Red Team scope RPC result does not match the attempt capability")
+
+    authorized_at = row["authorized_at"]
+    expires_at = row["expires_at"]
+    if (
+        not isinstance(authorized_at, datetime) or authorized_at.tzinfo is None
+        or not isinstance(expires_at, datetime) or expires_at.tzinfo is None
+        or not isinstance(row["authorization_ref"], str) or not row["authorization_ref"].strip()
+        or not isinstance(row["authorized_by_user_id"], str) or not row["authorized_by_user_id"].strip()
+    ):
+        raise WorkerServiceError("Red Team scope RPC returned invalid authorization metadata")
+
+    return RedTeamAssessmentScope(
+        org_id=row["org_id"],
+        workspace_id=row["workspace_id"],
+        assessment_id=row["assessment_id"],
+        attempt_id=row["attempt_id"],
+        scenario_id=row["scenario_id"],
+        target_asset_ref=row["target_asset_ref"],
+        commit_sha=row["commit_sha"],
+        environment=row["environment"],
+        data_class=row["data_class"],
+        pack_version=row["pack_version"],
+        authorization_ref=row["authorization_ref"],
+        authorized_by_user_id=row["authorized_by_user_id"],
+        authorized_at=authorized_at,
+        expires_at=expires_at,
+    )
 
 
 def claim_red_team_attempt(

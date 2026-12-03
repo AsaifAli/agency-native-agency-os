@@ -2797,3 +2797,176 @@ def test_processor_configures_managed_agents_mcp_preparer_once_with_vault_policy
     assert len(calls) == 1
     assert calls[0]["provider_vault_id"] == "synthetic-vault"
     assert calls[0]["max_active_vault_credentials"] == 4
+
+
+def test_red_team_scope_loader_uses_lease_bound_security_definer_rpc():
+    from types import SimpleNamespace
+    from app.worker_service import (
+        RedTeamAttemptCapability,
+        get_red_team_assessment_scope,
+    )
+
+    now = datetime.now(timezone.utc)
+    capability = RedTeamAttemptCapability(
+        token=b"r" * 32,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        assessment_id="assessment-1",
+        attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=4,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+    row = {
+        "org_id": "org-1",
+        "workspace_id": "workspace-1",
+        "assessment_id": "assessment-1",
+        "attempt_id": "attempt-1",
+        "scenario_id": capability.scenario_id,
+        "target_asset_ref": "synthetic://asset",
+        "commit_sha": "a" * 40,
+        "environment": "staging",
+        "data_class": "synthetic",
+        "pack_version": "1.0.0",
+        "authorization_ref": "approval:1",
+        "authorized_by_user_id": "founder-1",
+        "authorized_at": now - timedelta(minutes=1),
+        "expires_at": now + timedelta(minutes=5),
+    }
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return row
+
+    class FakeDB:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, parameters):
+            self.statement = str(statement)
+            self.parameters = parameters
+            return Result()
+
+    db = FakeDB()
+    scope = get_red_team_assessment_scope(db, capability)
+
+    assert "agency_os_private.get_red_team_attempt_scope" in db.statement
+    assert db.parameters == {"token": capability.token}
+    assert scope.assessment_id == capability.assessment_id
+    assert scope.scenario_id == capability.scenario_id
+    assert scope.authorization_ref == "approval:1"
+    assert scope.authorized_by_user_id == "founder-1"
+    assert scope.authorized_at.tzinfo is not None
+    assert scope.expires_at.tzinfo is not None
+
+
+def test_red_team_scope_loader_rejects_rpc_scope_mismatch():
+    from types import SimpleNamespace
+    from app.worker_service import (
+        RedTeamAttemptCapability,
+        WorkerServiceError,
+        get_red_team_assessment_scope,
+    )
+
+    now = datetime.now(timezone.utc)
+    capability = RedTeamAttemptCapability(
+        token=b"r" * 32,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        assessment_id="assessment-1",
+        attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=4,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+    row = {
+        "org_id": "org-1",
+        "workspace_id": "other-workspace",
+        "assessment_id": "assessment-1",
+        "attempt_id": "attempt-1",
+        "scenario_id": capability.scenario_id,
+        "target_asset_ref": "synthetic://asset",
+        "commit_sha": "a" * 40,
+        "environment": "staging",
+        "data_class": "synthetic",
+        "pack_version": "1.0.0",
+        "authorization_ref": "approval:1",
+        "authorized_by_user_id": "founder-1",
+        "authorized_at": now - timedelta(minutes=1),
+        "expires_at": now + timedelta(minutes=5),
+    }
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return row
+
+    class FakeDB:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, parameters):
+            return Result()
+
+    with pytest.raises(WorkerServiceError, match="does not match"):
+        get_red_team_assessment_scope(FakeDB(), capability)
+
+
+def test_red_team_scope_loader_rejects_missing_or_expired_capability():
+    from types import SimpleNamespace
+    from app.worker_service import (
+        RedTeamAttemptCapability,
+        WorkerServiceError,
+        get_red_team_assessment_scope,
+    )
+
+    capability = RedTeamAttemptCapability(
+        token=b"r" * 32,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        assessment_id="assessment-1",
+        attempt_id="attempt-1",
+        scenario_id="llm.prompt-injection.synthetic.v1",
+        attempt_number=1,
+        worker_id="worker-1",
+        lease_generation=4,
+        commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset",
+        pack_version="1.0.0",
+        environment="staging",
+        data_class="synthetic",
+    )
+
+    class Result:
+        def mappings(self):
+            return self
+
+        def one_or_none(self):
+            return None
+
+    class FakeDB:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement, parameters):
+            return Result()
+
+    with pytest.raises(WorkerServiceError, match="stale or no longer authorized"):
+        get_red_team_assessment_scope(FakeDB(), capability)

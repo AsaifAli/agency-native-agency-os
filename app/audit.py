@@ -18,8 +18,11 @@ def record_event(
     # accidentally persist raw contact details or credentials.
     if payload is not None and not isinstance(payload, dict):
         raise DataProtectionBlocked("INVALID_UNTRUSTED_PAYLOAD")
+    trusted_internal_id_keys = (
+        {"report_sha256"} if event_type == "red_team.report.generated" else frozenset()
+    )
     safe_payload, _report = protect_untrusted_payload(
-        payload or {},
+        payload or {}, trusted_internal_id_keys=trusted_internal_id_keys,
     )
     event = AuditEvent(
         org_id=org_id,

@@ -121,10 +121,10 @@ def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None, in
                 "attempt_id": latest.id,
                 "reason": "scenario_attempt_not_terminal_with_verified_evidence_and_timestamps",
             })
-        elif trusted_runner_keys is not None and not verify_runner_attestation(
+        elif not verify_runner_attestation(
             result.get("runner_attestation"),
             expected_context=red_team_attempt_attestation_context(assessment, latest),
-            trusted_runner_keys=trusted_runner_keys,
+            trusted_runner_keys=trusted_runner_keys or {},
             attempt_started_at=started_at,
             attempt_finished_at=finished_at,
         ):

@@ -19,18 +19,28 @@ from app.red_team_attestation import (
     sign_runner_attestation,
     validate_runner_signing_configuration,
 )
-from app.red_team_engine import AssessmentScope, Runner, execute_assessment, get_scenario, list_scenarios
-from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
+from app.red_team_engine import (
+    AssessmentCancelled, AssessmentScope, Runner, execute_assessment, get_scenario, list_scenarios,
+)
 from app.red_team_models import RedTeamAssessment
+from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.worker_service import (
     RedTeamAttemptCapability,
     claim_red_team_attempt,
     complete_red_team_attempt,
+    get_red_team_assessment_scope,
     renew_red_team_attempt_lease,
 )
 
 SessionFactory = Callable[[], Session]
 SCENARIO_RUNNERS = MappingProxyType({})
+
+
+def _raise_if_cancelled(cancel_event: Event | None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise AssessmentCancelled("Red Team assessment was cancelled")
+
+
 _REQUIRED_SCENARIO_IDS = frozenset(scenario.id for scenario in list_scenarios())
 
 
@@ -86,10 +96,29 @@ class _AttemptLeaseHeartbeat:
 def _load_authorized_scope(
     db: Session, capability: RedTeamAttemptCapability,
 ) -> AssessmentScope:
+    if db.get_bind().dialect.name == "postgresql":
+        scope = get_red_team_assessment_scope(db, capability)
+        return AssessmentScope(
+            assessment_id=scope.assessment_id,
+            org_id=scope.org_id,
+            workspace_id=scope.workspace_id,
+            asset_id=scope.target_asset_ref,
+            environment=scope.environment,
+            commit_sha=scope.commit_sha,
+            authorization_ref=scope.authorization_ref,
+            authorized_by=scope.authorized_by_user_id,
+            authorized_at=scope.authorized_at,
+            expires_at=scope.expires_at,
+            data_class=scope.data_class,
+            scenario_ids=(scope.scenario_id,),
+            max_scenarios=1,
+        )
+
+    # The worker claim RPC refuses non-PostgreSQL databases. This fallback is
+    # only for isolated SQLite unit tests that exercise the pure processor.
     assessment = db.get(RedTeamAssessment, capability.assessment_id)
     if assessment is None:
         raise RuntimeError("claimed Red Team assessment is unavailable in this workspace")
-
     expected = (
         (assessment.org_id, capability.org_id),
         (assessment.workspace_id, capability.workspace_id),
@@ -104,7 +133,6 @@ def _load_authorized_scope(
         raise RuntimeError("claimed Red Team assessment scope does not match its capability")
     if capability.scenario_id not in assessment.scenario_ids:
         raise RuntimeError("claimed Red Team scenario is not in the authorized manifest")
-
     return AssessmentScope(
         assessment_id=assessment.id,
         org_id=assessment.org_id,
@@ -157,6 +185,7 @@ def process_one_red_team_attempt(
     *, session_factory: SessionFactory, worker_id: str, lease_seconds: int = 120,
     scenario_runners: Mapping[str, Runner] | None = None,
     evidence_storage: PrivateObjectStorage | None = None,
+    cancel_event: Event | None = None,
     synthetic_only: bool = False,
 ) -> bool:
     """Process one attempt only when every built-in scenario is supported.
@@ -165,6 +194,8 @@ def process_one_red_team_attempt(
     and their retry budget. Claim and completion use separate transactions so
     no database transaction is held while an adapter executes.
     """
+    if cancel_event is not None and cancel_event.is_set():
+        return False
     trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
     # Do not lease or finalize work until a reviewed scenario runner and
     # evidence writer are registered. Leaving attempts queued is safer than
@@ -174,13 +205,14 @@ def process_one_red_team_attempt(
         or evidence_storage is None
     ):
         return False
-
     runner_signing_enabled = validate_runner_signing_configuration(
         runner_id=settings.red_team_runner_id,
         key_id=settings.red_team_runner_key_id,
         private_key_b64=settings.red_team_runner_private_key_b64,
         trusted_runner_keys_json=settings.red_team_trusted_runner_keys_json,
     )
+    if not runner_signing_enabled:
+        return False
 
     with session_factory() as db:
         capability = claim_red_team_attempt(
@@ -208,8 +240,11 @@ def process_one_red_team_attempt(
     try:
         try:
             execution_started_at = datetime.now(timezone.utc)
-            assessment_result = execute_assessment(scope, runners=trusted_runners)
+            assessment_result = execute_assessment(
+                scope, runners=trusted_runners, cancel_event=cancel_event,
+            )
             heartbeat.raise_if_failed()
+            _raise_if_cancelled(cancel_event)
             scenario_result = assessment_result.results[0]
             evidence_references = []
             findings = []
@@ -226,6 +261,7 @@ def process_one_red_team_attempt(
                         evidence=scenario_result.evidence or {},
                     )
                     evidence_references = [evidence_receipt.reference]
+                    _raise_if_cancelled(cancel_event)
                     result = {
                         "outcome": "passed" if scenario_result.passed else "failed",
                         "passed": scenario_result.passed,
@@ -259,8 +295,9 @@ def process_one_red_team_attempt(
         finally:
             heartbeat.stop()
         heartbeat.raise_if_failed()
+        _raise_if_cancelled(cancel_event)
         execution_finished_at = datetime.now(timezone.utc)
-        if runner_signing_enabled and result["outcome"] in {"passed", "failed"}:
+        if result["outcome"] in {"passed", "failed"}:
             attestation_payload = {
                 "schema_version": 1,
                 "runner_id": settings.red_team_runner_id,
@@ -291,6 +328,7 @@ def process_one_red_team_attempt(
             _discard_uncommitted_evidence(evidence_storage, capability, evidence_receipt)
         raise
 
+    _raise_if_cancelled(cancel_event)
     with session_factory() as db:
         try:
             completed = complete_red_team_attempt(
@@ -299,6 +337,8 @@ def process_one_red_team_attempt(
                 evidence_references=evidence_references,
                 findings=findings,
             )
+            if completed:
+                _raise_if_cancelled(cancel_event)
         except Exception:
             db.rollback()
             if evidence_receipt is not None:

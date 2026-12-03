@@ -10,6 +10,7 @@ from app.artifact_storage import build_red_team_evidence_storage
 from app.config import settings
 from app.worker.runner import run_worker
 from app.log_sanitization import configure_log_redaction
+from app.red_team_attestation import validate_runner_signing_configuration
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,12 @@ def main() -> None:
     logger.info("Starting worker process: worker_id=%s", worker_id)
 
     try:
+        validate_runner_signing_configuration(
+            runner_id=settings.red_team_runner_id,
+            key_id=settings.red_team_runner_key_id,
+            private_key_b64=settings.red_team_runner_private_key_b64,
+            trusted_runner_keys_json=settings.red_team_trusted_runner_keys_json,
+        )
         evidence_storage = build_red_team_evidence_storage(settings)
         run_worker(
             stop_event=stop_event,

@@ -31,8 +31,8 @@ from app.worker_service import (
     recover_expired_red_team_attempts,
 )
 from app.worker.red_team_processor import process_one_red_team_attempt
-from app.red_team_evidence_reconciliation_worker import reconcile_red_team_evidence_in_scoped_workspace
 from app.red_team_synthetic import SyntheticSecurityTarget, build_synthetic_scenario_runners
+from app.red_team_evidence_reconciliation_worker import reconcile_red_team_evidence_in_scoped_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ def _run_red_team_attempts(
     worker_id: str,
     batch_size: int,
     evidence_storage: PrivateObjectStorage | None = None,
+    stop_event: Event | None = None,
 ) -> int:
     """Process a bounded number of queued attempts inside the leased workspace."""
     processed = 0
@@ -103,11 +104,14 @@ def _run_red_team_attempts(
         # The processor independently enforces synthetic:// asset + data-class scope.
         synthetic_runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
     for _ in range(min(batch_size, 10)):
+        if stop_event is not None and stop_event.is_set():
+            break
         processor_kwargs = {
             "session_factory": session_factory,
             "worker_id": worker_id,
             "lease_seconds": min(settings.worker_lease_seconds, 300),
             "evidence_storage": evidence_storage,
+            "cancel_event": stop_event,
         }
         if synthetic_runners is not None:
             processor_kwargs["scenario_runners"] = synthetic_runners
@@ -377,6 +381,7 @@ def run_worker(
                             scoped_factory, worker_id=worker_id,
                             batch_size=maintenance_batch_size,
                             evidence_storage=red_team_evidence_storage,
+                            stop_event=stop_event,
                         )
                     if not stop_event.is_set() and red_team_evidence_storage is not None:
                         evidence_reconciled = reconcile_red_team_evidence_in_scoped_workspace(

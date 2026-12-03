@@ -16,7 +16,7 @@ High-severity findings may be risk-accepted only with founder approval, an exact
 
 Runner attestations use Ed25519 signatures and bind the organization, workspace, assessment, attempt, scenario, commit, environment, data class, pack version, outcome and evidence references. The API verifies against trusted public keys; the private signing key belongs only in the isolated runner secret context.
 
-The worker claims one scenario attempt at a time using the existing workspace capability/lease model. The default scenario-runner registry remains empty and immutable until a reviewed sandboxed adapter is admitted. The worker does not scan real client targets merely because an assessment record exists.
+The worker claims one scenario attempt at a time using the existing workspace capability/lease model. Assessment scope is read through a worker-only SECURITY DEFINER RPC that validates the live workspace capability, attempt token and lease generation; the worker role has no direct SELECT privilege on assessment tables. Worker startup validates the configured Ed25519 private key against the API trusted public-key registry; attestations are persisted atomically with lease-fenced completion. Shutdown cancellation is cooperative: adapters must poll `ScenarioContext.raise_if_cancelled()` at safe checkpoints. Cancelled attempts are not finalized and are reclaimed through expired-lease recovery. The default scenario-runner registry remains empty and immutable until a reviewed sandboxed adapter is admitted. The worker does not scan real client targets merely because an assessment record exists.
 
 ## Evidence lifecycle
 
@@ -59,7 +59,7 @@ CI is responsible for the full backend suite, disposable-PostgreSQL migrations/R
 1. Provision a private, versioned S3-compatible bucket with all four Public Access Block settings enabled and server-side encryption. Supply worker-only credentials through the approved secret manager; keep `RED_TEAM_EVIDENCE_S3_ENABLED=false` until the bucket and IAM policy are reviewed.
 2. Restrict storage egress and IAM to the intended bucket/prefix. Do not use the current worker-wide credential for confidential client data.
 3. Provision the separate report signing private key and key ID through the API secret manager. Distribute the corresponding public key and key ID through an independent verifier trust configuration.
-4. Before enabling any scanner, provide a reviewed sandbox, egress allowlist, resource/time limits, trusted runner key distribution, cancellation/recovery and synthetic staging acceptance.
-5. Before production release, implement the deployment adapter and atomic approval/clearance consumption with durable outbox execution and artifact-digest binding.
-6. Before retention or deletion, define a founder-approved retention policy, legal-hold semantics, approval-gated exact-version deletion and provider-side orphan reconciliation.
-
+4. Configure `RED_TEAM_RUNNER_ID`, `RED_TEAM_RUNNER_KEY_ID` and `RED_TEAM_RUNNER_PRIVATE_KEY_B64` only in the worker secret environment. The API and worker both need `RED_TEAM_TRUSTED_RUNNER_KEYS_JSON`; keep the private key out of API environments, source control and prompts. If signer fields are blank, Red Team attempts remain unclaimed; partial or mismatched configuration fails worker startup.
+5. Before enabling any scanner, provide a reviewed sandbox, egress allowlist, resource/time limits, trusted runner key distribution, cancellation/recovery and synthetic staging acceptance.
+6. Before production release, implement the deployment adapter and atomic approval/clearance consumption with durable outbox execution and artifact-digest binding.
+7. Before retention or deletion, define a founder-approved retention policy, legal-hold semantics, approval-gated exact-version deletion and provider-side orphan reconciliation.

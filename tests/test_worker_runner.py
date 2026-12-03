@@ -203,7 +203,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     red_team_processed.assert_called_once()
     assert red_team_processed.call_args.kwargs == {
         "worker_id": "test-worker", "batch_size": 10,
-        "evidence_storage": evidence_storage,
+        "evidence_storage": evidence_storage, "stop_event": stop_event,
     }
     assert red_team_processed.call_args.args[0] is not None
     evidence_reconciliation.assert_called_once()
@@ -552,14 +552,30 @@ def test_run_red_team_attempts_is_bounded_and_stops_when_queue_is_empty(monkeypa
     monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
     factory = Mock()
 
+    from threading import Event
+    stop_event = Event()
     assert runner._run_red_team_attempts(
-        factory, worker_id="worker-1", batch_size=50,
+        factory, worker_id="worker-1", batch_size=50, stop_event=stop_event,
     ) == 2
     assert processor.call_count == 3
+    assert all(call.kwargs["cancel_event"] is stop_event for call in processor.call_args_list)
     assert all(call.kwargs["session_factory"] is factory for call in processor.call_args_list)
     assert all(call.kwargs["worker_id"] == "worker-1" for call in processor.call_args_list)
     assert all(call.kwargs["lease_seconds"] <= 300 for call in processor.call_args_list)
 
+
+def test_run_red_team_attempts_does_not_claim_after_shutdown_requested(monkeypatch):
+    from threading import Event
+
+    stop_event = Event()
+    stop_event.set()
+    processor = Mock(side_effect=AssertionError("shutdown must prevent new attempt claims"))
+    monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
+
+    assert runner._run_red_team_attempts(
+        Mock(), worker_id="worker-1", batch_size=10, stop_event=stop_event,
+    ) == 0
+    processor.assert_not_called()
 
 
 def test_run_red_team_attempts_injects_synthetic_registry_only_when_enabled(monkeypatch):

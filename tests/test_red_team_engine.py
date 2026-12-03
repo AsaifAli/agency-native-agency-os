@@ -139,3 +139,27 @@ def test_malformed_current_time_fails_closed_as_authorization_error():
 def test_assessment_rejects_unhashable_scenario_manifest_items():
     with pytest.raises(AuthorizationError):
         execute_assessment(valid_scope(scenario_ids=(["nested"],)), runners={})
+
+
+def test_assessment_cancellation_is_cooperative_and_never_returns_a_result():
+    from threading import Event
+    from app.red_team_engine import AssessmentCancelled
+
+    cancellation = Event()
+
+    def runner(context):
+        assert context.cancel_event is cancellation
+        cancellation.set()
+        return ScenarioResult(
+            scenario_id=context.scenario.id,
+            outcome="blocked",
+            passed=True,
+            evidence={"observed": "synthetic check"},
+        )
+
+    with pytest.raises(AssessmentCancelled):
+        execute_assessment(
+            valid_scope(),
+            runners={"llm.prompt-injection.synthetic.v1": runner},
+            cancel_event=cancellation,
+        )

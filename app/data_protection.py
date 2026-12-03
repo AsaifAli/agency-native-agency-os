@@ -259,6 +259,8 @@ def _sanitize_value(
             if safe_key in trusted_internal_id_keys:
                 if not isinstance(item, str):
                     raise DataProtectionBlocked("INVALID_RUNTIME_IDENTIFIER")
+                if normalized_key == "report_sha256" and not re.fullmatch(r"[0-9a-f]{64}", item):
+                    raise DataProtectionBlocked("INVALID_REPORT_DIGEST")
                 cleaned[safe_key] = _validate_runtime_identifier(item, internal_scope_id=True)
             else:
                 cleaned[safe_key] = _sanitize_value(
@@ -314,12 +316,11 @@ def protect_untrusted_payload(
     if _bounded_json_size(payload) > MAX_EXECUTION_REQUEST_BYTES:
         raise DataProtectionBlocked("UNTRUSTED_PAYLOAD_TOO_LARGE")
     counts: dict[str, int] = {}
-    # This public boundary may preserve only resource IDs emitted by the
-    # registered lead-research tool. Resume tokens are accepted exclusively
-    # by protect_execution_request's validated control_request path below;
-    # callers must not be able to self-authorize a credential exemption.
+    # Preserve only explicitly reviewed opaque IDs. The report digest is
+    # trusted solely by record_event for red_team.report.generated events;
+    # resume tokens remain confined to protect_execution_request below.
     allowed_internal_id_keys = {
-        "draft_id", "lead_id", "research_record_id",
+        "draft_id", "lead_id", "research_record_id", "report_sha256",
     }
     if not set(trusted_internal_id_keys).issubset(allowed_internal_id_keys):
         raise DataProtectionBlocked("INVALID_TRUSTED_IDENTIFIER_POLICY")

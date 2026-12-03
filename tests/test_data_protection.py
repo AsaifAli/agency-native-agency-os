@@ -609,3 +609,28 @@ def test_protect_execution_result_preserves_only_validated_provider_usage():
     with pytest.raises(DataProtectionBlocked) as error:
         protect_execution_result(unsafe)
     assert error.value.code == "INVALID_RUNTIME_USAGE"
+
+
+def test_report_sha256_audit_metadata_is_preserved_without_pii_redaction():
+    from app.data_protection import protect_untrusted_payload
+
+    digest = "080b7a809994484ad836cd418cc3f54a115748148322f0720b18ac80f1363a80"
+    protected, report = protect_untrusted_payload(
+        {"report_sha256": digest}, trusted_internal_id_keys={"report_sha256"},
+    )
+    default_protected, _ = protect_untrusted_payload({"report_sha256": digest})
+
+    assert protected == {"report_sha256": digest}
+    assert "[REDACTED_GOVERNMENT_ID]" in default_protected["report_sha256"]
+    assert report.redaction_counts == {}
+
+
+def test_report_sha256_audit_metadata_rejects_noncanonical_digest():
+    from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
+
+    with pytest.raises(DataProtectionBlocked) as error:
+        protect_untrusted_payload(
+            {"report_sha256": "not-a-sha256"},
+            trusted_internal_id_keys={"report_sha256"},
+        )
+    assert error.value.code == "INVALID_REPORT_DIGEST"

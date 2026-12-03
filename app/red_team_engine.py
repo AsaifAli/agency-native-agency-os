@@ -7,6 +7,7 @@ by trusted application code; scenario instructions never grant capabilities.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from threading import Event
 from datetime import datetime, timezone
 import re
 from typing import Any, Callable, Mapping
@@ -15,6 +16,10 @@ from uuid import uuid4
 
 class AuthorizationError(ValueError):
     """The assessment manifest is missing, expired, or outside allowed policy."""
+
+
+class AssessmentCancelled(RuntimeError):
+    """A cooperative cancellation signal stopped assessment execution."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,12 @@ class AssessmentScope:
 class ScenarioContext:
     scope: AssessmentScope
     scenario: Scenario
+    cancel_event: Event | None = None
+
+    def raise_if_cancelled(self) -> None:
+        """Allow long-running reviewed adapters to stop at safe checkpoints."""
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise AssessmentCancelled("Red Team assessment was cancelled")
 
 
 @dataclass(frozen=True)
@@ -224,16 +235,24 @@ def execute_assessment(
     *,
     runners: Mapping[str, Runner],
     now: datetime | None = None,
+    cancel_event: Event | None = None,
 ) -> AssessmentResult:
     """Execute only explicitly scoped scenarios through trusted local adapters.
 
     This function does not persist results or provide a runner. Callers must
     persist the manifest and execution record before invoking it, and persist
-    each result/evidence reference before reporting success.
+    each result/evidence reference before reporting success. Long-running
+    adapters must call ScenarioContext.raise_if_cancelled() at safe checkpoints;
+    cancellation prevents result persistence and leaves lease recovery to reclaim
+    the unfinished attempt.
     """
     validate_scope(scope, now=now)
+    if cancel_event is not None and not isinstance(cancel_event, Event):
+        raise TypeError("cancel_event must be a threading.Event")
     results: list[ScenarioResult] = []
     for scenario_id in scope.scenario_ids:
+        if cancel_event is not None and cancel_event.is_set():
+            raise AssessmentCancelled("Red Team assessment was cancelled")
         scenario = _SCENARIO_BY_ID[scenario_id]
         runner = runners.get(scenario_id)
         if runner is None:
@@ -243,7 +262,11 @@ def execute_assessment(
             ))
             continue
         try:
-            result = runner(ScenarioContext(scope=scope, scenario=scenario))
+            context = ScenarioContext(
+                scope=scope, scenario=scenario, cancel_event=cancel_event,
+            )
+            result = runner(context)
+            context.raise_if_cancelled()
             if not isinstance(result, ScenarioResult) or result.scenario_id != scenario_id:
                 raise ValueError("runner returned an invalid scenario result")
             if result.passed is not None and (not isinstance(result.evidence, Mapping) or not result.evidence):
@@ -253,6 +276,8 @@ def execute_assessment(
                 ))
             else:
                 results.append(result)
+        except AssessmentCancelled:
+            raise
         except Exception:
             # Do not leak provider, payload, secret, or exception details.
             results.append(ScenarioResult(

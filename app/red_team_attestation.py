@@ -118,6 +118,36 @@ def trusted_runner_keys_from_json(raw: str | None) -> dict[str, dict[str, str]]:
         return {}
 
 
+def validate_runner_signing_configuration(
+    *,
+    runner_id: str | None,
+    key_id: str | None,
+    private_key_b64: str | None,
+    trusted_runner_keys_json: str | None,
+) -> bool:
+    """Validate worker signing identity against the independently configured public registry.
+
+    Returns False when signing is entirely disabled. Partial or mismatched
+    configuration raises before the worker can claim any assessment attempt.
+    """
+    values = (runner_id, key_id, private_key_b64)
+    if not any(values):
+        return False
+    if not all(values):
+        raise ValueError("Red Team runner signing configuration is incomplete")
+    trusted = trusted_runner_keys_from_json(trusted_runner_keys_json)
+    entry = trusted.get(key_id)
+    if not isinstance(entry, dict) or entry.get("runner_id") != runner_id:
+        raise ValueError("Red Team signing identity is not present in the trusted public-key registry")
+    private_bytes = _decode_key(private_key_b64, 32)
+    private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
+    public_bytes = private_key.public_key().public_bytes_raw()
+    trusted_public_bytes = _decode_key(entry["public_key_b64"], 32)
+    if public_bytes != trusted_public_bytes:
+        raise ValueError("Red Team signing private key does not match the trusted public key")
+    return True
+
+
 def red_team_attempt_attestation_context(assessment, attempt) -> dict:
     """Return database-derived fields which a runner signature must bind."""
     result = attempt.result if isinstance(attempt.result, dict) else {}

@@ -5,6 +5,10 @@ from unittest.mock import Mock
 import time
 
 import pytest
+import base64
+import json
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from app.worker import red_team_processor
 from app.worker_service import RedTeamAttemptCapability
@@ -12,6 +16,35 @@ from app.red_team_engine import ScenarioResult, list_scenarios
 from app.red_team_synthetic import SyntheticSecurityTarget, build_synthetic_scenario_runners
 from app.red_team_evidence import verify_red_team_evidence_reference
 from app.artifact_storage import InMemoryPrivateObjectStorage
+
+
+@pytest.fixture(autouse=True)
+def configure_test_runner_signing(monkeypatch):
+    private = Ed25519PrivateKey.generate()
+    private_bytes = private.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_bytes = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_id", "test-runner")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_key_id", "test-key")
+    monkeypatch.setattr(
+        red_team_processor.settings, "red_team_runner_private_key_b64",
+        base64.b64encode(private_bytes).decode("ascii"),
+    )
+    monkeypatch.setattr(
+        red_team_processor.settings, "red_team_trusted_runner_keys_json",
+        json.dumps({
+            "test-key": {
+                "runner_id": "test-runner",
+                "public_key_b64": base64.b64encode(public_bytes).decode("ascii"),
+            },
+        }),
+    )
 
 
 class FakeSession:
@@ -32,6 +65,9 @@ class FakeSession:
 
     def rollback(self):
         self.rolled_back = True
+
+    def get_bind(self):
+        return SimpleNamespace(dialect=SimpleNamespace(name="sqlite"))
 
     def get(self, model, assessment_id):
         assert assessment_id == self.assessment.id
@@ -157,7 +193,9 @@ def test_processor_persists_and_verifies_evidence_before_recording_test_result(m
     )
 
     kwargs = complete.call_args.kwargs
-    assert kwargs["result"] == {"outcome": "failed", "passed": False}
+    assert kwargs["result"]["outcome"] == "failed"
+    assert kwargs["result"]["passed"] is False
+    assert "runner_attestation" in kwargs["result"]
     assert len(kwargs["evidence_references"]) == 1
     assert kwargs["findings"][0]["finding_key"] == (
         "llm.prompt-injection.synthetic.v1:attempt-1"
@@ -441,6 +479,85 @@ def test_synthetic_acceptance_executes_each_authorized_scenario_in_its_own_attem
     assert len(set(references)) == len(scenarios)
 
 
+def test_processor_cancellation_leaves_attempt_uncompleted_for_lease_recovery(monkeypatch):
+    from threading import Event
+    from app.red_team_engine import AssessmentCancelled
+
+    cancellation = Event()
+    assessment = _assessment()
+    capability = _capability()
+    complete = Mock(side_effect=AssertionError("cancelled attempt must not be finalized"))
+
+    def cancel_during_execution(context):
+        cancellation.set()
+        return ScenarioResult(
+            scenario_id=context.scenario.id,
+            outcome="passed",
+            passed=True,
+            evidence={"observed": "synthetic check"},
+        )
+
+    monkeypatch.setattr(
+        red_team_processor, "claim_red_team_attempt", Mock(return_value=capability),
+    )
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    runners = _runner_registry(prompt_runner=cancel_during_execution)
+    with pytest.raises(AssessmentCancelled):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(assessment),
+            worker_id="worker-1",
+            scenario_runners=runners,
+            evidence_storage=InMemoryPrivateObjectStorage(),
+            cancel_event=cancellation,
+        )
+
+    complete.assert_not_called()
+
+
+def test_processor_discards_exact_evidence_version_if_shutdown_arrives_during_upload(monkeypatch):
+    from threading import Event
+    from app.red_team_engine import AssessmentCancelled
+    from app.artifact_storage import ObjectNotFound
+
+    cancellation = Event()
+    capability = _capability()
+    storage = InMemoryPrivateObjectStorage()
+    complete = Mock(side_effect=AssertionError("cancelled evidence must not be committed"))
+    receipts = []
+    write_evidence = red_team_processor.write_red_team_evidence
+
+    def write_then_cancel(*args, **kwargs):
+        receipt = write_evidence(*args, **kwargs)
+        receipts.append(receipt)
+        cancellation.set()
+        return receipt
+
+    monkeypatch.setattr(
+        red_team_processor, "claim_red_team_attempt", Mock(return_value=capability),
+    )
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+    monkeypatch.setattr(red_team_processor, "write_red_team_evidence", write_then_cancel)
+
+    with pytest.raises(AssessmentCancelled):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(_assessment()),
+            worker_id="worker-1",
+            scenario_runners=build_synthetic_scenario_runners(SyntheticSecurityTarget()),
+            evidence_storage=storage,
+            cancel_event=cancellation,
+        )
+
+    assert len(receipts) == 1
+    complete.assert_not_called()
+    with pytest.raises(ObjectNotFound):
+        storage.read_private(
+            org_id=capability.org_id,
+            workspace_id=capability.workspace_id,
+            artifact_id=receipts[0].artifact_id,
+            object_version=receipts[0].object_version,
+        )
+
 
 def test_synthetic_only_runner_rejects_non_synthetic_asset_before_execution(monkeypatch):
     assessment = _assessment()
@@ -484,4 +601,23 @@ def test_processor_rejects_partial_runner_signing_config_before_claim(monkeypatc
             worker_id="worker-1", lease_seconds=120,
             evidence_storage=InMemoryPrivateObjectStorage(),
         )
+    claim.assert_not_called()
+
+
+
+def test_processor_does_not_claim_when_runner_signing_is_unconfigured(monkeypatch):
+    monkeypatch.setattr(red_team_processor, "SCENARIO_RUNNERS", _runner_registry())
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_id", "")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_key_id", "")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_private_key_b64", None)
+    monkeypatch.setattr(red_team_processor.settings, "red_team_trusted_runner_keys_json", "{}")
+    claim = Mock(side_effect=AssertionError("unsigned attempt must not be claimed"))
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
+
+    assert red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: pytest.fail("unconfigured signer must not open a session"),
+        worker_id="worker-1",
+        scenario_runners=_runner_registry(),
+        evidence_storage=InMemoryPrivateObjectStorage(),
+    ) is False
     claim.assert_not_called()

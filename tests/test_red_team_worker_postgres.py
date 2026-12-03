@@ -6,8 +6,13 @@ attempt claim/completion RPCs, private evidence adapter and evidence index.
 It never registers a production runner or contacts an external target.
 """
 import os
+import base64
+import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -31,6 +36,11 @@ from app.models import (
 )
 from app.red_team_routes import router
 from app.red_team_engine import list_scenarios
+from app.red_team_attestation import (
+    red_team_attempt_attestation_context,
+    trusted_runner_keys_from_json,
+    verify_runner_attestation,
+)
 from app.red_team_evidence import verify_red_team_evidence_reference
 from app.red_team_models import (
     RedTeamAssessment,
@@ -184,11 +194,35 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             ordered_workspace_ids[target_index - 1] if target_index else None
         )
 
-    # Keep the runner registry explicitly injected and synthetic. The normal
-    # production registry remains empty and no live scanner is enabled.
-    monkeypatch.setattr(settings, "red_team_runner_id", "")
-    monkeypatch.setattr(settings, "red_team_runner_key_id", "")
-    monkeypatch.setattr(settings, "red_team_runner_private_key_b64", None)
+    # Keep the runner registry explicitly injected and synthetic. Use a
+    # per-test ephemeral Ed25519 identity so persisted attempts exercise the
+    # same trust verification required by release clearance. No live scanner
+    # or production runner is enabled.
+    private = Ed25519PrivateKey.generate()
+    private_bytes = private.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    public_bytes = private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    registry = {
+        "postgres-acceptance-key": {
+            "runner_id": "postgres-acceptance-runner",
+            "public_key_b64": base64.b64encode(public_bytes).decode("ascii"),
+        },
+    }
+    monkeypatch.setattr(settings, "red_team_runner_id", "postgres-acceptance-runner")
+    monkeypatch.setattr(settings, "red_team_runner_key_id", "postgres-acceptance-key")
+    monkeypatch.setattr(
+        settings, "red_team_runner_private_key_b64",
+        base64.b64encode(private_bytes).decode("ascii"),
+    )
+    monkeypatch.setattr(
+        settings, "red_team_trusted_runner_keys_json", json.dumps(registry),
+    )
 
     capability = None
     scoped_factory = None
@@ -249,7 +283,19 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             assert persisted_assessment.finished_at is not None
             assert [item.scenario_id for item in attempts] == scenario_ids
             assert all(item.status == "passed" for item in attempts)
-            assert all(item.result == {"outcome": "passed", "passed": True} for item in attempts)
+            trusted_keys = trusted_runner_keys_from_json(settings.red_team_trusted_runner_keys_json)
+            assert all(
+                item.result["outcome"] == "passed"
+                and item.result["passed"] is True
+                and verify_runner_attestation(
+                    item.result.get("runner_attestation"),
+                    expected_context=red_team_attempt_attestation_context(persisted_assessment, item),
+                    trusted_runner_keys=trusted_keys,
+                    attempt_started_at=item.started_at,
+                    attempt_finished_at=item.finished_at,
+                )
+                for item in attempts
+            )
             assert all(len(item.evidence_references) == 1 for item in attempts)
             assert findings == []
             assert len(evidence_rows) == len(scenarios)

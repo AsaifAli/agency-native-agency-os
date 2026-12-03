@@ -18,13 +18,13 @@ Configure these API-process secrets through the approved secret manager:
   private seed. This key is separate from every runner-attestation key.
 
 The private key is never returned. The response contains the report, SHA-256
-digest, key ID and detached Ed25519 signature. Verifiers MUST pin both the
-expected key ID and corresponding public key from an independently trusted
+digest, report signer identifier and detached Ed25519 signature. Verifiers MUST pin both the
+expected report signer identifier and corresponding public key from an independently trusted
 configuration; never trust a public key supplied by the report itself.
 
 A verifier reconstructs canonical bytes using UTF-8 JSON with sorted keys,
 compact separators and no NaN/Infinity values, then verifies the SHA-256 digest
-and Ed25519 signature. The verification helper requires both the pinned key ID
+and Ed25519 signature. The verification helper requires both the pinned report signer identifier
 and pinned public key explicitly.
 
 ## Evidence and privacy
@@ -37,7 +37,7 @@ reports contain aggregate counts and do not include technical findings,
 attempt details or evidence references.
 
 Each generation writes an append-only audit event containing report type,
-digest, signing key ID and schema version. The report body is generated on
+digest, report signer identifier and schema version. The report body is generated on
 demand and is not itself retained as a database artifact. If an immutable
 archive is required, store the signed response through a separately approved
 private artifact workflow; do not write directly to object storage from the API.
@@ -51,6 +51,6 @@ configured signing key; verifiers must separately trust the pinned public key
 and key-rotation policy.
 
 
-Reports include the assessment, scenario attempts, findings, remediation submissions, independent verification results, risk-acceptance records, and release-decision history. Technical reports include sanitized detail and only evidence references currently indexed as verified; executive reports contain aggregates without technical findings or evidence references. Each report is generated on demand, bounded to 500 records per history collection and 256 KiB, signed with the separately configured Ed25519 report key, and audited by report digest and key ID. Reports are not persisted as a separate artifact by this endpoint.
+Reports include the assessment, scenario attempts, findings, remediation submissions, independent verification results, risk-acceptance records, and release-decision history. Technical reports include sanitized detail and only evidence references currently indexed as verified; executive reports contain aggregates without technical findings or evidence references. Each report is generated on demand, bounded to 500 records per history collection and 256 KiB, signed with the separately configured Ed25519 report key, and audited by report digest and report signer identifier. Reports are not persisted as a separate artifact by this endpoint.
 
 The report labels a risk acceptance as unexpired for the exact assessed commit; this is not a substitute for the release policy's live founder-authority and approval checks. The executive summary reports the latest recorded release-decision outcome and its commit, not a current deployment authorization.
