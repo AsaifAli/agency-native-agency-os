@@ -35,6 +35,8 @@ def _key_material():
 def _payload():
     return {
         "schema_version": 1,
+        "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "runner_id": "runner-a",
         "key_id": "key-a",
         "org_id": "org-a",
@@ -73,7 +75,7 @@ def test_ed25519_runner_attestation_verifies_against_trusted_key_and_exact_conte
     attestation = sign_runner_attestation(
         payload=payload, private_key_b64=private_b64,
     )
-    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}}
     from datetime import datetime, timezone
     assert verify_runner_attestation(
         attestation,
@@ -88,7 +90,7 @@ def test_ed25519_runner_attestation_rejects_payload_tampering_and_wrong_commit()
     private_b64, public_b64 = _key_material()
     payload = _payload()
     attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
-    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}}
     from datetime import datetime, timezone
     expected = _context(payload)
     expected["commit_sha"] = "b" * 40
@@ -120,17 +122,17 @@ def test_runner_attestation_rejects_unknown_runner_and_invalid_execution_window(
     )
     assert not verify_runner_attestation(
         attestation, expected_context=_context(payload),
-        trusted_runner_keys={"key-a": {"runner_id": "other-runner", "public_key_b64": public_b64}},
+        trusted_runner_keys={"key-a": {"runner_id": "other-runner", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}},
         **bounds,
     )
 
 
 def test_trusted_runner_registry_rejects_malformed_entries_as_a_whole():
     _private_b64, public_b64 = _key_material()
-    good = json.dumps({"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}})
+    good = json.dumps({"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}})
     assert set(trusted_runner_keys_from_json(good)) == {"key-a"}
     malformed = json.dumps({
-        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64},
+        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
         "key-b": {"runner_id": "runner-b", "public_key_b64": "not-base64"},
     })
     assert trusted_runner_keys_from_json(malformed) == {}
@@ -144,7 +146,7 @@ def test_runner_attestation_rejects_partial_expected_context():
     assert not verify_runner_attestation(
         attestation,
         expected_context={"commit_sha": payload["commit_sha"]},
-        trusted_runner_keys={"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}},
+        trusted_runner_keys={"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}},
         attempt_started_at=datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
         attempt_finished_at=datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
     )
@@ -157,7 +159,7 @@ def test_runner_attestation_rejects_boolean_attempt_number_and_invalid_manifest_
         "attempt_started_at": datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
         "attempt_finished_at": datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
     }
-    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}}
     for changes in (
         {"attempt_number": True},
         {"runner_id": ""},
@@ -214,7 +216,7 @@ def test_runner_signing_configuration_requires_complete_matching_trust_material(
 
     private_b64, public_b64 = _key_material()
     trusted = json.dumps({
-        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64},
+        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64, "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
     })
     assert validate_runner_signing_configuration(
         runner_id="", key_id="", private_key_b64=None,
@@ -223,6 +225,7 @@ def test_runner_signing_configuration_requires_complete_matching_trust_material(
     assert validate_runner_signing_configuration(
         runner_id="runner-a", key_id="key-a", private_key_b64=private_b64,
         trusted_runner_keys_json=trusted,
+        runner_image_digest="sha256:1111111111111111111111111111111111111111111111111111111111111111", toolchain_digest="sha256:2222222222222222222222222222222222222222222222222222222222222222",
     ) is True
     with pytest.raises(ValueError, match="incomplete"):
         validate_runner_signing_configuration(
@@ -233,10 +236,55 @@ def test_runner_signing_configuration_requires_complete_matching_trust_material(
         validate_runner_signing_configuration(
             runner_id="runner-b", key_id="key-a", private_key_b64=private_b64,
             trusted_runner_keys_json=trusted,
+            runner_image_digest="sha256:1111111111111111111111111111111111111111111111111111111111111111", toolchain_digest="sha256:2222222222222222222222222222222222222222222222222222222222222222",
         )
     other_private_b64, _other_public_b64 = _key_material()
     with pytest.raises(ValueError, match="does not match"):
         validate_runner_signing_configuration(
             runner_id="runner-a", key_id="key-a", private_key_b64=other_private_b64,
             trusted_runner_keys_json=trusted,
+            runner_image_digest="sha256:1111111111111111111111111111111111111111111111111111111111111111", toolchain_digest="sha256:2222222222222222222222222222222222222222222222222222222222222222",
         )
+
+
+
+def test_runner_attestation_rejects_unpinned_or_mismatched_runner_digests():
+    private_b64, public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+    from datetime import datetime, timezone
+    bounds = {
+        "attempt_started_at": datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        "attempt_finished_at": datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    }
+    trusted = {"key-a": {
+        "runner_id": "runner-a", "public_key_b64": public_b64,
+        "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    }}
+    assert verify_runner_attestation(
+        attestation, expected_context=_context(payload),
+        trusted_runner_keys=trusted, **bounds,
+    )
+    for field, value in (
+        ("runner_image_digest", "sha256:" + "3" * 64),
+        ("toolchain_digest", "sha256:" + "4" * 64),
+        ("runner_image_digest", "invalid"),
+    ):
+        changed = {**payload, field: value}
+        changed_attestation = sign_runner_attestation(
+            payload=changed, private_key_b64=private_b64,
+        )
+        assert not verify_runner_attestation(
+            changed_attestation, expected_context=_context(changed),
+            trusted_runner_keys=trusted, **bounds,
+        )
+
+
+def test_trusted_runner_registry_requires_valid_image_and_toolchain_pins():
+    _private_b64, public_b64 = _key_material()
+    for entry in (
+        {"runner_id": "runner-a", "public_key_b64": public_b64},
+        {"runner_id": "runner-a", "public_key_b64": public_b64,
+         "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "invalid"},
+    ):
+        assert trusted_runner_keys_from_json(json.dumps({"key-a": entry})) == {}
