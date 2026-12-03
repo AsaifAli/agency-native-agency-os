@@ -501,7 +501,10 @@ def protect_execution_request(
         key: _sanitize_value(value, counts)
         for key, value in values.items()
     }
-    request_payload = {**safe_identifiers, **cleaned, "request_metadata": safe_metadata}
+    request_payload = {
+        **safe_identifiers, **cleaned, "request_metadata": safe_metadata,
+        "provider_outcome": safe_provider_outcome,
+    }
     if _bounded_json_size(request_payload) > MAX_EXECUTION_REQUEST_BYTES:
         raise DataProtectionBlocked("EXECUTION_REQUEST_TOO_LARGE")
 
@@ -569,6 +572,29 @@ def protect_execution_request(
         if original_persist_provider_event is not None:
             original_persist_provider_event(safe)
 
+    safe_provider_outcome = None
+    if request.provider_outcome is not None:
+        if request.runtime != "claude_managed_agents" or request.data_class not in {DataClass.public, DataClass.synthetic}:
+            raise DataProtectionBlocked("INELIGIBLE_PROVIDER_OUTCOME")
+        outcome = request.provider_outcome
+        if not isinstance(outcome, dict) or set(outcome) != {"description", "rubric", "max_iterations"}:
+            raise DataProtectionBlocked("INVALID_PROVIDER_OUTCOME")
+        description, rubric, iterations = outcome.get("description"), outcome.get("rubric"), outcome.get("max_iterations")
+        if (
+            not isinstance(description, str) or not 10 <= len(description) <= 12000
+            or not isinstance(rubric, str) or not 20 <= len(rubric) <= 8000
+            or isinstance(iterations, bool) or not isinstance(iterations, int) or not 1 <= iterations <= 3
+        ):
+            raise DataProtectionBlocked("INVALID_PROVIDER_OUTCOME")
+        safe_description, _ = sanitize_text(description)
+        safe_rubric, _ = sanitize_text(rubric)
+        if len(safe_description) < 10 or len(safe_rubric) < 20:
+            raise DataProtectionBlocked("EMPTY_PROVIDER_OUTCOME")
+        safe_provider_outcome = {
+            "description": safe_description, "rubric": safe_rubric,
+            "max_iterations": iterations,
+        }
+
     protected = replace(
         request,
         **safe_identifiers,
@@ -578,6 +604,7 @@ def protect_execution_request(
         task_title=cleaned["task_title"],
         task_description=cleaned["task_description"],
         request_metadata=safe_metadata,
+        provider_outcome=safe_provider_outcome,
         persist_external_run_id=(
             persist_protected_external_run_id
             if original_persist_callback is not None else None

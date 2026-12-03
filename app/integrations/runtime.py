@@ -23,6 +23,7 @@ class ExecutionRequest:
     runtime_config: dict = field(default_factory=dict)
     provider_multiagent: dict | None = None
     provider_agent_roster: dict = field(default_factory=dict)
+    provider_outcome: dict | None = None
     persist_provider_event: Callable[[dict], None] | None = None
     task_title: str = ""
     task_description: str = ""

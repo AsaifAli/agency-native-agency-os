@@ -938,6 +938,10 @@ class ManagedAgentsRuntime(AgentRuntime):
             "workflow_run.error": "error",
             "workflow_run.phase_started": "phase_started",
             "workflow_run.phase_ended": "phase_ended",
+            "user.define_outcome": "defined",
+            "span.outcome_evaluation_start": "evaluating",
+            "span.outcome_evaluation_ongoing": "evaluating",
+            "span.outcome_evaluation_end": "ended",
         }
         name_matches: dict[str, list[dict]] = {}
         for child in (roster or {}).values():
@@ -947,7 +951,7 @@ class ManagedAgentsRuntime(AgentRuntime):
         snapshots = []
         for event in events:
             event_type = event.get("type")
-            if event_type not in event_status:
+            if not isinstance(event_type, str) or event_type not in event_status:
                 continue
             event_id = event.get("id")
             if not isinstance(event_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", event_id) is None:
@@ -977,6 +981,19 @@ class ManagedAgentsRuntime(AgentRuntime):
             processed_at = event.get("processed_at")
             if not isinstance(processed_at, str) or len(processed_at) > 64 or any(not ch.isprintable() for ch in processed_at):
                 processed_at = None
+            outcome_id = event.get("outcome_id")
+            if event_type.startswith("span.outcome_") or event_type == "user.define_outcome":
+                if not isinstance(outcome_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", outcome_id) is None:
+                    raise RuntimeManualReviewRequired("Claude returned an outcome event without a valid outcome ID.")
+            outcome_iteration = event.get("iteration")
+            if outcome_iteration is not None and (
+                isinstance(outcome_iteration, bool) or not isinstance(outcome_iteration, int)
+                or not 0 <= outcome_iteration <= 20
+            ):
+                outcome_iteration = None
+            outcome_result = event.get("result")
+            if outcome_result not in {"satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted"}:
+                outcome_result = None
             snapshots.append({
                 "provider_event_id": event_id,
                 "provider_session_id": session_id,
@@ -989,9 +1006,13 @@ class ManagedAgentsRuntime(AgentRuntime):
                 "workflow_result_type": (
                     event.get("result", {}).get("type")
                     if isinstance(event.get("result"), dict)
+                    and isinstance(event.get("result", {}).get("type"), str)
                     and event.get("result", {}).get("type") in {"completed", "error", "stopped"}
                     else None
                 ),
+                "outcome_id": outcome_id if isinstance(outcome_id, str) else None,
+                "outcome_result": outcome_result if isinstance(outcome_result, str) else None,
+                "outcome_iteration": outcome_iteration,
                 "processed_at": processed_at,
                 "os_agent_id": child.get("agent_id") if child else None,
                 "os_agent_version_id": child.get("agent_version_id") if child else None,
@@ -1001,7 +1022,7 @@ class ManagedAgentsRuntime(AgentRuntime):
     def _persist_provider_orchestration_events(
         self, request: ExecutionRequest, session_id: str, events: list[dict],
     ) -> None:
-        if request.provider_multiagent is None:
+        if request.provider_multiagent is None and request.provider_outcome is None:
             return
         if not callable(request.persist_provider_event):
             raise RuntimeManualReviewRequired("Provider orchestration audit persistence is unavailable.")
@@ -1231,7 +1252,7 @@ class ManagedAgentsRuntime(AgentRuntime):
             raise RuntimeNotConfiguredError("The versioned Managed Agents timeout is outside the permitted range.")
         if native_research:
             self._native_research_toolset(request)
-        if request.provider_multiagent is not None and not callable(request.persist_provider_event):
+        if (request.provider_multiagent is not None or request.provider_outcome is not None) and not callable(request.persist_provider_event):
             raise RuntimeManualReviewRequired(
                 "OS provider-event persistence is required before enabling Claude subagents or workflows."
             )
@@ -1671,7 +1692,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                 except RuntimeNotConfiguredError:
                     cleanup_mcp("MCP_PROVIDER_EVENTS_UNAVAILABLE")
                     raise
-                if request.provider_multiagent is not None:
+                if request.provider_multiagent is not None or request.provider_outcome is not None:
                     self._persist_provider_orchestration_events(request, session_id, events)
                 if interrupt_sent:
                     interrupt_processed = any(

@@ -337,6 +337,7 @@ def process_one_execution(
 
         from app.knowledge_retrieval import retrieve_runtime_knowledge
         runtime_metadata = dict(execution.request_metadata or {})
+        provider_outcome = runtime_metadata.pop("provider_outcome", None)
         if execution.runtime == "claude_managed_agents":
             approved_knowledge = retrieve_runtime_knowledge(
                 db, org_id=execution.org_id, workspace_id=execution.workspace_id,
@@ -376,6 +377,7 @@ def process_one_execution(
             runtime_config=(agent_version.runtime_config or {}) if agent_version else {},
             provider_multiagent=provider_multiagent,
             provider_agent_roster=provider_agent_roster,
+            provider_outcome=provider_outcome,
             task_title=task.title,
             task_description=task.description,
             external_run_id=prior_attempt.external_run_id if prior_attempt else None,
@@ -489,7 +491,7 @@ def process_one_execution(
         request.control_check = check_execution_control
         request.persist_resume_event = persist_resume_event
         request.persist_control_event = persist_control_event
-        if provider_multiagent is not None:
+        if provider_multiagent is not None or provider_outcome is not None:
             request.persist_provider_event = persist_provider_event
         runtime_name = execution.runtime
         execution_org_id = execution.org_id
