@@ -1,5 +1,6 @@
 from typing import Literal
 import ipaddress
+import re
 from pydantic import Field, model_validator
 from urllib.parse import urlparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -54,6 +55,16 @@ class Settings(BaseSettings):
     worker_poll_interval_seconds: float = Field(default=2.0, ge=0.1, le=60)
     worker_maintenance_interval_seconds: int = Field(default=15, ge=1, le=3600)
     worker_maintenance_batch_size: int = Field(default=100, ge=1, le=1000)
+
+    # Exact-version private S3 evidence storage is opt-in and worker-only.
+    red_team_evidence_s3_enabled: bool = False
+    red_team_evidence_s3_bucket: str = ""
+    red_team_evidence_s3_region: str = "us-east-1"
+    red_team_evidence_s3_endpoint_url: str = ""
+    red_team_evidence_s3_access_key_id: str | None = None
+    red_team_evidence_s3_secret_access_key: str | None = None
+    red_team_evidence_s3_prefix: str = "red-team-evidence"
+    red_team_evidence_s3_force_path_style: bool = False
 
     # Red Team runner signing is opt-in. API processes need only the public trust
     # registry; trusted worker adapters receive the private key from a secret store.
@@ -126,6 +137,31 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_retry_settings(self):
+        if self.red_team_evidence_s3_enabled:
+            bucket = self.red_team_evidence_s3_bucket
+            if not isinstance(bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
+                raise ValueError("RED_TEAM_EVIDENCE_S3_BUCKET must be a valid bucket name")
+            if not isinstance(self.red_team_evidence_s3_region, str) or not self.red_team_evidence_s3_region.strip():
+                raise ValueError("RED_TEAM_EVIDENCE_S3_REGION is required")
+            if bool(self.red_team_evidence_s3_access_key_id) != bool(self.red_team_evidence_s3_secret_access_key):
+                raise ValueError("S3 access key ID and secret access key must be configured together")
+            endpoint = self.red_team_evidence_s3_endpoint_url
+            if endpoint:
+                parsed = urlparse(endpoint)
+                allowed_schemes = {"https"} if self.app_env.lower() == "production" else {"http", "https"}
+                if (
+                    parsed.scheme not in allowed_schemes or not parsed.hostname
+                    or parsed.username or parsed.password or parsed.query or parsed.fragment
+                    or parsed.port not in (None, 80, 443, 9000, 9443)
+                ):
+                    raise ValueError("RED_TEAM_EVIDENCE_S3_ENDPOINT_URL must be a valid credential-free endpoint")
+            prefix = self.red_team_evidence_s3_prefix
+            if (
+                not isinstance(prefix, str) or not prefix or len(prefix) > 160
+                or prefix.startswith("/")
+                or any(part in {"", ".", ".."} for part in prefix.split("/"))
+            ):
+                raise ValueError("RED_TEAM_EVIDENCE_S3_PREFIX is invalid")
         if self.n8n_webhook_enabled:
             webhook = urlparse(self.n8n_webhook_url)
             host = (webhook.hostname or "").lower().rstrip(".")

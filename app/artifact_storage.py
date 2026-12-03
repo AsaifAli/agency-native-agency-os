@@ -7,6 +7,7 @@ provider adapter and private bucket are configured.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import re
 import threading
@@ -202,3 +203,182 @@ class InMemoryPrivateObjectStorage:
             if not versioned:
                 del self._objects[object_key]
         return True
+
+
+
+class S3PrivateObjectStorage:
+    """S3-compatible exact-version storage requiring encryption and public-access blocking.
+
+    The adapter refuses buckets without versioning or an explicit all-true
+    Public Access Block configuration. It never falls back to unversioned
+    objects, local files, or the in-memory test adapter.
+    """
+
+    def __init__(self, *, client, bucket: str, prefix: str = "red-team-evidence") -> None:
+        if not isinstance(bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):
+            raise ValueError("S3 bucket name is invalid")
+        if (
+            not isinstance(prefix, str) or not prefix
+            or len(prefix) > 160 or prefix.startswith("/")
+            or any(part in {"", ".", ".."} for part in prefix.split("/"))
+            or any(ord(char) < 33 or ord(char) > 126 for char in prefix)
+        ):
+            raise ValueError("S3 object prefix is invalid")
+        self._client = client
+        self._bucket = bucket
+        self._prefix = prefix.rstrip("/")
+        try:
+            versioning = client.get_bucket_versioning(Bucket=bucket)
+            public_access = client.get_public_access_block(Bucket=bucket)
+        except Exception:
+            raise ObjectStorageError("S3 bucket security configuration could not be verified") from None
+        if not isinstance(versioning, dict) or versioning.get("Status") != "Enabled":
+            raise ObjectStorageError("S3 bucket versioning must be enabled")
+        configuration = public_access.get("PublicAccessBlockConfiguration") if isinstance(public_access, dict) else None
+        required = ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+        if not isinstance(configuration, dict) or any(configuration.get(key) is not True for key in required):
+            raise ObjectStorageError("S3 bucket public access block must enable all four protections")
+
+    def _object_key(self, *, org_id: str, workspace_id: str, artifact_id: str) -> str:
+        from app.artifact_gateway import build_object_key
+        scoped = build_object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        return f"{self._prefix}/{scoped}"
+
+    @staticmethod
+    def _is_missing(exc: Exception) -> bool:
+        response = getattr(exc, "response", None)
+        if not isinstance(response, dict):
+            return False
+        error = response.get("Error") or {}
+        metadata = response.get("ResponseMetadata") or {}
+        return (
+            error.get("Code") in {"NoSuchKey", "NoSuchVersion", "NotFound", "404"}
+            or metadata.get("HTTPStatusCode") == 404
+        )
+
+    @staticmethod
+    def _require_version(value: object) -> str:
+        if (
+            not isinstance(value, str) or not value or value == "null"
+            or len(value) > 256
+            or any(ord(char) < 32 or ord(char) == 127 for char in value)
+        ):
+            raise StorageIntegrityError("S3 did not return a usable immutable object version")
+        return value
+
+    def put_private(
+        self, *, org_id: str, workspace_id: str, artifact_id: str,
+        content: bytes, sha256: str, byte_size: int,
+    ) -> PrivateObjectReceipt:
+        if not isinstance(content, bytes) or not content:
+            raise StorageIntegrityError("private object content must be non-empty bytes")
+        if isinstance(byte_size, bool) or not isinstance(byte_size, int) or byte_size != len(content):
+            raise StorageIntegrityError("private object byte size does not match content")
+        actual_digest = hashlib.sha256(content).hexdigest()
+        if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256) or actual_digest != sha256:
+            raise StorageIntegrityError("private object SHA-256 does not match content")
+        key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        try:
+            response = self._client.put_object(
+                Bucket=self._bucket, Key=key, Body=content, ContentLength=len(content),
+                Metadata={"sha256": actual_digest}, ServerSideEncryption="AES256",
+            )
+            version = self._require_version(response.get("VersionId") if isinstance(response, dict) else None)
+        except StorageIntegrityError:
+            raise
+        except Exception:
+            raise ObjectStorageError("S3 private object write failed") from None
+        return PrivateObjectReceipt(
+            object_key=key, object_version=version, sha256=actual_digest, byte_size=len(content),
+        )
+
+    def head_private(
+        self, *, org_id: str, workspace_id: str, artifact_id: str, object_version: str,
+    ) -> PrivateObjectReceipt:
+        key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        version = self._require_version(object_version)
+        try:
+            response = self._client.head_object(Bucket=self._bucket, Key=key, VersionId=version)
+        except Exception as exc:
+            if self._is_missing(exc):
+                raise ObjectNotFound("exact private object version was not found") from None
+            raise ObjectStorageError("S3 private object metadata could not be read") from None
+        returned_version = self._require_version(response.get("VersionId"))
+        metadata = response.get("Metadata") or {}
+        digest = metadata.get("sha256")
+        size = response.get("ContentLength")
+        if (
+            returned_version != version
+            or response.get("ServerSideEncryption") not in {"AES256", "aws:kms"}
+            or not isinstance(digest, str) or not _SHA256.fullmatch(digest)
+            or isinstance(size, bool) or not isinstance(size, int) or size <= 0
+        ):
+            raise StorageIntegrityError("S3 object version, encryption, digest, or size metadata is invalid")
+        return PrivateObjectReceipt(
+            object_key=key, object_version=returned_version, sha256=digest, byte_size=size,
+        )
+
+    def read_private(
+        self, *, org_id: str, workspace_id: str, artifact_id: str, object_version: str,
+    ) -> bytes:
+        key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        version = self._require_version(object_version)
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=key, VersionId=version)
+            if self._require_version(response.get("VersionId")) != version:
+                raise StorageIntegrityError("S3 returned a different object version")
+            body = response["Body"].read()
+        except ObjectNotFound:
+            raise
+        except Exception as exc:
+            if self._is_missing(exc):
+                raise ObjectNotFound("exact private object version was not found") from None
+            if isinstance(exc, StorageIntegrityError):
+                raise
+            raise ObjectStorageError("S3 private object read failed") from None
+        if not isinstance(body, bytes):
+            raise StorageIntegrityError("S3 object body is not bytes")
+        return body
+
+    def delete_private(
+        self, *, org_id: str, workspace_id: str, artifact_id: str, object_version: str,
+    ) -> bool:
+        key = self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id)
+        version = self._require_version(object_version)
+        try:
+            response = self._client.delete_object(Bucket=self._bucket, Key=key, VersionId=version)
+        except Exception as exc:
+            if self._is_missing(exc):
+                raise ObjectNotFound("exact private object version was not found") from None
+            raise ObjectStorageError("S3 exact-version delete failed") from None
+        return isinstance(response, dict) and response.get("VersionId") == version
+
+
+def build_red_team_evidence_storage(settings):
+    """Build the configured private S3 adapter for the worker, or leave it disabled."""
+    if not settings.red_team_evidence_s3_enabled:
+        return None
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError as exc:
+        raise RuntimeError("boto3 is required when Red Team S3 evidence storage is enabled") from exc
+
+    client_options = {
+        "service_name": "s3",
+        "region_name": settings.red_team_evidence_s3_region,
+        "config": Config(
+            signature_version="s3v4",
+            s3={"addressing_style": "path" if settings.red_team_evidence_s3_force_path_style else "auto"},
+        ),
+    }
+    if settings.red_team_evidence_s3_endpoint_url:
+        client_options["endpoint_url"] = settings.red_team_evidence_s3_endpoint_url
+    if settings.red_team_evidence_s3_access_key_id:
+        client_options["aws_access_key_id"] = settings.red_team_evidence_s3_access_key_id
+        client_options["aws_secret_access_key"] = settings.red_team_evidence_s3_secret_access_key
+    client = boto3.client(**client_options)
+    return S3PrivateObjectStorage(
+        client=client, bucket=settings.red_team_evidence_s3_bucket,
+        prefix=settings.red_team_evidence_s3_prefix,
+    )

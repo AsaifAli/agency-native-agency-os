@@ -6,6 +6,7 @@ import threading
 import uuid
 
 from app.db import verify_postgres_role, worker_engine
+from app.artifact_storage import build_red_team_evidence_storage
 from app.config import settings
 from app.worker.runner import run_worker
 from app.log_sanitization import configure_log_redaction
@@ -39,9 +40,11 @@ def main() -> None:
     logger.info("Starting worker process: worker_id=%s", worker_id)
 
     try:
+        evidence_storage = build_red_team_evidence_storage(settings)
         run_worker(
             stop_event=stop_event,
             worker_id=worker_id,
+            red_team_evidence_storage=evidence_storage,
         )
     except Exception:
         logger.exception("Worker process terminated due to an error")

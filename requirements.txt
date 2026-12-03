@@ -12,3 +12,4 @@ mcp>=2.2,<3
 alembic>=1.13,<2
 Authlib>=1.6,<2
 cryptography>=42,<51
+boto3>=1.35,<2

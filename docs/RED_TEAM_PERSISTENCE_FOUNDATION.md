@@ -38,3 +38,15 @@ The schema currently limits assessments to local/development/staging and public/
 The exact-version evidence index is reconciled through a bounded worker operation using the existing transaction-scoped workspace maintenance capability. The worker receives only evidence metadata for its active workspace and reports verification outcomes through narrowly scoped SECURITY DEFINER RPCs; it receives no direct table privileges. Verification checks the exact object version, object key, SHA-256, byte size, and embedded assessment/attempt/scenario/data-class scope. Missing objects and unverifiable or integrity-failed objects cease to qualify for release clearance. Provider outages are recorded as unverified rather than misreported as missing.
 
 This operation does not assign a retention period, enumerate provider-side objects, or delete evidence. Retention remains unset until a founder-approved workspace/classification policy exists. Physical deletion remains a separate approval-gated workflow, and legal holds are not bypassed. Provider-side orphan discovery requires a reviewed provider listing/inventory capability and is not claimed by this reconciliation pass.
+
+
+## S3-compatible private evidence adapter
+
+The worker now has an opt-in S3-compatible evidence adapter. When enabled it requires:
+- Bucket versioning to be explicitly `Enabled`; unversioned or null-version objects are rejected.
+- Bucket Public Access Block to explicitly enable all four protections.
+- Server-side encryption on every write (AES256); reads reject versions without recognized server-side encryption.
+- Exact VersionId on read, metadata inspection and deletion; the adapter never deletes a key without a version ID.
+- SHA-256 and byte-size metadata checked against the durable evidence index.
+
+The worker constructs this adapter only when `RED_TEAM_EVIDENCE_S3_ENABLED=true`. It remains disabled by default. External bucket policy, account-level IAM, key management, backup/restore, provider availability and real bucket acceptance still require founder-environment configuration and verification. No bucket credentials or provider account are provisioned by this code change.
