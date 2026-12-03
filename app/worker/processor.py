@@ -572,13 +572,15 @@ def process_one_execution(
         def persist_provider_event(snapshot: dict) -> None:
             from sqlalchemy.exc import IntegrityError
             from app.models import ExecutionAttempt
-            snapshot = validate_provider_orchestration_snapshot(
-                snapshot, expected_session_id=attempt.external_run_id if False else snapshot.get("provider_session_id"),
-            )
             with session_factory() as callback_db:
                 attempt = callback_db.query(ExecutionAttempt).filter_by(
                     id=attempt_id, execution_id=execution_id, worker_id=worker_id,
                 ).with_for_update().one_or_none()
+                if attempt is None or not attempt.external_run_id:
+                    raise RuntimeError("Provider orchestration event has no durable session binding.")
+                snapshot = validate_provider_orchestration_snapshot(
+                    snapshot, expected_session_id=attempt.external_run_id,
+                )
                 lease_expires_at = attempt.lease_expires_at if attempt is not None else None
                 if lease_expires_at is not None and lease_expires_at.tzinfo is None:
                     lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
