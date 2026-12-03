@@ -8,6 +8,7 @@ bound to every database RPC; runtime and migrator credentials are never used.
 from __future__ import annotations
 
 import os
+import re
 from typing import Mapping
 
 from sqlalchemy import create_engine, text
@@ -36,7 +37,7 @@ class PostgresCheckpointDatabase:
         parsed = make_url(database_url)
         if parsed.get_backend_name() != "postgresql":
             raise ValueError("checkpoint database URL must use PostgreSQL")
-        if not parsed.username or not parsed.username.startswith("agency_os_checkpoint_worker_") or len(parsed.username) > 63:
+        if not parsed.username or re.fullmatch(r"agency_os_checkpoint_worker_[a-z0-9][a-z0-9_]{0,34}", parsed.username) is None:
             raise ValueError(
                 "checkpoint database URL must use a unique agency_os_checkpoint_worker_<instance> login"
             )
@@ -199,7 +200,10 @@ def verify_checkpoint_worker_database_role(engine: Engine) -> str:
         """)).mappings().one_or_none()
         if (
             role is None
-            or not str(role["session_user"]).startswith("agency_os_checkpoint_worker_")
+            or re.fullmatch(
+                r"agency_os_checkpoint_worker_[a-z0-9][a-z0-9_]{0,34}",
+                str(role["session_user"]),
+            ) is None
             or role["current_user"] != role["session_user"]
             or role["rolcanlogin"] is not True
             or role["rolinherit"] is not True
