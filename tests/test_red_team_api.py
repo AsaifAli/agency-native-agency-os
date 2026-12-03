@@ -737,7 +737,7 @@ def _switch_red_team_user(client, user_id):
     client.app.dependency_overrides[get_principal] = lambda: Principal(user=user)
 
 
-def _seed_independent_retest(client, *, original_assessment_id, remediation_commit_sha, outcome):
+def _seed_independent_retest(client, *, original_assessment_id, remediation_commit_sha, outcome, index_evidence=True):
     db = client.session_factory()
     try:
         original = db.query(RedTeamAssessment).filter_by(
@@ -816,6 +816,23 @@ def _seed_independent_retest(client, *, original_assessment_id, remediation_comm
         )
         db.add(attempt)
         db.flush()
+        if index_evidence:
+            db.add(RedTeamEvidenceObject(
+                org_id=client.org_id,
+                workspace_id=client.workspace_id,
+                assessment_id=assessment.id,
+                attempt_id=attempt.id,
+                scenario_id=attempt.scenario_id,
+                data_class=assessment.data_class,
+                scope_sha256="d" * 64,
+                artifact_id=str(uuid.uuid4()),
+                object_version_token="version-1",
+                sha256="e" * 64,
+                byte_size=64,
+                reference="evidence://synthetic/independent-retest",
+                status="verified",
+                last_verified_at=attempt_finished_at,
+            ))
         _attest_attempt(client, assessment, attempt)
         db.commit()
         return assessment.id, attempt.id
@@ -1058,6 +1075,31 @@ def test_red_team_verification_requires_persisted_evidence(red_team_client):
         red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
     )
     assert verification.status_code == 409, verification.text
+
+
+def test_red_team_verification_rejects_signed_evidence_missing_from_durable_index(red_team_client):
+    original_assessment_id, finding_id = _seed_red_team_finding(red_team_client)
+    remediation = _submit_red_team_remediation(red_team_client, finding_id)
+    assert remediation.status_code == 201, remediation.text
+    assessment_id, attempt_id = _seed_independent_retest(
+        red_team_client,
+        original_assessment_id=original_assessment_id,
+        remediation_commit_sha="b" * 40,
+        outcome="passed",
+        index_evidence=False,
+    )
+
+    verification = _verify_red_team_remediation(
+        red_team_client, finding_id, remediation.json()["id"], assessment_id, attempt_id,
+    )
+    assert verification.status_code == 409, verification.text
+
+    db = red_team_client.session_factory()
+    try:
+        assert db.query(RedTeamFindingVerification).count() == 0
+        assert db.query(RedTeamFinding).filter_by(id=finding_id).one().status == "open"
+    finally:
+        db.close()
 
 
 def test_red_team_verification_requires_matching_consumed_founder_approval(red_team_client):
