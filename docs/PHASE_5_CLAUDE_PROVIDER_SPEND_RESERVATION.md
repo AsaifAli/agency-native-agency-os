@@ -149,7 +149,7 @@ Provider usage snapshots are cumulative for a session. A settled ledger row reco
 
 - Local focused implementation/integration slice: **184 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including the new cumulative-snapshot replacement regression.
 - PostgreSQL concurrency, RLS, role-grant and full migration-upgrade tests are present in the repository but require the disposable PostgreSQL 16 CI environment; they have not been run in this ephemeral workspace.
-- The latest GitHub Actions push run observed before this correction was pending on its parent commit. The correction must be pushed to main and its own CI run inspected.
+- GitHub Actions run [47059955787](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47059955787) for corrected main commit `d3d0ea57ceabbf440e6e5b7981fc6df52196764c` is pending and must be inspected before treating the release gates as passed.
 - Frontend lint, typecheck and production build for the exact corrected commit remain to be verified.
 - Live Anthropic/Claude provider compatibility, staging isolation, deployment, backup restore and production readiness are not verified.
 
