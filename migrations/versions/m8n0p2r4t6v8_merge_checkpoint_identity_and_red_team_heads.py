@@ -1,11 +1,12 @@
-"""Converge checkpoint identity and Red Team runner digest migration heads.
+"""Release boundary after the checkpoint identity and Red Team digest merge.
 
-This schema-neutral merge preserves both independently reviewed migration
-histories and restores the single Alembic head invariant.
+The parent revision already merges the independent checkpoint and Red Team
+histories. This schema-neutral successor preserves the published revision ID
+without redundantly declaring an ancestor as a second parent.
 """
 
 revision = "m8n0p2r4t6v8"
-down_revision = ("f2a4c6e8b0d1", "r5c6d7e8f9a0")
+down_revision = "r5c6d7e8f9a0"
 branch_labels = None
 depends_on = None
 
