@@ -138,6 +138,7 @@ def test_release_accepts_only_exact_evidence_references_present_in_index():
     )
     payload = {
         "schema_version": 1, "runner_id": "runner-1", "key_id": "key-1",
+        "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         "org_id": "org-a", "workspace_id": "workspace-a",
         "assessment_id": "assessment-a", "attempt_id": "attempt-a",
         "scenario_id": "scenario-a", "attempt_number": 1,
@@ -154,6 +155,7 @@ def test_release_accepts_only_exact_evidence_references_present_in_index():
         "key-1": {
             "runner_id": "runner-1",
             "public_key_b64": base64.b64encode(public_bytes).decode("ascii"),
+            "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         },
     }
 
