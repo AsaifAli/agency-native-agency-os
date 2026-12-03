@@ -169,6 +169,64 @@ def test_managed_agents_refuses_new_session_without_os_spend_reservation():
     assert ("POST", "/v1/sessions") not in calls
 
 
+def test_managed_agents_refuses_new_session_without_os_execution_id():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeManualReviewRequired, match="execution ID"):
+        runtime.start(request(execution_id=None))
+
+    assert ("POST", "/v1/sessions") not in calls
+
+
+def test_managed_agents_refuses_new_session_without_durable_persistence_callback():
+    calls = []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(404)
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeManualReviewRequired, match="persistence callback"):
+        runtime.start(request(persist_external_run_id=None))
+
+    assert ("POST", "/v1/sessions") not in calls
+
+
 def test_managed_agents_resumes_persisted_session_without_creating_another():
     calls = []
 
