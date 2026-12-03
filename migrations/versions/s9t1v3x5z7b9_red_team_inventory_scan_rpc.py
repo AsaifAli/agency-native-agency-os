@@ -15,6 +15,7 @@ def upgrade() -> None:
     op.execute("""
         CREATE OR REPLACE FUNCTION agency_os_private.load_red_team_evidence_inventory_scan()
         RETURNS TABLE (
+            org_id text, workspace_id text,
             key_marker text, version_marker text, offset_value integer,
             status text, page_count integer, version_count integer,
             completed_at timestamptz
@@ -74,7 +75,8 @@ def upgrade() -> None:
               AND scan.completed_at < clock_timestamp() - interval '24 hours';
 
             RETURN QUERY
-            SELECT scan.key_marker, scan.version_marker, scan.next_offset,
+            SELECT scan.org_id, scan.workspace_id,
+                   scan.key_marker, scan.version_marker, scan.next_offset,
                    scan.status, scan.page_count, scan.version_count,
                    scan.completed_at
             FROM public.red_team_evidence_inventory_scans AS scan
