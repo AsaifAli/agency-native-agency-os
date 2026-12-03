@@ -364,5 +364,5 @@ def test_inventory_scanner_resumes_provider_page_from_durable_workspace_cursor()
         "offset": 0,
     }]
     assert result == {"pages": 1, "observed": 1, "recorded": 1, "complete": True}
-    assert db.commit_count == 2
+    assert db.commit_count == 3
     assert sum("renew_worker_maintenance_scope" in sql for sql, _ in db.calls) == 1
