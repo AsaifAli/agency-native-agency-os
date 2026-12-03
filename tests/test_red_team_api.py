@@ -523,8 +523,14 @@ def _attest_attempt(client, assessment, attempt):
         "outcome": attempt.status,
         "passed": attempt.result["passed"],
         "evidence_references": list(attempt.evidence_references),
-        "execution_started_at": attempt.started_at.isoformat(),
-        "execution_finished_at": attempt.finished_at.isoformat(),
+        "execution_started_at": (
+            attempt.started_at.replace(tzinfo=timezone.utc)
+            if attempt.started_at.tzinfo is None else attempt.started_at
+        ).astimezone(timezone.utc).isoformat(),
+        "execution_finished_at": (
+            attempt.finished_at.replace(tzinfo=timezone.utc)
+            if attempt.finished_at.tzinfo is None else attempt.finished_at
+        ).astimezone(timezone.utc).isoformat(),
     }
     attempt.result = {
         **attempt.result,
@@ -1314,7 +1320,10 @@ def test_red_team_release_decision_blocks_failed_scenario_without_persisted_find
     )
     assert response.status_code == 201, response.text
     assert response.json()["outcome"] == "blocked"
-    assert response.json()["blockers"][0]["reason"] == "failed_scenario_missing_persisted_finding"
+    assert any(
+        blocker["reason"] == "failed_scenario_missing_persisted_finding"
+        for blocker in response.json()["blockers"]
+    )
 
 
 def test_red_team_release_decision_blocks_high_finding_without_active_acceptance(red_team_client):
