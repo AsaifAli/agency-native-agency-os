@@ -27,7 +27,7 @@ from app.models import (
 from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingVerification, RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
-    RedTeamEvidenceObject,
+    RedTeamEvidenceObject, RedTeamReportArtifact,
 )
 from app.red_team_routes import router
 
@@ -1610,6 +1610,16 @@ def test_red_team_signed_technical_report_is_sanitized_and_audited(red_team_clie
     assert response.status_code == 200, response.text
     envelope = response.json()
     assert envelope["key_id"] == "test-report-key"
+
+    # GET is an idempotent read after first creation: it returns the durable
+    # signed snapshot, does not create another artifact or audit event.
+    repeated = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/report",
+        params={"workspace_id": red_team_client.workspace_id, "report_type": "technical"},
+        headers=_headers(),
+    )
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json() == envelope
     assert verify_signed_red_team_report(
         envelope, trusted_key_id="test-report-key",
         trusted_public_key_b64=public_key_b64,
@@ -1619,12 +1629,24 @@ def test_red_team_signed_technical_report_is_sanitized_and_audited(red_team_clie
 
     db = red_team_client.session_factory()
     try:
+        artifact = db.query(RedTeamReportArtifact).filter_by(
+            org_id=red_team_client.org_id,
+            workspace_id=red_team_client.workspace_id,
+            assessment_id=assessment_id,
+            report_type="technical",
+        ).one()
+        assert artifact.signed_envelope == envelope
+        assert artifact.sha256 == envelope["sha256"]
+        assert artifact.signer_id == "test-report-key"
+        assert artifact.created_by_user_id == red_team_client.user_id
         event = db.query(AuditEvent).filter_by(
             event_type="red_team.report.generated",
-            resource_id=assessment_id,
+            resource_id=artifact.id,
         ).one()
         assert event.payload["report_sha256"] == envelope["sha256"]
         assert event.payload["signer_id"] == "test-report-key"
+        assert db.query(RedTeamReportArtifact).count() == 1
+        assert db.query(AuditEvent).filter_by(event_type="red_team.report.generated").count() == 1
     finally:
         db.close()
 
