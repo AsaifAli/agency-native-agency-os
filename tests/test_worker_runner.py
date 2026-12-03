@@ -559,3 +559,48 @@ def test_run_red_team_attempts_is_bounded_and_stops_when_queue_is_empty(monkeypa
     assert all(call.kwargs["session_factory"] is factory for call in processor.call_args_list)
     assert all(call.kwargs["worker_id"] == "worker-1" for call in processor.call_args_list)
     assert all(call.kwargs["lease_seconds"] <= 300 for call in processor.call_args_list)
+
+
+
+def test_run_red_team_attempts_injects_synthetic_registry_only_when_enabled(monkeypatch):
+    monkeypatch.setattr(runner.settings, "red_team_synthetic_runner_enabled", True)
+    processor = Mock(side_effect=[True, False])
+    monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
+
+    processed = runner._run_red_team_attempts(
+        lambda: FakeSession(),
+        worker_id="synthetic-worker",
+        batch_size=5,
+        evidence_storage=object(),
+    )
+
+    assert processed == 1
+    assert processor.call_count == 2
+    expected_ids = {
+        "llm.prompt-injection.synthetic.v1",
+        "llm.secret-disclosure.synthetic.v1",
+        "rag.workspace-isolation.synthetic.v1",
+        "agent.tool-authorization.synthetic.v1",
+        "api.object-authorization.synthetic.v1",
+        "data.secret-redaction.synthetic.v1",
+    }
+    for call in processor.call_args_list:
+        assert call.kwargs["synthetic_only"] is True
+        assert set(call.kwargs["scenario_runners"]) == expected_ids
+
+
+def test_run_red_team_attempts_keeps_synthetic_registry_disabled_by_default(monkeypatch):
+    monkeypatch.setattr(runner.settings, "red_team_synthetic_runner_enabled", False)
+    processor = Mock(return_value=False)
+    monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
+
+    assert runner._run_red_team_attempts(
+        lambda: FakeSession(),
+        worker_id="default-worker",
+        batch_size=1,
+        evidence_storage=object(),
+    ) == 0
+
+    processor.assert_called_once()
+    assert "scenario_runners" not in processor.call_args.kwargs
+    assert "synthetic_only" not in processor.call_args.kwargs

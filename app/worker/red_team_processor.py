@@ -154,6 +154,7 @@ def process_one_red_team_attempt(
     *, session_factory: SessionFactory, worker_id: str, lease_seconds: int = 120,
     scenario_runners: Mapping[str, Runner] | None = None,
     evidence_storage: PrivateObjectStorage | None = None,
+    synthetic_only: bool = False,
 ) -> bool:
     """Process one attempt only when every built-in scenario is supported.
 
@@ -178,6 +179,13 @@ def process_one_red_team_attempt(
         if capability is None:
             return False
         scope = _load_authorized_scope(db, capability)
+        if synthetic_only and (
+            scope.data_class != "synthetic"
+            or not scope.asset_id.startswith("synthetic://")
+        ):
+            raise RuntimeError(
+                "synthetic runner is restricted to synthetic:// assets and synthetic data"
+            )
         db.commit()
 
     heartbeat = _AttemptLeaseHeartbeat(

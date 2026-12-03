@@ -439,3 +439,30 @@ def test_synthetic_acceptance_executes_each_authorized_scenario_in_its_own_attem
         )
         assert verified["target_type"] == "synthetic_fixture"
     assert len(set(references)) == len(scenarios)
+
+
+
+def test_synthetic_only_runner_rejects_non_synthetic_asset_before_execution(monkeypatch):
+    assessment = _assessment()
+    capability = _capability()
+    scope = SimpleNamespace(data_class="synthetic", asset_id="https://client.example")
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", Mock(return_value=capability))
+    monkeypatch.setattr(red_team_processor, "_load_authorized_scope", Mock(return_value=scope))
+    runners = _runner_registry()
+    runner_spies = {key: Mock() for key in runners}
+    complete = Mock()
+    monkeypatch.setattr(red_team_processor, "complete_red_team_attempt", complete)
+
+    with pytest.raises(RuntimeError, match="synthetic:// assets"):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: FakeSession(assessment),
+            worker_id="worker-1",
+            lease_seconds=30,
+            scenario_runners=runner_spies,
+            evidence_storage=InMemoryPrivateObjectStorage(),
+            synthetic_only=True,
+        )
+
+    for scenario_runner in runner_spies.values():
+        scenario_runner.assert_not_called()
+    complete.assert_not_called()

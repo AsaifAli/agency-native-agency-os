@@ -58,6 +58,8 @@ class Settings(BaseSettings):
 
     # Exact-version private S3 evidence storage is opt-in and worker-only.
     red_team_evidence_s3_enabled: bool = False
+    # In-process synthetic fixture only; never enables client-target execution.
+    red_team_synthetic_runner_enabled: bool = False
     red_team_evidence_s3_bucket: str = ""
     red_team_evidence_s3_region: str = "us-east-1"
     red_team_evidence_s3_endpoint_url: str = ""
