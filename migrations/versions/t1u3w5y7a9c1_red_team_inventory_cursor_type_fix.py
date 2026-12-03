@@ -65,7 +65,7 @@ def upgrade() -> None:
             SELECT active_scope.org_id::text, active_scope.workspace_id::text,
                    scan.key_marker::text, scan.version_marker::text,
                    COALESCE(scan.next_offset, 0)::integer,
-                   COALESCE(scan.status, 'ready')::text,
+                   COALESCE(scan.status::text, 'ready'),
                    COALESCE(scan.page_count, 0)::integer,
                    COALESCE(scan.version_count, 0)::integer,
                    scan.completed_at
