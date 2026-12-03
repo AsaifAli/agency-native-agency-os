@@ -118,7 +118,7 @@ def test_webhook_outbox_payload_is_revalidated_at_worker_boundary():
     ("provider_webhook_id", "bad/id"),
     ("provider_session_id", "sesn/other"),
     ("provider_event_type", "execution.completed"),
-    ("provider_event_created_at", "bad\\nvalue"),
+    ("provider_event_created_at", "bad\nvalue"),
 ])
 def test_webhook_outbox_rejects_malformed_provider_fields(field, value):
     message = _outbox_message()
