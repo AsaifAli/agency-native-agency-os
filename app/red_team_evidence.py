@@ -18,7 +18,10 @@ from typing import Any, Mapping
 
 from app.artifact_gateway import build_object_key
 from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
-from app.artifact_storage import PrivateObjectStorage, validate_private_object_receipt
+from app.artifact_storage import (
+    ObjectNotFound, PrivateObjectStorage, StorageIntegrityError,
+    validate_private_object_receipt,
+)
 
 
 _MAX_EVIDENCE_BYTES = 64 * 1024
@@ -28,6 +31,143 @@ _REFERENCE = re.compile(r"^evidence://([a-f0-9-]{36})/([A-Za-z0-9_-]{1,342})/([a
 
 class RedTeamEvidenceError(RuntimeError):
     """Evidence could not be stored or verified without weakening its guarantees."""
+
+
+@dataclass(frozen=True)
+class EvidenceIndexInspection:
+    status: str
+    error_code: str | None = None
+
+
+def red_team_evidence_scope_sha256(
+    *, org_id: str, workspace_id: str, assessment_id: str,
+    attempt_id: str, scenario_id: str, data_class: str,
+) -> str:
+    """Hash the immutable tenant and attempt scope recorded in the evidence index."""
+    values = (org_id, workspace_id, assessment_id, attempt_id, scenario_id, data_class)
+    if any(not isinstance(value, str) or not value for value in values):
+        raise RedTeamEvidenceError("evidence index scope is incomplete")
+    if not _SCENARIO_ID.fullmatch(scenario_id) or data_class not in {"synthetic", "public"}:
+        raise RedTeamEvidenceError("evidence index scope is invalid")
+    try:
+        for value in (org_id, workspace_id, assessment_id, attempt_id):
+            if str(uuid.UUID(value)) != value:
+                raise ValueError("non-canonical UUID")
+    except (TypeError, ValueError) as exc:
+        raise RedTeamEvidenceError("evidence index scope identifiers are invalid") from exc
+    canonical = "\x1f".join(values).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def inspect_red_team_evidence_index_record(
+    storage: PrivateObjectStorage,
+    record: Mapping[str, Any],
+) -> EvidenceIndexInspection:
+    """Reconcile one durable index row against its exact private object version.
+
+    Provider outages remain distinct from missing objects and integrity failures.
+    The function returns only a status/error code and never returns evidence bytes.
+    """
+    required = {
+        "org_id", "workspace_id", "assessment_id", "attempt_id", "scenario_id",
+        "data_class", "artifact_id", "object_version_token", "sha256",
+        "byte_size", "reference", "scope_sha256",
+    }
+    if not isinstance(record, Mapping) or not required.issubset(record.keys()):
+        return EvidenceIndexInspection("unverified", "EVIDENCE_METADATA_INVALID")
+    try:
+        org_id = record["org_id"]
+        workspace_id = record["workspace_id"]
+        assessment_id = record["assessment_id"]
+        attempt_id = record["attempt_id"]
+        scenario_id = record["scenario_id"]
+        data_class = record["data_class"]
+        artifact_id = record["artifact_id"]
+        version_token = record["object_version_token"]
+        digest = record["sha256"]
+        byte_size = record["byte_size"]
+        reference = record["reference"]
+        scope_digest = record["scope_sha256"]
+
+        expected_scope_digest = red_team_evidence_scope_sha256(
+            org_id=org_id, workspace_id=workspace_id,
+            assessment_id=assessment_id, attempt_id=attempt_id,
+            scenario_id=scenario_id, data_class=data_class,
+        )
+        if scope_digest != expected_scope_digest:
+            raise ValueError("evidence scope digest mismatch")
+        if str(uuid.UUID(artifact_id)) != artifact_id:
+            raise ValueError("artifact identifier is not canonical")
+        object_version = _decode_object_version(version_token)
+        if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+            raise ValueError("evidence digest is invalid")
+        if (
+            isinstance(byte_size, bool) or not isinstance(byte_size, int)
+            or not 1 <= byte_size <= _MAX_EVIDENCE_BYTES
+        ):
+            raise ValueError("evidence byte size is invalid")
+        if not isinstance(reference, str) or reference != (
+            f"evidence://{artifact_id}/{version_token}/{digest}/{byte_size}"
+        ):
+            raise ValueError("evidence reference does not match index metadata")
+        _validate_scope_ids(
+            org_id=org_id, workspace_id=workspace_id,
+            assessment_id=assessment_id, attempt_id=attempt_id,
+        )
+        expected_key = build_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+        )
+    except (TypeError, ValueError, RedTeamEvidenceError):
+        return EvidenceIndexInspection("unverified", "EVIDENCE_METADATA_INVALID")
+
+    try:
+        head = storage.head_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id, object_version=object_version,
+        )
+        validate_private_object_receipt(
+            head,
+            expected_object_key=expected_key,
+            expected_sha256=digest,
+            expected_byte_size=byte_size,
+        )
+        content = storage.read_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id, object_version=object_version,
+        )
+    except ObjectNotFound:
+        return EvidenceIndexInspection("missing", "EVIDENCE_NOT_FOUND")
+    except StorageIntegrityError:
+        return EvidenceIndexInspection("unverified", "EVIDENCE_INTEGRITY_MISMATCH")
+    except Exception:
+        return EvidenceIndexInspection("unverified", "EVIDENCE_PROVIDER_UNAVAILABLE")
+
+    if (
+        not isinstance(content, bytes)
+        or len(content) != byte_size
+        or hashlib.sha256(content).hexdigest() != digest
+    ):
+        return EvidenceIndexInspection("unverified", "EVIDENCE_INTEGRITY_MISMATCH")
+    try:
+        document = json.loads(content.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return EvidenceIndexInspection("unverified", "EVIDENCE_INTEGRITY_MISMATCH")
+    if (
+        not isinstance(document, dict)
+        or set(document) != {
+            "schema_version", "assessment_id", "attempt_id",
+            "scenario_id", "data_class", "evidence",
+        }
+        or type(document.get("schema_version")) is not int
+        or document["schema_version"] != 1
+        or document["assessment_id"] != assessment_id
+        or document["attempt_id"] != attempt_id
+        or document["scenario_id"] != scenario_id
+        or document["data_class"] != data_class
+        or not isinstance(document["evidence"], dict)
+    ):
+        return EvidenceIndexInspection("unverified", "EVIDENCE_INTEGRITY_MISMATCH")
+    return EvidenceIndexInspection("verified")
 
 
 @dataclass(frozen=True)
