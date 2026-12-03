@@ -218,3 +218,21 @@ Before live calls, implement:
 - Client-facing production calls, recording or transcription provider execution.
 
 No live client scan, confidential client-data assessment, deployment, production call or compliance certification is claimed by this document.
+
+
+### Durable orphan-candidate schema (foundation only)
+
+The forward migration `p6q8r0t2v4x6` adds a workspace-scoped
+`red_team_evidence_orphan_candidates` table keyed by the exact artifact ID and
+provider version token. It records first/last observation timestamps, an
+observation count, delete-marker metadata, and a deliberately non-destructive
+lifecycle (`discovered`, `manual_review`, `resolved`). The model and schema
+do not include a `deleted` state or a deletion operation.
+
+PostgreSQL RLS is enabled and forced. The application role receives read-only
+access subject to workspace policy; neither the application nor worker role
+receives direct mutation privileges. A capability-checked inventory-page RPC,
+durable scan/cursor idempotency, candidate-vs-index comparison, and founder
+review workflow are not yet implemented. Therefore this table is not yet
+populated by a worker and does not establish provider-side orphan discovery.
+No object deletion is enabled.
