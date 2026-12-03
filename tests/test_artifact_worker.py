@@ -128,3 +128,96 @@ def test_load_artifact_operation_context_requires_postgresql():
     with pytest.raises(RuntimeError, match="PostgreSQL"):
         load_artifact_operation_context(db, _message())
     assert db.executed == []
+
+
+class _ScalarResult:
+    def __init__(self, value):
+        self.value = value
+
+    def scalar_one(self):
+        return self.value
+
+
+class _CompletionDB:
+    def __init__(self, value=True):
+        self.value = value
+        self.executed = []
+        self.commits = 0
+
+    def execute(self, statement, params):
+        self.executed.append((str(statement), params))
+        return _ScalarResult(self.value)
+
+    def commit(self):
+        self.commits += 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+def test_postgres_artifact_repository_uses_exact_event_attempt_for_scan_completion():
+    from app.artifact_worker import PostgresArtifactLifecycleRepository
+
+    db = _CompletionDB()
+    context = SimpleNamespace(
+        outbox_event_id="event-1", attempts=4,
+    )
+    repository = PostgresArtifactLifecycleRepository(lambda: db)
+    evidence = {
+        "status": "clean", "scanner": "scanner", "version": "1.0",
+        "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+    }
+
+    repository.mark_scan_result(context, evidence)
+
+    sql, params = db.executed[0]
+    assert "agency_os_private.complete_artifact_scan" in sql
+    assert params == {
+        "event_id": "event-1", "attempt": 4, "scan_status": "clean",
+        "scanner_name": "scanner", "scanner_version": "1.0",
+        "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+    }
+    assert db.commits == 1
+
+
+def test_postgres_artifact_repository_rejects_stale_scan_completion():
+    from app.artifact_worker import (
+        ArtifactWorkerCapabilityError, PostgresArtifactLifecycleRepository,
+    )
+
+    db = _CompletionDB(value=False)
+    context = SimpleNamespace(outbox_event_id="event-1", attempts=4)
+    repository = PostgresArtifactLifecycleRepository(lambda: db)
+    evidence = {
+        "status": "clean", "scanner": "scanner", "version": "1.0",
+        "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+    }
+
+    with pytest.raises(ArtifactWorkerCapabilityError, match="lease"):
+        repository.mark_scan_result(context, evidence)
+
+    assert db.commits == 0
+
+
+def test_postgres_artifact_repository_uses_exact_event_attempt_for_delete_completion():
+    from app.artifact_worker import PostgresArtifactLifecycleRepository
+
+    db = _CompletionDB()
+    context = SimpleNamespace(
+        outbox_event_id="event-1", attempts=5,
+        object_version="version-7", sha256="b" * 64, byte_size=256,
+    )
+    repository = PostgresArtifactLifecycleRepository(lambda: db)
+
+    repository.mark_deleted(context, "version-7")
+
+    sql, params = db.executed[0]
+    assert "agency_os_private.complete_artifact_delete" in sql
+    assert params == {
+        "event_id": "event-1", "attempt": 5, "object_version": "version-7",
+        "sha256": "b" * 64, "byte_size": 256,
+    }
+    assert db.commits == 1
