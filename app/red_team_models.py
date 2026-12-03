@@ -583,7 +583,7 @@ class RedTeamReportArtifact(Base):
         ),
         CheckConstraint(
             "length(sha256) = 64",
-            name="ck_red_team_report_artifact_sha256_length",
+            name="ck_red_team_report_artifact_sha256",
         ),
         CheckConstraint(
             "length(signer_id) BETWEEN 1 AND 64",
