@@ -9,7 +9,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Mapping, Sequence
 
 from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from app.data_protection import DataProtectionBlocked, sanitize_text
@@ -69,6 +68,8 @@ def build_red_team_report(
         raise ValueError("assessment is not terminal")
     assessment_doc = {
         "assessment_id": _safe_text(_get(assessment, "id"), limit=36),
+        "org_id": _safe_text(_get(assessment, "org_id"), limit=36),
+        "workspace_id": _safe_text(_get(assessment, "workspace_id"), limit=36),
         "project_id": _safe_text(_get(assessment, "project_id"), limit=36),
         "target_asset_ref": _safe_text(_get(assessment, "target_asset_ref"), limit=240),
         "commit_sha": _safe_text(_get(assessment, "commit_sha"), limit=64),
@@ -84,6 +85,8 @@ def build_red_team_report(
         "created_at": _iso(_get(assessment, "created_at")),
         "finished_at": _iso(_get(assessment, "finished_at")),
     }
+    if len(attempts) > 500 or len(findings) > 500:
+        raise ValueError("report record count exceeds the 500-item limit")
     attempt_docs = []
     for item in attempts:
         result = _get(item, "result", {})
@@ -155,7 +158,11 @@ def build_red_team_report(
 
 
 def _canonical_report(report: dict) -> bytes:
-    if not isinstance(report, dict) or report.get("schema_version") != 1:
+    if (
+        not isinstance(report, dict)
+        or type(report.get("schema_version")) is not int
+        or report.get("schema_version") != 1
+    ):
         raise ValueError("unsupported report schema")
     return json.dumps(
         report, sort_keys=True, separators=(",", ":"),
@@ -181,10 +188,6 @@ def sign_red_team_report(report: dict, *, key_id: str, private_key_b64: str) -> 
         raise ValueError("report signing key ID is invalid")
     canonical = _canonical_report(report)
     private_key = Ed25519PrivateKey.from_private_bytes(_decode_key(private_key_b64, 32))
-    public_key = private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    )
     signature = private_key.sign(canonical)
     return {
         "report": report,

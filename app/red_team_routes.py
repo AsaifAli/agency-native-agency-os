@@ -1327,14 +1327,16 @@ def get_red_team_assessment_report(
     ).order_by(
         RedTeamScenarioAttempt.scenario_id.asc(),
         RedTeamScenarioAttempt.attempt_number.asc(),
-    ).all()
+    ).limit(501).all()
     findings = db.query(RedTeamFinding).filter_by(
         org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
     ).order_by(
         RedTeamFinding.severity.asc(),
         RedTeamFinding.created_at.asc(),
         RedTeamFinding.id.asc(),
-    ).all()
+    ).limit(501).all()
+    if len(attempts) > 500 or len(findings) > 500:
+        raise HTTPException(413, "Assessment exceeds the report record limit")
     now = datetime.now(timezone.utc)
     verified_evidence = {
         row[0] for row in db.query(RedTeamEvidenceObject.reference).filter(

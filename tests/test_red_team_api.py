@@ -1565,3 +1565,87 @@ def test_revoked_founder_authority_invalidates_high_risk_acceptance_for_release(
     assert response.status_code == 201, response.text
     assert response.json()["outcome"] == "blocked"
     assert response.json()["blockers"][0]["severity"] == "high"
+
+
+def test_red_team_signed_technical_report_is_sanitized_and_audited(red_team_client, monkeypatch):
+    from app.red_team_reporting import verify_signed_red_team_report
+
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        attempt = db.query(RedTeamScenarioAttempt).filter_by(
+            assessment_id=assessment_id,
+        ).one()
+        attempt.status = "failed"
+        attempt.result = {"passed": False, "summary": "Contact alice@example.com"}
+        attempt.started_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        attempt.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+
+    signing_key = Ed25519PrivateKey.generate()
+    private_key_b64 = base64.b64encode(signing_key.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )).decode("ascii")
+    public_key_b64 = base64.b64encode(signing_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )).decode("ascii")
+    monkeypatch.setattr(settings, "red_team_report_signing_key_id", "test-report-key")
+    monkeypatch.setattr(settings, "red_team_report_signing_private_key_b64", private_key_b64)
+
+    response = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/report",
+        params={"workspace_id": red_team_client.workspace_id, "report_type": "technical"},
+        headers=_headers(),
+    )
+    assert response.status_code == 200, response.text
+    envelope = response.json()
+    assert envelope["key_id"] == "test-report-key"
+    assert verify_signed_red_team_report(
+        envelope, trusted_public_key_b64=public_key_b64,
+    ) is True
+    assert "alice@example.com" not in str(envelope["report"])
+    assert "[REDACTED_EMAIL]" in str(envelope["report"])
+
+    db = red_team_client.session_factory()
+    try:
+        event = db.query(AuditEvent).filter_by(
+            event_type="red_team.report.generated",
+            resource_id=assessment_id,
+        ).one()
+        assert event.payload["report_sha256"] == envelope["sha256"]
+        assert event.payload["signing_key_id"] == "test-report-key"
+    finally:
+        db.close()
+
+
+def test_red_team_report_fails_closed_without_signing_configuration(red_team_client, monkeypatch):
+    created = _create(red_team_client)
+    assert created.status_code == 201, created.text
+    assessment_id = created.json()["id"]
+    db = red_team_client.session_factory()
+    try:
+        assessment = db.query(RedTeamAssessment).filter_by(id=assessment_id).one()
+        assessment.status = "completed"
+        assessment.finished_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(settings, "red_team_report_signing_key_id", "")
+    monkeypatch.setattr(settings, "red_team_report_signing_private_key_b64", None)
+    response = red_team_client.get(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/report",
+        params={"workspace_id": red_team_client.workspace_id},
+        headers=_headers(),
+    )
+    assert response.status_code == 503
