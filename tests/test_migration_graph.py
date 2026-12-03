@@ -491,8 +491,8 @@ def test_red_team_runner_attestation_migration_follows_final_schema_merge():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("d6f8a0b2c4e6")
-    assert revision.down_revision == "c4e6a8b0d2f4"
+    revision = script.get_revision("e0f1a2b3c4d5")
+    assert revision.down_revision == "d6f8a0b2c4e6"
     assert _is_ancestor(script, "c4e6a8b0d2f4", "d6f8a0b2c4e6")
     assert script.get_heads() == ["g8h0j2l4n6p8"]
 
@@ -501,6 +501,6 @@ def test_red_team_evidence_index_follows_runner_attestation_migration():
     script = ScriptDirectory.from_config(config)
 
     revision = script.get_revision("g8h0j2l4n6p8")
-    assert revision.down_revision == "d6f8a0b2c4e6"
-    assert _is_ancestor(script, "d6f8a0b2c4e6", "g8h0j2l4n6p8")
+    assert revision.down_revision == "e0f1a2b3c4d5"
+    assert _is_ancestor(script, "e0f1a2b3c4d5", "g8h0j2l4n6p8")
     assert script.get_heads() == ["g8h0j2l4n6p8"]
