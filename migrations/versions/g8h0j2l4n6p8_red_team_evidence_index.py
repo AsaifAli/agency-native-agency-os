@@ -138,12 +138,13 @@ def upgrade() -> None:
         CROSS JOIN LATERAL (
             SELECT regexp_match(
                 evidence_ref.value,
-                '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
+                '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]+)/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
             ) AS parts
         ) AS parsed
         WHERE attempt.status IN ('passed', 'failed')
           AND assessment.data_class IN ('synthetic', 'public')
           AND parsed.parts IS NOT NULL
+          AND length(parsed.parts[2]) BETWEEN 1 AND 342
           AND parsed.parts[4]::integer BETWEEN 1 AND 65536
         ON CONFLICT (org_id, workspace_id, reference) DO NOTHING
     """)
@@ -169,7 +170,8 @@ def upgrade() -> None:
             END IF;
 
             IF TG_OP = 'UPDATE'
-               AND OLD.evidence_references IS NOT DISTINCT FROM NEW.evidence_references THEN
+               AND OLD.evidence_references IS NOT DISTINCT FROM NEW.evidence_references
+               AND OLD.status = NEW.status THEN
                 RETURN NEW;
             END IF;
 
@@ -195,9 +197,10 @@ def upgrade() -> None:
             LOOP
                 parts := regexp_match(
                     evidence_reference,
-                    '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
+                    '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]+)/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
                 );
-                IF parts IS NULL OR parts[4]::integer NOT BETWEEN 1 AND 65536 THEN
+                IF parts IS NULL OR length(parts[2]) NOT BETWEEN 1 AND 342
+                   OR parts[4]::integer NOT BETWEEN 1 AND 65536 THEN
                     RAISE EXCEPTION 'invalid exact Red Team evidence reference'
                         USING ERRCODE = '22023';
                 END IF;
@@ -215,7 +218,8 @@ def upgrade() -> None:
                     parts[1], parts[2], parts[3], parts[4]::integer,
                     evidence_reference, 'verified', false, clock_timestamp(),
                     NULL, NULL, clock_timestamp(), clock_timestamp()
-                );
+                )
+                ON CONFLICT (org_id, workspace_id, reference) DO NOTHING;
             END LOOP;
             RETURN NEW;
         END

@@ -10,7 +10,7 @@ depends_on = None
 
 _EVIDENCE_REFERENCE = (
     "^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/"
-    "([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})$"
+    "([A-Za-z0-9_-]+)/([a-f0-9]{64})/([1-9][0-9]{0,4})$"
 )
 
 
@@ -63,7 +63,8 @@ def upgrade() -> None:
                 SELECT jsonb_array_elements_text(NEW.evidence_references::jsonb)
             LOOP
                 parts := regexp_match(evidence_reference, '{_EVIDENCE_REFERENCE}');
-                IF parts IS NULL OR parts[4]::integer NOT BETWEEN 1 AND 65536 THEN
+                IF parts IS NULL OR length(parts[2]) NOT BETWEEN 1 AND 342
+                   OR parts[4]::integer NOT BETWEEN 1 AND 65536 THEN
                     RAISE EXCEPTION 'invalid exact Red Team evidence reference'
                         USING ERRCODE = '22023';
                 END IF;

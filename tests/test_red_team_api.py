@@ -1343,7 +1343,40 @@ def test_red_team_release_decision_blocks_failed_scenario_without_persisted_find
         attempt = db.query(RedTeamScenarioAttempt).filter_by(assessment_id=assessment_id).one()
         attempt.status = "failed"
         attempt.result = {"outcome": "failed", "passed": False}
-        attempt.evidence_references = ["evidence://failed-without-finding"]
+        artifact_id = str(uuid.uuid4())
+        object_version_token = "failed-scenario-version"
+        evidence_bytes = b"synthetic failed scenario evidence"
+        evidence_sha256 = hashlib.sha256(evidence_bytes).hexdigest()
+        byte_size = len(evidence_bytes)
+        evidence_reference = (
+            f"evidence://{artifact_id}/{object_version_token}/"
+            f"{evidence_sha256}/{byte_size}"
+        )
+        attempt.evidence_references = [evidence_reference]
+        scope_sha256 = hashlib.sha256("\\x1f".join([
+            red_team_client.org_id, red_team_client.workspace_id,
+            assessment.id, attempt.id, attempt.scenario_id, assessment.data_class,
+        ]).encode("utf-8")).hexdigest()
+        verified_at = datetime.now(timezone.utc)
+        db.add(RedTeamEvidenceObject(
+            org_id=red_team_client.org_id,
+            workspace_id=red_team_client.workspace_id,
+            assessment_id=assessment.id,
+            attempt_id=attempt.id,
+            scenario_id=attempt.scenario_id,
+            data_class=assessment.data_class,
+            scope_sha256=scope_sha256,
+            artifact_id=artifact_id,
+            object_version_token=object_version_token,
+            sha256=evidence_sha256,
+            byte_size=byte_size,
+            reference=evidence_reference,
+            status="verified",
+            legal_hold=False,
+            last_verified_at=verified_at,
+            created_at=verified_at,
+            updated_at=verified_at,
+        ))
         attempt.started_at = assessment.created_at
         attempt.finished_at = assessment.finished_at
         _attest_attempt(red_team_client, assessment, attempt)
