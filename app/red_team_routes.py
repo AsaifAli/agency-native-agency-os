@@ -1415,7 +1415,7 @@ def get_red_team_assessment_report(
         {
             "report_type": report_type,
             "report_sha256": signed["sha256"],
-            "signing_key_id": signed["key_id"],
+            "signer_id": signed["key_id"],
             "schema_version": document["schema_version"],
         },
     )

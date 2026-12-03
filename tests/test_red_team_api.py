@@ -1624,7 +1624,7 @@ def test_red_team_signed_technical_report_is_sanitized_and_audited(red_team_clie
             resource_id=assessment_id,
         ).one()
         assert event.payload["report_sha256"] == envelope["sha256"]
-        assert event.payload["signing_key_id"] == "test-report-key"
+        assert event.payload["signer_id"] == "test-report-key"
     finally:
         db.close()
 
