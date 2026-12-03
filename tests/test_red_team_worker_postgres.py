@@ -172,6 +172,7 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
         assert response.status_code == 201, response.text
         assessment_id = response.json()["id"]
 
+        db.expire_all()
         consumed = db.query(Approval).filter_by(id=approval_id).one()
         assert consumed.consumed_at is not None
         assert consumed.consumed_by == user.id
