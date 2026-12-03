@@ -1,6 +1,6 @@
 # Phase 5 — Claude provider spend reservation contract
 
-**Status:** Implemented on main; focused unit verification passed. PostgreSQL CI and frontend verification for the latest cumulative-settlement correction remain pending.
+**Status:** Implemented on main; local full PostgreSQL Compose suite and GitHub Actions CI passed on main commit `90ec7e9f5ee604460901a59640395466e87033a3`.
 **Owner:** Founder retains policy and activation authority.
 **Scope:** Claude Managed Agents provider spend only.
 
@@ -147,10 +147,9 @@ Provider usage snapshots are cumulative for a session. A settled ledger row reco
 
 ### Verification evidence and remaining gates
 
-- Local focused implementation/integration slice: **184 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including the new cumulative-snapshot replacement regression.
-- PostgreSQL concurrency, RLS, role-grant and full migration-upgrade tests are present in the repository but require the disposable PostgreSQL 16 CI environment; they have not been run in this ephemeral workspace.
-- GitHub Actions run [47059955787](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47059955787) for corrected main commit `d3d0ea57ceabbf440e6e5b7981fc6df52196764c` is pending and must be inspected before treating the release gates as passed.
-- Frontend lint, typecheck and production build for the exact corrected commit remain to be verified.
+- Local focused implementation/integration slice: **184 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including cumulative-snapshot replacement.
+- Founder-run isolated PostgreSQL Compose full suite on `90ec7e9`: **1,549 passed in 122.82 seconds**; focused signed-report/data-protection regression group: **71 passed**.
+- GitHub Actions push run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610) on `90ec7e9` completed successfully: **1,549 backend/PostgreSQL tests passed in 152.01 seconds**, frontend TypeScript check and production build passed, hardened runtime image build, PostgreSQL role bootstrap, Alembic graph validation, disposable PostgreSQL migration upgrade and Python compilation passed.
 - Live Anthropic/Claude provider compatibility, staging isolation, deployment, backup restore and production readiness are not verified.
 
 The monthly cap remains disabled by default. Do not enable a workspace monthly cap, activate live provider spend, deploy, or claim production readiness without separate founder authorization and staging evidence.
