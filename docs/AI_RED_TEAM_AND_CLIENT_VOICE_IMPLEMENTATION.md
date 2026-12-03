@@ -1,6 +1,6 @@
 # AI Red Team and Client Voice Agent — Implementation Contract
 
-**Status:** Red-team skill, bounded synthetic scenario engine, persisted assessment/attempt/finding workflow, private exact-version evidence storage, durable evidence index, workspace-scoped reconciliation and evidence-based Evaluation Harness pack are implemented in source. Worker startup constructs an opt-in S3-compatible evidence provider and validates the configured Ed25519 signing key against the API trusted public-key registry. The built-in scenario registry remains empty, so real assessment attempts remain disabled until reviewed client-target adapters are supplied. The processor refuses to claim attempts without complete signing configuration. The append-only remediation/retest workflow, commit-bound release decision API, QA issue assignment/due-date tracking and signed technical/executive report packaging with remediation/retest/risk-acceptance/release history are implemented. The production deployment gate remains unwired. No production bucket, client scan or production deployment is claimed. Real-time voice runtime and live telephony remain unimplemented and disabled.
+**Status:** Red-team skill, bounded synthetic scenario engine, persisted assessment/attempt/finding workflow, private exact-version evidence storage, durable evidence index, workspace-scoped reconciliation and evidence-based Evaluation Harness pack are implemented in source. Worker startup constructs an opt-in S3-compatible evidence provider and validates the configured Ed25519 signing key against the API trusted public-key registry. The built-in scenario registry remains empty, so real assessment attempts remain disabled until reviewed client-target adapters are supplied. The processor refuses to claim attempts without complete signing configuration. The append-only remediation/retest workflow, commit-bound release decision API, QA issue assignment/due-date tracking and signed technical/executive report packaging with remediation/retest/risk-acceptance/release history plus immutable PostgreSQL report snapshots are implemented. Founder-only orphan-candidate review records are append-only, idempotent and workspace-scoped. The production deployment gate remains unwired. No production bucket, client scan or production deployment is claimed. Real-time voice runtime and live telephony remain unimplemented and disabled.
 
 This document extends the existing Agency OS. It does not create a second Evaluation Harness, workflow engine, CRM or public website chatbot.
 
@@ -229,13 +229,21 @@ observation count, delete-marker metadata, and a deliberately non-destructive
 lifecycle (`discovered`, `manual_review`, `resolved`). The model and schema
 do not include a `deleted` state or a deletion operation.
 
-PostgreSQL RLS is enabled and forced. The application role receives read-only
-access subject to workspace policy; neither the application nor worker role
-receives direct mutation privileges. A capability-checked inventory-page RPC,
-durable scan/cursor idempotency, candidate-vs-index comparison, and founder
-review workflow are not yet implemented. Therefore this table is not yet
-populated by a worker and does not establish provider-side orphan discovery.
-No object deletion is enabled.
+PostgreSQL RLS is enabled and forced. The application role receives
+read-only access to candidate rows; candidate writes are performed only by the
+workspace-capability-checked worker RPC. The worker loads durable continuation
+state, renews its workspace maintenance lease before provider I/O, fetches one
+bounded provider page, compares exact artifact/version pairs against the
+evidence index, and commits candidate observations plus cursor advancement in
+one database transaction. Stale cursors fail closed, and a retry after a
+committed page does not double-count that page. Completed scans are eligible
+for a bounded recurrence window; no automatic deletion is performed.
+
+A founder-only review API lists candidates and appends decisions
+(`confirmed_orphan`, `retain`, `not_orphan`, or `needs_investigation`) with
+sanitized notes, idempotency keys and audit events. Review history is
+workspace-scoped and append-only. Review decisions do not mutate the provider
+or authorize deletion; exact-version deletion remains disabled.
 
 
 ### Orphan inventory ingestion and scan-state foundation
@@ -259,9 +267,24 @@ evidence index, and records only versions not already indexed. Candidate
 upserts are idempotent by workspace/artifact/version and append audit events.
 A previously resolved candidate that reappears returns to manual review.
 
-This is not yet a complete inventory scanner: provider page retrieval,
-durable cursor load/advance, page-level atomicity, crash recovery, and complete
-scan reconciliation remain outstanding. The per-version RPC is safe to replay
-for candidate identity, but repeated retries currently increase the observation
-counter and should not be interpreted as independent full-scan observations.
+The provider page retrieval, durable cursor load/advance, page-level
+atomicity, stale-cursor rejection and retry-safe page commit are implemented.
+A completed scan is restarted after the configured recurrence interval.
+Provider integration still requires a reviewed production bucket, scoped
+credentials, egress policy and an operational runbook; no client bucket or
+production scan is claimed. Candidate review is founder-only and append-only.
 No provider-side deletion or automatic cleanup exists.
+
+
+### Durable signed report artifacts
+
+The report endpoint stores the complete sanitized signed envelope in
+`red_team_report_artifacts` in the same transaction as its audit event.
+PostgreSQL FORCE RLS scopes reads and inserts to the workspace and creator;
+application updates/deletes are revoked and a database trigger rejects
+mutation. Repeated GET requests return the latest persisted report snapshot
+instead of regenerating signatures or duplicate audit events. A later report
+snapshot workflow can explicitly create a new version when assessment history
+changes; existing signed snapshots remain immutable. The database persistence
+path is implemented, while backup/restore and at-rest encryption controls
+remain dependent on the deployment environment and are not claimed here.
