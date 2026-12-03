@@ -399,7 +399,7 @@ class RedTeamEvidenceObject(Base):
             name="fk_red_team_evidence_attempt_scope",
         ),
         CheckConstraint(
-            "status IN ('verified','missing','delete_pending','deleted','orphaned')",
+            "status IN ('verified','unverified','missing','delete_pending','deleted','orphaned')",
             name="ck_red_team_evidence_status",
         ),
         CheckConstraint("length(artifact_id) = 36", name="ck_red_team_evidence_artifact_id_length"),
