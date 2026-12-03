@@ -99,12 +99,21 @@ class EvaluationOut(BaseModel):
     created_at: datetime
 
 
+class ProviderOutcomeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(min_length=10, max_length=3000)
+    rubric: str = Field(min_length=20, max_length=8000)
+    max_iterations: int = Field(default=2, ge=1, le=3)
+
+
 class ExecutionCreate(BaseModel):
     workspace_id: str
     task_id: str
     agent_id: str
     idempotency_key: str = Field(min_length=8, max_length=160)
     max_attempts: int = Field(default=3, ge=1, le=10)
+    provider_outcome: ProviderOutcomeCreate | None = None
 
 
 class ExecutionOut(BaseModel):

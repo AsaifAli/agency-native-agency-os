@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.audit import record_event
+from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.agent_registry_service import ensure_initial_agent_version
 from app.models import (
     Agent,
@@ -87,6 +88,7 @@ def _same_request(
     agent_id: str,
     requested_by: str,
     required_capability_action: str | None,
+    provider_outcome: dict | None,
 ) -> bool:
     if required_capability_action is None:
         capability_matches = existing.required_capability_action in {
@@ -102,6 +104,7 @@ def _same_request(
         and existing.agent_id == agent_id
         and existing.requested_by == requested_by
         and capability_matches
+        and (existing.request_metadata or {}).get("provider_outcome") == provider_outcome
     )
 
 
@@ -116,6 +119,7 @@ def create_execution(
     idempotency_key: str,
     max_attempts: int = 3,
     required_capability_action: str | None = None,
+    provider_outcome: dict | None = None,
 ) -> Execution:
     """
     Create a queued execution.
@@ -123,6 +127,31 @@ def create_execution(
     The caller owns the transaction and must commit or roll back.
     This function never dispatches work or calls an AI provider.
     """
+
+    normalized_outcome = None
+    if provider_outcome is not None:
+        if not isinstance(provider_outcome, dict) or set(provider_outcome) != {"description", "rubric", "max_iterations"}:
+            raise ValueError("provider_outcome must contain description, rubric and max_iterations")
+        description, rubric = provider_outcome.get("description"), provider_outcome.get("rubric")
+        iterations = provider_outcome.get("max_iterations")
+        if (
+            not isinstance(description, str) or not 10 <= len(description.strip()) <= 3000
+            or not isinstance(rubric, str) or not 20 <= len(rubric.strip()) <= 8000
+            or isinstance(iterations, bool) or not isinstance(iterations, int) or not 1 <= iterations <= 3
+        ):
+            raise ValueError("provider_outcome fields are invalid")
+        try:
+            safe_description, _ = sanitize_text(description.strip())
+            safe_rubric, _ = sanitize_text(rubric.strip())
+        except DataProtectionBlocked as exc:
+            raise PolicyViolation("Provider outcome text failed Data Protection Gateway checks") from exc
+        if len(safe_description) < 10 or len(safe_rubric) < 20:
+            raise ValueError("provider_outcome text is empty after data protection")
+        normalized_outcome = {
+            "description": safe_description,
+            "rubric": safe_rubric,
+            "max_iterations": iterations,
+        }
 
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
@@ -155,6 +184,7 @@ def create_execution(
             agent_id=agent_id,
             requested_by=requested_by,
             required_capability_action=required_capability_action,
+            provider_outcome=normalized_outcome,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
@@ -232,6 +262,11 @@ def create_execution(
 
     agent_version = ensure_initial_agent_version(db, agent, created_by=requested_by)
     _validate_runtime_policy(agent)
+    if normalized_outcome is not None and (
+        agent_version.runtime != "claude_managed_agents"
+        or agent_version.data_class not in {DataClass.public, DataClass.synthetic}
+    ):
+        raise PolicyViolation("Claude native Outcomes are restricted to public or synthetic Managed Agents executions")
 
     # The OS owns the absolute deadline. Managed Agents use the immutable
     # timeout on the exact AgentVersion pinned below; other runtimes retain
@@ -268,7 +303,7 @@ def create_execution(
         attempt_count=0,
         max_attempts=max_attempts,
         deadline_at=deadline_at,
-        request_metadata={},
+        request_metadata={"provider_outcome": normalized_outcome} if normalized_outcome is not None else {},
     )
 
     # The database unique constraint is the final protection against
@@ -295,6 +330,7 @@ def create_execution(
             task_id=task_id,
             agent_id=agent_id,
             requested_by=requested_by,
+            provider_outcome=normalized_outcome,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"

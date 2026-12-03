@@ -403,3 +403,74 @@ def test_create_execution_rejects_caller_supplied_deadline(execution_context):
             execution_context,
             deadline_at=datetime.now(timezone.utc),
         )
+
+
+
+def test_create_execution_persists_bounded_native_outcome_for_public_claude_agent(execution_context, monkeypatch):
+    ctx = execution_context
+    db = ctx["db"]
+    agent = db.get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    agent.data_class = DataClass.public
+    version = create_agent_version(
+        db, org_id=ctx["org_id"], workspace_id=ctx["workspace_id"], agent_id=agent.id,
+        name=agent.name, department=agent.department, instructions=agent.instructions or "",
+        runtime="claude_managed_agents", data_class=DataClass.public,
+        runtime_config={}, change_reason="Enable native outcome", created_by=ctx["user_id"],
+    )
+    agent.current_version_id = version.id
+    db.flush()
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _runtime: True)
+    monkeypatch.setattr("app.execution_service.assert_managed_agents_eligible", lambda *_args, **_kwargs: None)
+    outcome = {
+        "description": "Produce a verified synthetic research brief.",
+        "rubric": "# Acceptance rubric\n- Every claim has a source.\n- Unknowns are stated.",
+        "max_iterations": 2,
+    }
+    execution = create_execution(
+        db, org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        task_id=ctx["task_id"], agent_id=agent.id, requested_by=ctx["user_id"],
+        idempotency_key="provider-outcome-key", provider_outcome=outcome,
+    )
+    assert execution.request_metadata["provider_outcome"] == outcome
+
+
+def test_create_execution_rejects_native_outcome_for_mock_runtime(execution_context):
+    ctx = execution_context
+    with pytest.raises(PolicyViolation, match="Claude native Outcomes"):
+        create_execution(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            task_id=ctx["task_id"], agent_id=ctx["agent_id"], requested_by=ctx["user_id"],
+            idempotency_key="mock-outcome-key",
+            provider_outcome={
+                "description": "Do the task and provide a result.",
+                "rubric": "# Rubric\n- Include evidence and risks.",
+                "max_iterations": 2,
+            },
+        )
+
+
+def test_create_execution_idempotency_includes_provider_outcome(execution_context, monkeypatch):
+    ctx = execution_context
+    db = ctx["db"]
+    agent = db.get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    agent.data_class = DataClass.public
+    version = create_agent_version(
+        db, org_id=ctx["org_id"], workspace_id=ctx["workspace_id"], agent_id=agent.id,
+        name=agent.name, department=agent.department, instructions=agent.instructions or "",
+        runtime="claude_managed_agents", data_class=DataClass.public,
+        runtime_config={}, change_reason="Enable native outcome idempotency", created_by=ctx["user_id"],
+    )
+    agent.current_version_id = version.id
+    db.flush()
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _runtime: True)
+    monkeypatch.setattr("app.execution_service.assert_managed_agents_eligible", lambda *_args, **_kwargs: None)
+    common = dict(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"], task_id=ctx["task_id"],
+        agent_id=agent.id, requested_by=ctx["user_id"], idempotency_key="outcome-idempotency",
+    )
+    first = {"description": "Produce a verified synthetic research brief.", "rubric": "# Rubric\n- Cite sources.", "max_iterations": 2}
+    create_execution(db, **common, provider_outcome=first)
+    with pytest.raises(ExecutionConflict):
+        create_execution(db, **common, provider_outcome={**first, "max_iterations": 3})
