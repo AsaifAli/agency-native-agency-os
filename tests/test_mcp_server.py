@@ -633,7 +633,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
 
         skill_content = client.post(
             f"/mcp/{SESSION_ID}",
-            headers={**base_headers, MCP_METHOD_HEADER: "resources/read"},
+            headers={**base_headers, MCP_METHOD_HEADER: "resources/read", MCP_NAME_HEADER: skill_entry["uri"]},
             json={"jsonrpc": "2.0", "id": 8, "method": "resources/read", "params": {
                 "uri": skill_entry["uri"], "_meta": meta,
             }},
