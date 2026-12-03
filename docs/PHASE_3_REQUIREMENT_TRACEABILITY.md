@@ -1,6 +1,6 @@
 # Phase 3.1 — Requirement Traceability Design
 
-**Status:** schema/model and API layers implemented on main; verification pending on the current integration commit  
+**Status:** implementation and acceptance tests are present on main; CI verification of the expanded acceptance suite is pending  
 **Scope:** internal Delivery Engine only  
 **Authority:** workspace-scoped project records; founder retains release authority
 

@@ -163,3 +163,66 @@ def test_requirement_evaluation_links_cannot_cross_workspace_or_unlinked_task():
     ) in pairs
 def test_all_requirement_traceability_tables_are_in_closed_rls_inventory():
     assert REQUIREMENT_TABLES <= REQUIRED_RLS_TABLES
+
+
+
+def test_requirement_migration_downgrades_refuse_to_discard_revision_history(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+    import pytest
+
+    migration_dir = Path(__file__).parents[1] / "migrations" / "versions"
+
+    original_path = migration_dir / "p3a1b2c3d4e5_project_requirement_traceability.py"
+    original_spec = importlib.util.spec_from_file_location("requirement_original_migration", original_path)
+    original = importlib.util.module_from_spec(original_spec)
+    original_spec.loader.exec_module(original)
+
+    class ExistingHistory:
+        def scalar_one(self):
+            return 2
+
+    class ExistingHistoryConnection:
+        dialect = SimpleNamespace(name="postgresql")
+
+        def execute(self, statement):
+            return ExistingHistory()
+
+    monkeypatch.setattr(original.op, "get_bind", lambda: ExistingHistoryConnection())
+    with pytest.raises(RuntimeError, match="revision history exists"):
+        original.downgrade()
+
+    revision_path = migration_dir / "t2u4v6x8z0a2_allow_requirement_revision_history.py"
+    revision_spec = importlib.util.spec_from_file_location("requirement_revision_migration", revision_path)
+    revision = importlib.util.module_from_spec(revision_spec)
+    revision_spec.loader.exec_module(revision)
+
+    class DuplicateRevisionConnection:
+        def execute(self, statement):
+            return self
+
+        def first(self):
+            return ("duplicate",)
+
+    monkeypatch.setattr(revision.op, "get_bind", lambda: DuplicateRevisionConnection())
+    monkeypatch.setattr(
+        revision.op, "batch_alter_table",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unsafe constraint recreation attempted")),
+    )
+    with pytest.raises(RuntimeError, match="multiple revisions already exist"):
+        revision.downgrade()
+
+
+def test_workspace_rls_requirement_migration_refuses_unsafe_organization_wide_downgrade():
+    import importlib.util
+    from pathlib import Path
+    import pytest
+
+    path = Path(__file__).parents[1] / "migrations" / "versions" / "q5c3d7e9a1b4_requirement_traceability_workspace_rls.py"
+    spec = importlib.util.spec_from_file_location("requirement_workspace_rls_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    with pytest.raises(RuntimeError, match="cross-workspace access"):
+        migration.downgrade()

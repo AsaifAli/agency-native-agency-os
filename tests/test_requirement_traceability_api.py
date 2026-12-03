@@ -211,3 +211,135 @@ def test_duplicate_requirement_key_and_sensitive_content_are_rejected(client):
         },
     )
     assert secret.status_code == 422
+
+
+
+def test_reader_cannot_create_or_revise_requirements(client):
+    db = client.session_factory()
+    try:
+        membership = db.query(Membership).filter_by(org_id=client.org_id).one()
+        membership.role = Role.reviewer
+        db.commit()
+    finally:
+        db.close()
+
+    response = create_requirement(client)
+    assert response.status_code == 403
+
+
+def test_org_membership_without_exact_workspace_grant_cannot_read_requirements(client):
+    db = client.session_factory()
+    try:
+        user = db.query(User).filter_by(email="requirement-owner@example.test").one()
+        ungranted = Workspace(
+            org_id=client.org_id, name="Un-granted workspace", created_by=user.id,
+        )
+        db.add(ungranted)
+        db.commit()
+        workspace_id = ungranted.id
+    finally:
+        db.close()
+
+    response = client.get(
+        f"/v1/orgs/{client.org_id}/projects/{client.project_id}/requirements",
+        headers=headers(), params={"workspace_id": workspace_id},
+    )
+    assert response.status_code == 403
+
+
+def test_qa_issue_from_another_project_cannot_be_linked(client):
+    requirement_id = create_requirement(client).json()["requirement"]["id"]
+    db = client.session_factory()
+    try:
+        user = db.query(User).first()
+        issue = QAIssue(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            project_id=client.other_project_id, task_id=client.other_task_id,
+            title="Other project defect", description="Must remain isolated",
+            severity="major", reproducible_steps=[], expected_result="",
+            actual_result="", evidence_references=[], created_by_user_id=user.id,
+        )
+        db.add(issue)
+        db.commit()
+        issue_id = issue.id
+    finally:
+        db.close()
+
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/requirements/{requirement_id}/qa-issues",
+        headers=headers(), json={"workspace_id": client.ws_id, "qa_issue_id": issue_id},
+    )
+    assert response.status_code == 404
+
+
+def test_evaluation_without_requirement_task_edge_cannot_be_linked(client):
+    requirement_id = create_requirement(client).json()["requirement"]["id"]
+    db = client.session_factory()
+    try:
+        user = db.query(User).first()
+        evaluation = EvaluationRun(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            task_id=client.other_task_id, pack_name="unlinked-task",
+            score=0.5, passed=False, metrics={}, gate_results={},
+            evidence_trust="self_reported", created_by=user.id,
+        )
+        db.add(evaluation)
+        db.commit()
+        evaluation_id = evaluation.id
+    finally:
+        db.close()
+
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/requirements/{requirement_id}/evaluations",
+        headers=headers(),
+        json={"workspace_id": client.ws_id, "evaluation_run_id": evaluation_id},
+    )
+    assert response.status_code == 409
+
+
+def test_task_link_with_evaluation_history_cannot_be_removed_and_failed_audit_rolls_back(client):
+    requirement_id = create_requirement(client).json()["requirement"]["id"]
+    linked = client.post(
+        f"/v1/orgs/{client.org_id}/requirements/{requirement_id}/tasks",
+        headers=headers(), json={"workspace_id": client.ws_id, "task_id": client.task_id},
+    )
+    assert linked.status_code == 201, linked.text
+    evaluation = client.post(
+        f"/v1/orgs/{client.org_id}/requirements/{requirement_id}/evaluations",
+        headers=headers(), json={"workspace_id": client.ws_id, "evaluation_run_id": client.evaluation_id},
+    )
+    assert evaluation.status_code == 201, evaluation.text
+
+    response = client.delete(
+        f"/v1/orgs/{client.org_id}/requirements/{requirement_id}/tasks/{client.task_id}",
+        headers=headers(), params={"workspace_id": client.ws_id},
+    )
+    assert response.status_code == 409
+
+    db = client.session_factory()
+    try:
+        assert db.query(AuditEvent).filter_by(
+            event_type="requirement.task_unlinked", resource_id=requirement_id,
+        ).count() == 0
+    finally:
+        db.close()
+
+
+def test_duplicate_requirement_create_does_not_leave_failed_audit_event(client):
+    first = create_requirement(client)
+    assert first.status_code == 201, first.text
+    db = client.session_factory()
+    try:
+        before = db.query(AuditEvent).filter_by(event_type="requirement.created").count()
+    finally:
+        db.close()
+
+    duplicate = create_requirement(client)
+    assert duplicate.status_code == 409
+
+    db = client.session_factory()
+    try:
+        after = db.query(AuditEvent).filter_by(event_type="requirement.created").count()
+        assert after == before == 1
+    finally:
+        db.close()
