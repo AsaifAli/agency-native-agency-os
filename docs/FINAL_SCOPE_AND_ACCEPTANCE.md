@@ -20,7 +20,7 @@ One primary founder/operator does not remove the need for strict client/workspac
 | Business processes | Native OS domain services and state machines |
 | Async execution | Durable Python workers, persisted execution attempts and transactional outbox |
 | Queue/cache | Add Redis only when a measured need exists; PostgreSQL remains authoritative |
-| Automation platform | No n8n, Activepieces, Temporal or second workflow engine initially |
+| Automation platform | Native OS services, durable Python workers and PostgreSQL outbox initially; no separate workflow engine is required or enabled by default. Evaluate self-hosted n8n only as an optional integration adapter after license/security review; do not add another queue or let it own business state. |
 | AI runtime | Provider adapter; Claude Managed Agents candidate primary runtime, with self-managed alternative where required |
 | Voice | Provider-neutral telephony adapter supporting inbound and outbound calls |
 | Voice agent media | Separate real-time service/adapter; not ordinary REST request handling |
@@ -30,7 +30,7 @@ One primary founder/operator does not remove the need for strict client/workspac
 | Website | Separate public app; future secure intake integration only |
 | Client portal/chatbot | Not in current scope |
 
-Existing n8n-related code and legacy workflow exports may remain as migration references, but must not be treated as an enabled production automation engine.
+An opt-in, minimized and HMAC-signed website-lead n8n adapter exists in code, but it is disabled by default and is not an active production automation engine. It forwards only allowlisted identifiers, not contact details or enquiry text. No n8n deployment, webhook destination, secret or live external side effect is configured. Keep native OS workers/outbox as the initial execution path; only activate an external adapter after license/security review, founder authorization and synthetic end-to-end acceptance.
 
 ## 3. Revenue Engine
 
