@@ -7,6 +7,7 @@ It never registers a production runner or contacts an external target.
 """
 import os
 import base64
+import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -42,9 +43,12 @@ from app.red_team_attestation import (
     verify_runner_attestation,
 )
 from app.red_team_evidence import verify_red_team_evidence_reference
+from app.red_team_evidence_orphan_worker import reconcile_orphan_inventory_page
 from app.red_team_models import (
     RedTeamAssessment,
     RedTeamEvidenceObject,
+    RedTeamEvidenceOrphanCandidate,
+    RedTeamEvidenceInventoryScan,
     RedTeamFinding,
     RedTeamScenarioAttempt,
 )
@@ -261,6 +265,28 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             evidence_storage=storage,
         ) is False
 
+        # A synthetic provider object without an evidence-index row must be
+        # recorded as a candidate; indexed versions must remain excluded.
+        orphan_artifact_id = str(uuid4())
+        orphan_content = b"synthetic orphan inventory fixture"
+        orphan_receipt = storage.put_private(
+            org_id=org_id,
+            workspace_id=workspace_id,
+            artifact_id=orphan_artifact_id,
+            content=orphan_content,
+            sha256=hashlib.sha256(orphan_content).hexdigest(),
+            byte_size=len(orphan_content),
+        )
+        inventory_result = reconcile_orphan_inventory_page(
+            scoped_session_factory=scoped_factory,
+            storage=storage,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            limit=100,
+        )
+        assert inventory_result["complete"] is True
+        assert inventory_result["observed"] == len(scenarios) + 1
+
         with Admin() as db:
             persisted_assessment = db.query(RedTeamAssessment).filter_by(
                 id=assessment_id, org_id=org_id, workspace_id=workspace_id,
@@ -300,6 +326,19 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             assert findings == []
             assert len(evidence_rows) == len(scenarios)
             assert all(item.status == "verified" for item in evidence_rows)
+            orphan_candidates = db.query(RedTeamEvidenceOrphanCandidate).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                artifact_id=orphan_artifact_id,
+            ).all()
+            inventory_scan = db.query(RedTeamEvidenceInventoryScan).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            assert len(orphan_candidates) == 1
+            assert orphan_candidates[0].object_version_token == orphan_receipt.object_version
+            assert orphan_candidates[0].status == "discovered"
+            assert inventory_scan.status == "complete"
+            assert inventory_scan.page_count == 1
+            assert inventory_scan.version_count == len(scenarios) + 1
 
             indexed_by_reference = {item.reference: item for item in evidence_rows}
             for attempt in attempts:
