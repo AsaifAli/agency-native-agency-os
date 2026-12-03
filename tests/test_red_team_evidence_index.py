@@ -61,3 +61,19 @@ def test_evidence_reconciliation_worker_rpc_is_workspace_capability_scoped():
     assert "TO agency_os_worker" in migration
     assert "GRANT SELECT, UPDATE" not in migration
     assert "GRANT INSERT, UPDATE, DELETE" not in migration
+
+
+
+def test_evidence_reconciliation_records_audit_and_never_grants_direct_table_writes():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "j2k4m6n8p0q2_red_team_evidence_reconciliation.py"
+    ).read_text()
+    assert "red_team.evidence.reconciled" in migration
+    assert "INSERT INTO public.audit_events" in migration
+    assert "REVOKE ALL ON FUNCTION" in migration
+    assert "TO agency_os_worker" in migration
+    assert "GRANT UPDATE ON TABLE public.red_team_evidence_objects" not in migration
