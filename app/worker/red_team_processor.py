@@ -96,7 +96,7 @@ class _AttemptLeaseHeartbeat:
 def _load_authorized_scope(
     db: Session, capability: RedTeamAttemptCapability,
 ) -> AssessmentScope:
-    if db.get_bind().dialect.name == "postgresql":
+    if db.get_bind().dialect.name != "sqlite":
         scope = get_red_team_assessment_scope(db, capability)
         return AssessmentScope(
             assessment_id=scope.assessment_id,
