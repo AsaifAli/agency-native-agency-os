@@ -593,7 +593,12 @@ def test_removed_duplicate_merge_revision_ids_remain_upgrade_compatible():
     # These no-op revisions were previously committed and may already be
     # present in deployed databases' alembic_version table. Keep them resolvable.
     assert script.get_revision("f4a8c0e2b6d4") is not None
-    assert script.get_revision("f5b9d1e3a7c2") is not None
+    legacy_merge = script.get_revision("f5b9d1e3a7c2")
+    assert legacy_merge is not None
+    assert set(legacy_merge.down_revision) == {
+        "f4a8c0e2b6d4", "d4f6a8c0e2b4",
+    }
+    assert _is_ancestor(script, "e5a7c9d1f3b5", "f4a8c0e2b6d4")
     assert _is_ancestor(script, "f4a8c0e2b6d4", "u4v6x8z0a2c4")
     assert _is_ancestor(script, "f5b9d1e3a7c2", "u4v6x8z0a2c4")
     assert script.get_heads() == ["u4v6x8z0a2c4"]
