@@ -633,10 +633,10 @@ def test_checkpoint_identity_and_red_team_history_have_a_nonredundant_release_he
     script = ScriptDirectory.from_config(config)
 
     identity = script.get_revision("r5c6d7e8f9a0")
-    release = script.get_revision("n9b1d3f5a7c9")
+    release = script.get_revision("m8n0p2r4t6v8")
     artifact_completion = script.get_revision("n9b1d3f5a7c9")
     assert identity.down_revision == "f2a4c6e8b0d1"
     assert _is_ancestor(script, "q4b2c3d4e5f6", "r5c6d7e8f9a0")
     assert release.down_revision == "r5c6d7e8f9a0"
-    assert artifact_completion.down_revision == "n9b1d3f5a7c9"
+    assert artifact_completion.down_revision == "m8n0p2r4t6v8"
     assert script.get_heads() == ["n9b1d3f5a7c9"]
