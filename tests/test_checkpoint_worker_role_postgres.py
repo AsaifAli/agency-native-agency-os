@@ -32,18 +32,20 @@ def test_checkpoint_login_is_nobypassrls_noinherit_and_not_a_member_of_runtime_r
                        rolcreatedb, rolcreaterole, rolinherit, rolbypassrls,
                        pg_has_role(session_user, 'agency_os_app', 'MEMBER') AS app_member,
                        pg_has_role(session_user, 'agency_os_worker', 'MEMBER') AS worker_member,
-                       pg_has_role(session_user, 'agency_os_migrator', 'MEMBER') AS migrator_member
+                       pg_has_role(session_user, 'agency_os_migrator', 'MEMBER') AS migrator_member,
+                       pg_has_role(session_user, 'agency_os_checkpoint_worker', 'MEMBER') AS checkpoint_member
                   FROM pg_roles
                  WHERE rolname = session_user
             """)).mappings().one()
 
-            assert row["session_user"] == "agency_os_checkpoint_worker"
-            assert row["current_user"] == "agency_os_checkpoint_worker"
+            assert row["session_user"] == "agency_os_checkpoint_worker_local"
+            assert row["current_user"] == "agency_os_checkpoint_worker_local"
             assert row["rolcanlogin"] is True
             assert row["rolsuper"] is False
             assert row["rolcreatedb"] is False
             assert row["rolcreaterole"] is False
-            assert row["rolinherit"] is False
+            assert row["rolinherit"] is True
+            assert row["checkpoint_member"] is True
             assert row["rolbypassrls"] is False
             assert row["app_member"] is False
             assert row["worker_member"] is False
@@ -231,5 +233,25 @@ def test_checkpoint_login_cannot_read_audit_or_outbox_tables(statement):
             with pytest.raises(DBAPIError):
                 connection.execute(text(statement))
             connection.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_checkpoint_login_cannot_claim_under_another_authenticated_instance_identity():
+    parsed = make_url(CHECKPOINT_URL)
+    peer_url = parsed.set(username="agency_os_checkpoint_worker_peer")
+    engine = create_engine(peer_url, pool_pre_ping=True)
+    try:
+        assert verify_checkpoint_worker_database_role(engine) == "agency_os_checkpoint_worker_peer"
+        with engine.begin() as connection:
+            with pytest.raises(DBAPIError):
+                connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_checkpoint.claim_audit_checkpoint(
+                          'agency_os_checkpoint_worker_local',
+                          decode(repeat('00', 32), 'hex'),
+                          30
+                      )
+                """))
     finally:
         engine.dispose()
