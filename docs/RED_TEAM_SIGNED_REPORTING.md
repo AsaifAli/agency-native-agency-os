@@ -49,3 +49,8 @@ endpoint does not grant release clearance, approve deployment, or enable
 production scanning. A signature proves integrity and possession of the
 configured signing key; verifiers must separately trust the pinned public key
 and key-rotation policy.
+
+
+Reports include the assessment, scenario attempts, findings, remediation submissions, independent verification results, risk-acceptance records, and release-decision history. Technical reports include sanitized detail and only evidence references currently indexed as verified; executive reports contain aggregates without technical findings or evidence references. Each report is generated on demand, bounded to 500 records per history collection and 256 KiB, signed with the separately configured Ed25519 report key, and audited by report digest and key ID. Reports are not persisted as a separate artifact by this endpoint.
+
+The report labels a risk acceptance as unexpired for the exact assessed commit; this is not a substitute for the release policy's live founder-authority and approval checks. The executive summary reports the latest recorded release-decision outcome and its commit, not a current deployment authorization.

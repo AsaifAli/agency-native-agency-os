@@ -182,7 +182,7 @@ def build_red_team_report(
             "accepted_commit_sha": _safe_text(_get(item, "accepted_commit_sha"), limit=64),
             "rationale": _safe_text(_get(item, "rationale"), limit=2000),
             "expires_at": expires_at_iso,
-            "active_for_assessed_commit": active,
+            "unexpired_for_assessed_commit": active,
             "created_at": _iso(_get(item, "created_at")),
         })
 
@@ -237,12 +237,12 @@ def build_red_team_report(
         "passed_verification_count": sum(
             1 for item in verification_docs if item["outcome"] == "passed"
         ),
-        "active_risk_acceptance_count": sum(
-            1 for item in risk_acceptance_docs if item["active_for_assessed_commit"]
+        "unexpired_risk_acceptance_count": sum(
+            1 for item in risk_acceptance_docs if item["unexpired_for_assessed_commit"]
         ),
         "release_decision_count": len(release_decision_docs),
-        "release_clearance": latest_release["outcome"] if latest_release else "not_evaluated",
-        "release_decision_commit_sha": latest_release["commit_sha"] if latest_release else None,
+        "latest_release_decision_outcome": latest_release["outcome"] if latest_release else "not_evaluated",
+        "latest_release_decision_commit_sha": latest_release["commit_sha"] if latest_release else None,
     }
     report = {
         "schema_version": 1,

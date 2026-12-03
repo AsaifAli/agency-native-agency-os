@@ -229,9 +229,9 @@ def test_technical_report_includes_remediation_retest_risk_and_release_history()
     assert report["remediations"][0]["remediation_commit_sha"] == "d" * 40
     assert report["verifications"][0]["outcome"] == "passed"
     assert report["verifications"][0]["evidence_references"] == [VERIFIED_REF]
-    assert report["risk_acceptances"][0]["active_for_assessed_commit"] is True
+    assert report["risk_acceptances"][0]["unexpired_for_assessed_commit"] is True
     assert report["release_decisions"][0]["outcome"] == "blocked"
-    assert report["summary"]["release_clearance"] == "blocked"
+    assert report["summary"]["latest_release_decision_outcome"] == "blocked"
     assert "alice@example.com" not in str(report)
     assert UNVERIFIED_REF not in str(report)
 
@@ -273,7 +273,7 @@ def test_executive_report_summarizes_remediation_and_release_without_details():
     assert report["summary"]["remediation_count"] == 1
     assert report["summary"]["verification_count"] == 1
     assert report["summary"]["passed_verification_count"] == 1
-    assert report["summary"]["release_clearance"] == "cleared"
+    assert report["summary"]["latest_release_decision_outcome"] == "cleared"
     assert "remediations" not in report
     assert "verifications" not in report
     assert "risk_acceptances" not in report
