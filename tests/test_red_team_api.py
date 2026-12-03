@@ -1791,7 +1791,8 @@ def test_orphan_candidate_review_is_founder_only_append_only_and_idempotent(red_
         params={"workspace_id": red_team_client.workspace_id},
         headers=_headers(),
     )
-    assert history.status_code == 405
+    assert history.status_code == 200, history.text
+    assert [item["id"] for item in history.json()] == [first.json()["id"]]
 
 
 def test_orphan_candidate_review_rejects_non_founder(red_team_client):
