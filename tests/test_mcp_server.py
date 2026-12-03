@@ -615,6 +615,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
         assert skill_entry["uri"] == "skill://agency-os/claude-runtime-engineering/SKILL.md"
         assert skill_entry["frontmatter"]["name"] == "claude-runtime-engineering"
         assert skill_entry["resources"][0]["digest"].startswith("sha256:")
+        assert skill_listed.json()["result"]["resultType"] == "complete"
 
         skill_detail = client.post(
             f"/mcp/{SESSION_ID}",
@@ -625,6 +626,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
         )
         assert skill_detail.status_code == 200
         assert skill_detail.json()["result"]["skill"]["uri"] == skill_entry["uri"]
+        assert skill_detail.json()["result"]["resultType"] == "complete"
 
         skill_content = client.post(
             f"/mcp/{SESSION_ID}",

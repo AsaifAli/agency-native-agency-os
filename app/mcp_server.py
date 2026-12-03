@@ -22,7 +22,6 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException
 from mcp import MCPError
-from mcp.server.skills import Skills as MCPSkills
 from mcp.server import Server, ServerRequestContext
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import (
@@ -35,13 +34,13 @@ from mcp.types import (
     Resource,
     ListToolsResult,
     PaginatedRequestParams,
+    RequestParams,
     TextContent,
     Tool,
     TextResourceContents,
 )
 from mcp.shared.skills import (
     GetSkillParams, GetSkillResult, ListSkillsParams, ListSkillsResult,
-    Skill as MCPSkill, SkillResource, skill_name_from_uri,
 )
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -61,6 +60,10 @@ from app.tool_gateway_routes import _agent_authorized_tool_data_classes
 from app.tool_registry import ToolSpec, get_tool, list_tools
 
 MCP_ALLOWED_TOOL_RISK_LEVELS = frozenset({"read_only", "write_draft"})
+
+class SkillsGetParams(RequestParams):
+    uri: str
+
 
 _SESSION_PATH_RE = re.compile(r"^/(?P<session_id>[0-9a-fA-F-]{36})/?$")
 @dataclass(frozen=True)
@@ -342,7 +345,7 @@ class SessionPathAuthMiddleware:
             _CURRENT_SESSION.reset(token)
 
 
-def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
+def _mcp_skill_snapshot(name: str) -> tuple[dict[str, Any], dict[str, bytes]]:
     """Build a digest-pinned SEP-2640 entry from one reviewed local skill folder."""
     reviewed = get_reviewed_skill(name)
     root = SKILLS_ROOT.resolve()
@@ -354,10 +357,10 @@ def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
         directory.relative_to(root)
     except ValueError as exc:
         raise ValueError("Skill path escapes the reviewed catalog") from exc
-    if not directory.is_dir() or directory.is_symlink():
+    if not directory.is_dir():
         raise ValueError("Reviewed skill directory is unavailable")
 
-    resources = []
+    resources: list[dict[str, Any]] = []
     file_bytes: dict[str, bytes] = {}
     total_size = 0
     for path in sorted(directory.rglob("*")):
@@ -370,23 +373,25 @@ def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
             relative = resolved.relative_to(directory)
         except ValueError as exc:
             raise ValueError("Skill resource escapes its directory") from exc
+        if relative.as_posix() != "SKILL.md":
+            raise ValueError("Supporting skill files must be explicitly admitted to the catalog")
         raw = resolved.read_bytes()
         total_size += len(raw)
         if len(file_bytes) >= 511 or total_size > 16 * 1024 * 1024:
             raise ValueError("Reviewed skill exceeds MCP publication limits")
         uri = f"skill://agency-os/{name}/{relative.as_posix()}"
-        resources.append(SkillResource(
-            uri=uri,
-            digest="sha256:" + hashlib.sha256(raw).hexdigest(),
-            size=len(raw),
-        ))
+        resources.append({
+            "uri": uri,
+            "digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
+            "size": len(raw),
+        })
         file_bytes[uri] = raw
 
     skill_uri = f"skill://agency-os/{name}/SKILL.md"
     if skill_uri not in file_bytes:
         raise ValueError("Reviewed skill SKILL.md is unavailable")
     content = file_bytes[skill_uri].decode("utf-8")
-    frontmatter_match = re.match(r"^---\s*\n(?P<header>.*?)\n---\s*\n", content, re.DOTALL)
+    frontmatter_match = re.match(r"^---\\s*\\n(?P<header>.*?)\\n---\\s*\\n", content, re.DOTALL)
     if frontmatter_match is None:
         raise ValueError("Reviewed skill frontmatter is invalid")
     frontmatter = yaml.safe_load(frontmatter_match.group("header"))
@@ -394,7 +399,7 @@ def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
         raise ValueError("Reviewed skill frontmatter is invalid")
     if frontmatter.get("name") != name or frontmatter.get("description") != reviewed["description"]:
         raise ValueError("Reviewed skill frontmatter does not match its catalog")
-    return MCPSkill(uri=skill_uri, frontmatter=frontmatter, resources=resources), file_bytes
+    return {"uri": skill_uri, "frontmatter": frontmatter, "resources": resources}, file_bytes
 
 
 def _skill_uri_name_and_path(uri: str) -> tuple[str, str]:
@@ -464,37 +469,48 @@ def create_mcp_gateway(config=settings, session_factory=SessionLocal):
 
     async def list_skills_handler(
         ctx: ServerRequestContext,
-        params: ListSkillsParams,
-    ) -> ListSkillsResult:
+        params: PaginatedRequestParams,
+    ) -> dict[str, Any]:
         context = _CURRENT_SESSION.get()
         if context is None:
-            return ListSkillsResult(skills=[], ttl_ms=0, cache_scope="private")
-        with session_factory() as db:
-            try:
-                skills = _session_skills(db, context)
-                return ListSkillsResult(skills=skills, ttl_ms=0, cache_scope="private")
-            except Exception:
-                db.rollback()
-                return ListSkillsResult(skills=[], ttl_ms=0, cache_scope="private")
+            skills = []
+        else:
+            with session_factory() as db:
+                try:
+                    skills = _session_skills(db, context)
+                except Exception:
+                    db.rollback()
+                    skills = []
+        return {
+            "resultType": "complete",
+            "skills": skills,
+            "ttlMs": 0,
+            "cacheScope": "private",
+        }
 
     async def get_skill_handler(
         ctx: ServerRequestContext,
-        params: GetSkillParams,
-    ) -> GetSkillResult:
+        params: SkillsGetParams,
+    ) -> dict[str, Any]:
         context = _CURRENT_SESSION.get()
         try:
-            name = skill_name_from_uri(params.uri)
+            name, relative = _skill_uri_name_and_path(params.uri)
         except ValueError as exc:
             raise MCPError(code=INVALID_PARAMS, message="Unknown skill") from exc
-        if context is None or name not in enabled_skill_names:
+        if relative != "SKILL.md" or context is None or name not in enabled_skill_names:
             raise MCPError(code=INVALID_PARAMS, message="Unknown skill")
         with session_factory() as db:
             try:
                 skills = _session_skills(db, context)
-                skill = next((item for item in skills if item.uri == params.uri), None)
+                skill = next((item for item in skills if item["uri"] == params.uri), None)
                 if skill is None:
                     raise MCPError(code=INVALID_PARAMS, message="Unknown skill")
-                return GetSkillResult(skill=skill, ttl_ms=0, cache_scope="private")
+                return {
+                    "resultType": "complete",
+                    "skill": skill,
+                    "ttlMs": 0,
+                    "cacheScope": "private",
+                }
             except MCPError:
                 db.rollback()
                 raise
@@ -514,12 +530,12 @@ def create_mcp_gateway(config=settings, session_factory=SessionLocal):
                 skills = _session_skills(db, context)
                 resources = []
                 for skill in skills:
-                    for item in skill.resources:
+                    for item in skill["resources"]:
                         resources.append(Resource(
-                            name=item.uri.rsplit("/", 1)[-1],
-                            uri=item.uri,
+                            name=item["uri"].rsplit("/", 1)[-1],
+                            uri=item["uri"],
                             mime_type="text/markdown",
-                            description=skill.frontmatter.get("description") if item.uri == skill.uri else None,
+                            description=skill["frontmatter"].get("description") if item["uri"] == skill["uri"] else None,
                         ))
                 return ListResourcesResult(resources=resources)
             except Exception:
@@ -540,7 +556,7 @@ def create_mcp_gateway(config=settings, session_factory=SessionLocal):
         with session_factory() as db:
             try:
                 skills = _session_skills(db, context)
-                skill = next((item for item in skills if item.uri.rsplit("/", 2)[-2] == name), None)
+                skill = next((item for item in skills if item["uri"].rsplit("/", 2)[-2] == name), None)
                 if skill is None:
                     raise MCPError(code=INVALID_PARAMS, message="Unknown skill resource")
                 _entry, files = _mcp_skill_snapshot(name)
@@ -654,9 +670,9 @@ def create_mcp_gateway(config=settings, session_factory=SessionLocal):
             list_skills=list_skills_handler,
             get_skill=get_skill_handler,
         )
-        for binding in skills_extension.methods():
-            server.add_request_handler(binding.method, binding.params_type, binding.handler)
-        server.extensions[skills_extension.identifier] = skills_extension.settings()
+        server.add_request_handler("skills/list", PaginatedRequestParams, list_skills_handler)
+        server.add_request_handler("skills/get", SkillsGetParams, get_skill_handler)
+        server.extensions["io.modelcontextprotocol/skills"] = {}
     transport_security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[parsed.hostname, f"{parsed.hostname}:*"],
