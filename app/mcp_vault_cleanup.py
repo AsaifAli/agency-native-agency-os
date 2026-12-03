@@ -28,7 +28,8 @@ def cleanup_pending_mcp_vault_credentials(
     completed = 0
     for _ in range(limit):
         with session_factory() as db:
-            if db.get_bind().dialect.name != "postgresql":
+            get_bind = getattr(db, "get_bind", None)
+            if get_bind is None or get_bind().dialect.name != "postgresql":
                 return completed
             row = db.execute(
                 text("""

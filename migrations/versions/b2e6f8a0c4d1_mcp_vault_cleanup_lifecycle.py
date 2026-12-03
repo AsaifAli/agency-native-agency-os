@@ -201,9 +201,66 @@ def upgrade() -> None:
               AND cap.invalidated_at IS NULL
               AND cap.expires_at > clock_timestamp();
             IF session_user <> 'agency_os_worker'
-               OR p_credential_id IS NULL OR p_provider_credential_id IS NULL
-               OR p_worker_id IS NULL
-               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}$' THEN
+               OR p_credential_id IS NULL OR length(p_credential_id) <> 36
+               OR p_provider_credential_id IS NULL
+               OR p_worker_id IS NULL OR length(p_worker_id) NOT BETWEEN 1 AND 160
+               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}
+            UPDATE public.machine_session_credentials AS cred
+               SET provider_cleanup_last_error_code = p_error_code,
+                   provider_cleanup_manual_review_at = CASE
+                     WHEN cred.provider_cleanup_attempts >= 8 THEN clock_timestamp()
+                     ELSE cred.provider_cleanup_manual_review_at END,
+                   provider_cleanup_next_attempt_at = CASE
+                     WHEN cred.provider_cleanup_attempts >= 8 THEN cred.provider_cleanup_next_attempt_at
+                     ELSE clock_timestamp() + make_interval(secs =>
+                       least(3600, (15 * power(2, least(cred.provider_cleanup_attempts - 1, 8)))::integer)
+                     ) END,
+                   provider_cleanup_lease_owner = NULL,
+                   provider_cleanup_lease_expires_at = NULL
+             WHERE cred.id = p_credential_id
+               AND cred.org_id = v_org AND cred.workspace_id = v_workspace
+               AND cred.revoked_at IS NOT NULL
+               AND cred.provider_credential_status = 'delete_pending'
+               AND cred.provider_credential_id = p_provider_credential_id
+               AND cred.provider_cleanup_lease_owner = p_worker_id
+               AND cred.provider_cleanup_lease_expires_at > clock_timestamp();
+            GET DIAGNOSTICS v_count = ROW_COUNT;
+            RETURN v_count = 1;
+        END
+        $function$
+    """)
+    for signature in (
+        "claim_mcp_vault_cleanup(text, integer, integer)",
+        "complete_mcp_vault_cleanup(text, text, text)",
+        "fail_mcp_vault_cleanup(text, text, text, text)",
+    ):
+        op.execute(f"ALTER FUNCTION agency_os_private.{signature} OWNER TO agency_os_migrator")
+        op.execute(f"REVOKE ALL ON FUNCTION agency_os_private.{signature} FROM PUBLIC, agency_os_app")
+        op.execute(f"GRANT EXECUTE ON FUNCTION agency_os_private.{signature} TO agency_os_worker")
+
+
+def downgrade() -> None:
+    if op.get_bind().dialect.name == "postgresql":
+        for signature in (
+            "claim_mcp_vault_cleanup(text, integer, integer)",
+            "complete_mcp_vault_cleanup(text, text, text)",
+            "fail_mcp_vault_cleanup(text, text, text, text)",
+        ):
+            op.execute(f"REVOKE ALL ON FUNCTION agency_os_private.{signature} FROM PUBLIC, agency_os_worker, agency_os_app")
+            op.execute(f"DROP FUNCTION IF EXISTS agency_os_private.{signature}")
+        op.execute("DROP INDEX IF EXISTS public.ix_mcp_provider_cleanup_due")
+    op.drop_constraint("ck_mcp_provider_cleanup_attempts", "machine_session_credentials", type_="check")
+    for column in (
+        "provider_cleanup_completed_at", "provider_cleanup_manual_review_at",
+        "provider_cleanup_last_error_code", "provider_cleanup_lease_expires_at",
+        "provider_cleanup_lease_owner", "provider_cleanup_next_attempt_at",
+        "provider_cleanup_attempts",
+    ):
+        op.drop_column("machine_session_credentials", column)
+
+               OR v_org IS NULL OR v_workspace IS NULL
+               OR NOT agency_os_private.worker_has_workspace_context(v_org, v_workspace) THEN
+                RETURN false;
             END IF;
             UPDATE public.machine_session_credentials AS cred
                SET provider_cleanup_last_error_code = p_error_code,

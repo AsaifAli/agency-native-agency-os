@@ -27,9 +27,10 @@ def test_worker_scope_rpc_is_bound_to_live_workspace_and_attempt_capabilities():
     assert "GRANT SELECT" not in source
 
 
-def test_worker_scope_rpc_is_the_single_migration_head():
+def test_worker_scope_rpc_is_merged_into_the_single_migration_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("n7p9r1t3v5x7")
 
     assert revision.down_revision == "m5n7p9q1r3t5"
-    assert script.get_heads() == ["n7p9r1t3v5x7"]
+    assert "n7p9r1t3v5x7" in script.get_revision("c3e7a9b1d5f2").down_revision
+    assert script.get_heads() == ["c3e7a9b1d5f2"]
