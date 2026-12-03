@@ -880,6 +880,7 @@ def attach_external_run_id(
     if attempt.external_run_id and attempt.external_run_id != external_run_id:
         raise InvalidExecutionState("Attempt is already linked to another provider run")
 
+    attempt_was_already_linked = attempt.external_run_id == external_run_id
     attempt.external_run_id = external_run_id
 
     # Keep the OS-owned spend reservation correlated with the provider session
@@ -887,6 +888,7 @@ def attach_external_run_id(
     # may have no reservation of its own; in that case the original session's
     # reservation remains linked to the earlier attempt.
     spend_reservation = None
+    reservation_was_already_linked = False
     if attempt.runtime == "claude_managed_agents":
         spend_reservation = (
             db.query(ProviderSpendReservation)
@@ -908,10 +910,14 @@ def attach_external_run_id(
                 raise InvalidExecutionState(
                     "Spend reservation is already linked to another provider session"
                 )
+            reservation_was_already_linked = (
+                spend_reservation.provider_session_id == external_run_id
+            )
             spend_reservation.provider_session_id = external_run_id
             spend_reservation.updated_at = datetime.now(timezone.utc)
 
-    record_event(
+    if not attempt_was_already_linked:
+        record_event(
         db,
         execution.org_id,
         None,
@@ -925,7 +931,7 @@ def attach_external_run_id(
             "external_run_id": external_run_id,
         },
     )
-    if spend_reservation is not None:
+    if spend_reservation is not None and not reservation_was_already_linked:
         record_event(
             db,
             execution.org_id,
