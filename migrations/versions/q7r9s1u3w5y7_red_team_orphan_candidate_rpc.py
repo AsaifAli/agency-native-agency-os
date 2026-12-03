@@ -61,7 +61,7 @@ def upgrade() -> None:
             -- The evidence index stores canonical base64url version tokens,
             -- while provider inventory returns the raw immutable provider ID.
             encoded_version_token := rtrim(translate(
-                replace(encode(convert_to(p_object_version_token, 'UTF8'), 'base64'), E'\\n', ''),
+                replace(encode(convert_to(p_object_version_token, 'UTF8'), 'base64'), chr(10), ''),
                 '+/', '-_'
             ), '=');
 
