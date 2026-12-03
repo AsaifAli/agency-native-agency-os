@@ -399,7 +399,7 @@ class RedTeamEvidenceObject(Base):
             name="fk_red_team_evidence_attempt_scope",
         ),
         CheckConstraint(
-            "status IN ('verified','unverified','missing','delete_pending','deleted','orphaned','reconciling')",
+            "status IN ('verified','unverified','missing','delete_pending','deleted','orphaned')",
             name="ck_red_team_evidence_status",
         ),
         CheckConstraint("length(artifact_id) = 36", name="ck_red_team_evidence_artifact_id_length"),
@@ -416,7 +416,6 @@ class RedTeamEvidenceObject(Base):
             "retention_until IS NULL OR retention_until > created_at",
             name="ck_red_team_evidence_retention_after_creation",
         ),
-        CheckConstraint("reconcile_attempts >= 0", name="ck_red_team_evidence_reconcile_attempts"),
         Index(
             "ix_red_team_evidence_scope_status_retention",
             "org_id", "workspace_id", "status", "retention_until",
@@ -424,10 +423,6 @@ class RedTeamEvidenceObject(Base):
         Index(
             "ix_red_team_evidence_assessment_attempt",
             "org_id", "workspace_id", "assessment_id", "attempt_id",
-        ),
-        Index(
-            "ix_red_team_evidence_reconcile_lease",
-            "org_id", "workspace_id", "status", "reconcile_lease_expires_at",
         ),
     )
 
@@ -452,10 +447,5 @@ class RedTeamEvidenceObject(Base):
     last_verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    reconcile_lease_owner: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    reconcile_lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    reconcile_attempts: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False,
-    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
