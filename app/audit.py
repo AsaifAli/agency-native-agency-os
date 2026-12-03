@@ -23,7 +23,7 @@ def record_event(
         else (
             {
                 "provider_event_id", "provider_session_id", "session_thread_id",
-                "workflow_run_id", "phase_id", "os_agent_id", "os_agent_version_id",
+                "workflow_run_id", "phase_id", "outcome_id", "os_agent_id", "os_agent_version_id",
             }
             if event_type == "execution.provider_orchestration_event"
             else frozenset()

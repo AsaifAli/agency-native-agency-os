@@ -131,3 +131,8 @@ Skills require the sandbox `read` capability to load their filesystem-based inst
 
 
 Provider Skill version identifiers are treated as opaque, pinned strings (for example, numeric version labels or provider-generated IDs). The OS does not assume the provider's identifier format is permanent; it validates only a bounded safe character set and persists the exact returned value.
+
+
+## Native Outcomes
+
+Executions may include an explicit `provider_outcome` contract (description, text rubric and 1–3 maximum iterations). The API accepts it only for public/synthetic Claude Managed Agents executions, applies the Data Protection Gateway before persistence, and includes it in execution idempotency. The session starts with `user.define_outcome`; the adapter persists only outcome IDs, iteration numbers and terminal verdicts, never grader explanations. Execution success requires the native verdict `satisfied` and a normal `end_turn`; exhausted/failed/interrupted or non-normal terminal outcomes require founder review. A satisfied provider outcome is an evaluation signal only: it does not automatically accept a client deliverable or create an OS ProjectOutcome measurement.

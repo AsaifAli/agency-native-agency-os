@@ -1431,6 +1431,24 @@ class ManagedAgentsRuntime(AgentRuntime):
                         session_agent["version"] = provider_version
                     else:
                         session_agent = {"type": "agent", "id": session_agent, "version": provider_version}
+                if request.provider_outcome is not None:
+                    outcome_description = (
+                        "Target outcome: " + request.provider_outcome["description"]
+                        + "\n\nTask and role context:\n" + self._task_prompt(request)
+                    )
+                    if len(outcome_description) > 12000:
+                        raise RuntimeNotConfiguredError("Provider outcome description exceeds the safe session limit.")
+                    initial_events = [{
+                        "type": "user.define_outcome",
+                        "description": outcome_description,
+                        "rubric": {"type": "text", "content": request.provider_outcome["rubric"]},
+                        "max_iterations": request.provider_outcome["max_iterations"],
+                    }]
+                else:
+                    initial_events = [{
+                        "type": "user.message",
+                        "content": [{"type": "text", "text": self._task_prompt(request)}],
+                    }]
                 body = {
                     # The Agent may expose only exact custom tools from the OS registry.
                     "agent": session_agent,
@@ -1457,22 +1475,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                             if request.execution_id else {}
                         ),
                     },
-                    "initial_events": (
-                        [{
-                            "type": "user.define_outcome",
-                            "description": (
-                                "Target outcome: " + request.provider_outcome["description"]
-                                + "\\n\\nTask and role context:\\n" + self._task_prompt(request)
-                            ),
-                            "rubric": {"type": "text", "content": request.provider_outcome["rubric"]},
-                            "max_iterations": request.provider_outcome["max_iterations"],
-                        }]
-                        if request.provider_outcome is not None
-                        else [{
-                            "type": "user.message",
-                            "content": [{"type": "text", "text": self._task_prompt(request)}],
-                        }]
-                    ),
+                    "initial_events": initial_events,
                 }
                 # Reserve the configured per-session maximum before any billable
                 # provider create request. The callback must commit its OS-owned
@@ -1799,10 +1802,10 @@ class ManagedAgentsRuntime(AgentRuntime):
                         self.sleep(self.config.claude_managed_poll_interval_seconds)
                         continue
                     if stop_type in {"requires_action", "budget_reached", "refusal", "retries_exhausted"}:
-                        if request.provider_outcome is not None and self._latest_outcome_result(events) != "satisfied":
+                        if request.provider_outcome is not None:
                             cleanup_mcp("MCP_OUTCOME_INCOMPLETE")
                             raise RuntimeManualReviewRequired(
-                                "Claude's native outcome did not reach a satisfied verdict before the session stopped."
+                                "Claude's native outcome did not reach normal end-turn completion."
                             )
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))

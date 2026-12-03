@@ -2496,3 +2496,86 @@ def test_skill_agent_override_keeps_read_tool_when_native_research_is_enabled():
     assert override["tools"][0] == runtime._skills_read_toolset()
     assert override["tools"][1]["type"] == "agent_toolset_20260401"
     assert {item["name"] for item in override["tools"][1]["configs"]} == {"web_search", "web_fetch"}
+
+
+
+def test_native_outcome_event_starts_session_and_requires_satisfied_verdict():
+    posted = []
+    persisted = []
+    outcome = {
+        "description": "Produce a verified synthetic research brief.",
+        "rubric": "# Acceptance rubric\n- Every claim has a source.\n- Unknowns are stated.",
+        "max_iterations": 2,
+    }
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            posted.append(json.loads(req.content))
+            return httpx.Response(200, json={"id": "sesn_outcome"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_outcome":
+            return httpx.Response(200, json={"id": "sesn_outcome", "status": "idle", "usage": {}})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_outcome/events":
+            return httpx.Response(200, json={"data": [
+                {"id": "sevt_define", "type": "user.define_outcome", "outcome_id": "outc_123"},
+                {"id": "sevt_eval", "type": "span.outcome_evaluation_end",
+                 "outcome_id": "outc_123", "iteration": 1, "result": "satisfied"},
+                {"id": "sevt_message", "type": "agent.message",
+                 "content": [{"type": "text", "text": "The research brief meets the rubric."}]},
+                {"id": "sevt_idle", "type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        sleep=lambda _seconds: None,
+    )
+    result = runtime.start(request(
+        provider_outcome=outcome,
+        persist_provider_event=persisted.append,
+    ))
+    assert result.status == "succeeded"
+    initial = posted[0]["initial_events"][0]
+    assert initial["type"] == "user.define_outcome"
+    assert initial["max_iterations"] == 2
+    assert "Target outcome: Produce a verified synthetic research brief." in initial["description"]
+    assert initial["rubric"]["content"] == outcome["rubric"]
+    assert [event["outcome_result"] for event in persisted if event["outcome_result"]] == ["satisfied"]
+
+
+def test_native_outcome_max_iterations_requires_manual_review():
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_outcome"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_outcome":
+            return httpx.Response(200, json={"id": "sesn_outcome", "status": "idle", "usage": {}})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_outcome/events":
+            return httpx.Response(200, json={"data": [
+                {"id": "sevt_define", "type": "user.define_outcome", "outcome_id": "outc_123"},
+                {"id": "sevt_eval", "type": "span.outcome_evaluation_end",
+                 "outcome_id": "outc_123", "iteration": 2, "result": "max_iterations_reached"},
+                {"id": "sevt_idle", "type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        sleep=lambda _seconds: None,
+    )
+    with pytest.raises(RuntimeManualReviewRequired, match="did not reach a satisfied verdict"):
+        runtime.start(request(
+            provider_outcome={
+                "description": "Produce a verified synthetic research brief.",
+                "rubric": "# Acceptance rubric\n- Cite all claims.",
+                "max_iterations": 2,
+            },
+            persist_provider_event=lambda _snapshot: None,
+        ))
