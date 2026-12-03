@@ -1888,7 +1888,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         if mcp_state is not None:
                             cleanup_mcp("MCP_SESSION_CREATE_MALFORMED")
                         raise RuntimeManualReviewRequired(
-                            "Claude Managed Agents may have created a session without "
+                            "Claude Managed Agents returned a malformed session creation response or unusable ID; "
                             "returning a usable ID; exact provider reconciliation did not "
                             "find one unique session."
                         )
