@@ -221,3 +221,35 @@ def test_postgres_artifact_repository_uses_exact_event_attempt_for_delete_comple
         "sha256": "b" * 64, "byte_size": 256,
     }
     assert db.commits == 1
+
+
+def test_artifact_outbox_handler_uses_scoped_context_and_exact_completion_repository(monkeypatch):
+    import app.artifact_worker as worker_module
+
+    message = _message()
+    context = object()
+    db = _CompletionDB()
+    processed = []
+    storage = object()
+    scanner = object()
+
+    monkeypatch.setattr(
+        worker_module, "load_artifact_operation_context",
+        lambda supplied_db, supplied_message: context
+        if supplied_db is db and supplied_message is message else None,
+    )
+    monkeypatch.setattr(
+        worker_module, "process_artifact_operation",
+        lambda supplied_context, **kwargs: processed.append(
+            (supplied_context, kwargs["storage"], kwargs["scanner"],
+             isinstance(kwargs["repository"], worker_module.PostgresArtifactLifecycleRepository))
+        ),
+    )
+
+    handler = worker_module.create_artifact_operation_handler(
+        session_factory=lambda: db, storage=storage, scanner=scanner,
+    )
+    handler(message)
+
+    assert db.commits == 1
+    assert processed == [(context, storage, scanner, True)]
