@@ -1,5 +1,8 @@
-"""Enforce workspace integrity for durable Red Team orphan candidates."""
+"""Verify the orphan candidate workspace foreign key remains installed.
 
+The constraint is created with the candidate table in p6q8r0t2v4x6. This
+forward guard intentionally does not recreate or replace the constraint.
+"""
 from alembic import op
 
 
@@ -10,14 +13,22 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.create_foreign_key(
-        "fk_red_team_evidence_orphan_workspace_scope",
-        "red_team_evidence_orphan_candidates",
-        "workspaces",
-        ["org_id", "workspace_id"],
-        ["org_id", "id"],
-        ondelete="RESTRICT",
-    )
+    if op.get_bind().dialect.name != "postgresql":
+        return
+    op.execute("""
+        DO $block$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conname = 'fk_red_team_evidence_orphan_workspace_scope'
+                  AND conrelid = 'public.red_team_evidence_orphan_candidates'::regclass
+            ) THEN
+                RAISE EXCEPTION 'orphan candidate workspace scope constraint is missing';
+            END IF;
+        END
+        $block$
+    """)
 
 
 def downgrade() -> None:
