@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -18,6 +18,7 @@ from app.execution_controls import (
     ExecutionNotFound,
     InvalidExecutionState,
     request_execution_cancel,
+    persist_execution_workflow_stop_event,
 )
 
 
@@ -231,7 +232,7 @@ def test_persist_workflow_stop_event_requires_active_worker_lease_and_control_re
         worker_id="workflow-stop-worker",
         status=ExecutionAttemptStatus.running,
         external_run_id="sesn_workflow_stop",
-        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(minutes=2),
+        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=2),
         heartbeat_at=datetime.now(timezone.utc),
     )
     ctx["db"].add(attempt)
@@ -261,7 +262,7 @@ def test_persist_workflow_stop_event_rejects_without_active_control_request(cont
         worker_id="workflow-stop-worker",
         status=ExecutionAttemptStatus.running,
         external_run_id="sesn_workflow_stop",
-        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + __import__("datetime").timedelta(minutes=2),
+        lease_expires_at=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=2),
         heartbeat_at=datetime.now(timezone.utc),
     )
     ctx["db"].add(attempt)
