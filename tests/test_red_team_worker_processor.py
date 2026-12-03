@@ -635,6 +635,8 @@ def test_processor_does_not_claim_when_runner_signing_is_unconfigured(monkeypatc
     monkeypatch.setattr(red_team_processor.settings, "red_team_runner_id", "")
     monkeypatch.setattr(red_team_processor.settings, "red_team_runner_key_id", "")
     monkeypatch.setattr(red_team_processor.settings, "red_team_runner_private_key_b64", None)
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_image_digest", "")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_toolchain_digest", "")
     monkeypatch.setattr(red_team_processor.settings, "red_team_trusted_runner_keys_json", "{}")
     claim = Mock(side_effect=AssertionError("unsigned attempt must not be claimed"))
     monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
