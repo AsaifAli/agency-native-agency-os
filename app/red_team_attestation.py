@@ -27,6 +27,7 @@ _REQUIRED_FIELDS = frozenset({
     "target_asset_ref", "commit_sha", "environment", "data_class",
     "pack_version", "outcome", "passed", "evidence_references",
     "execution_started_at", "execution_finished_at",
+    "runner_image_digest", "toolchain_digest",
 })
 
 _EXPECTED_CONTEXT_FIELDS = frozenset({
@@ -36,6 +37,7 @@ _EXPECTED_CONTEXT_FIELDS = frozenset({
     "evidence_references",
 })
 _COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_SHA256_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SCENARIO_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,119}$")
 
 
@@ -103,49 +105,31 @@ def trusted_runner_keys_from_json(raw: str | None) -> dict[str, dict[str, str]]:
                 not isinstance(key_id, str) or not key_id
                 or len(key_id) > 64
                 or not isinstance(entry, dict)
-                or set(entry) != {"runner_id", "public_key_b64"}
+                or set(entry) != {
+                    "runner_id", "public_key_b64",
+                    "runner_image_digest", "toolchain_digest",
+                }
                 or not isinstance(entry["runner_id"], str)
                 or not entry["runner_id"] or len(entry["runner_id"]) > 128
             ):
                 return {}
             _decode_key(entry["public_key_b64"], 32)
+            if (
+                not isinstance(entry["runner_image_digest"], str)
+                or not _SHA256_DIGEST.fullmatch(entry["runner_image_digest"])
+                or not isinstance(entry["toolchain_digest"], str)
+                or not _SHA256_DIGEST.fullmatch(entry["toolchain_digest"])
+            ):
+                return {}
             trusted[key_id] = {
                 "runner_id": entry["runner_id"],
                 "public_key_b64": entry["public_key_b64"],
+                "runner_image_digest": entry["runner_image_digest"],
+                "toolchain_digest": entry["toolchain_digest"],
             }
         return trusted
     except (TypeError, ValueError, json.JSONDecodeError):
         return {}
-
-
-def validate_runner_signing_configuration(
-    *,
-    runner_id: str | None,
-    key_id: str | None,
-    private_key_b64: str | None,
-    trusted_runner_keys_json: str | None,
-) -> bool:
-    """Validate worker signing identity against the independently configured public registry.
-
-    Returns False when signing is entirely disabled. Partial or mismatched
-    configuration raises before the worker can claim any assessment attempt.
-    """
-    values = (runner_id, key_id, private_key_b64)
-    if not any(values):
-        return False
-    if not all(values):
-        raise ValueError("Red Team runner signing configuration is incomplete")
-    trusted = trusted_runner_keys_from_json(trusted_runner_keys_json)
-    entry = trusted.get(key_id)
-    if not isinstance(entry, dict) or entry.get("runner_id") != runner_id:
-        raise ValueError("Red Team signing identity is not present in the trusted public-key registry")
-    private_bytes = _decode_key(private_key_b64, 32)
-    private_key = Ed25519PrivateKey.from_private_bytes(private_bytes)
-    public_bytes = private_key.public_key().public_bytes_raw()
-    trusted_public_bytes = _decode_key(entry["public_key_b64"], 32)
-    if public_bytes != trusted_public_bytes:
-        raise ValueError("Red Team signing private key does not match the trusted public key")
-    return True
 
 
 def red_team_attempt_attestation_context(assessment, attempt) -> dict:
@@ -221,6 +205,19 @@ def verify_runner_attestation(
             return False
         if payload["runner_id"] != trusted.get("runner_id"):
             return False
+        image_digest = payload.get("runner_image_digest")
+        toolchain_digest = payload.get("toolchain_digest")
+        if (
+            not isinstance(image_digest, str)
+            or not _SHA256_DIGEST.fullmatch(image_digest)
+            or not isinstance(toolchain_digest, str)
+            or not _SHA256_DIGEST.fullmatch(toolchain_digest)
+            or not isinstance(trusted.get("runner_image_digest"), str)
+            or not isinstance(trusted.get("toolchain_digest"), str)
+            or not hmac.compare_digest(image_digest, trusted["runner_image_digest"])
+            or not hmac.compare_digest(toolchain_digest, trusted["toolchain_digest"])
+        ):
+            return False
         for field, expected in expected_context.items():
             if payload.get(field) != expected:
                 return False
@@ -280,6 +277,8 @@ def validate_runner_signing_configuration(
     key_id: str | None,
     private_key_b64: str | None,
     trusted_runner_keys_json: str | None,
+    runner_image_digest: str | None = None,
+    toolchain_digest: str | None = None,
 ) -> bool:
     """Preflight worker signing material against the API's public trust registry.
 
@@ -287,7 +286,10 @@ def validate_runner_signing_configuration(
     Partial, malformed, untrusted or mismatched configuration fails before an
     assessment attempt is claimed or evidence is written.
     """
-    values = (runner_id, key_id, private_key_b64)
+    values = (
+        runner_id, key_id, private_key_b64,
+        runner_image_digest, toolchain_digest,
+    )
     configured = tuple(value is not None and value != "" for value in values)
     if not any(configured):
         return False
@@ -306,6 +308,18 @@ def validate_runner_signing_configuration(
     if not isinstance(entry, Mapping) or entry.get("runner_id") != runner_id:
         raise ValueError("Red Team runner signing identity is not trusted by the API")
 
+    if (
+        not isinstance(runner_image_digest, str)
+        or not _SHA256_DIGEST.fullmatch(runner_image_digest)
+        or not isinstance(toolchain_digest, str)
+        or not _SHA256_DIGEST.fullmatch(toolchain_digest)
+    ):
+        raise ValueError("Red Team runner image and toolchain digests must be sha256 pins")
+    if (
+        not hmac.compare_digest(runner_image_digest, entry["runner_image_digest"])
+        or not hmac.compare_digest(toolchain_digest, entry["toolchain_digest"])
+    ):
+        raise ValueError("Red Team runner image or toolchain digest does not match the trusted registry")
     private_key = Ed25519PrivateKey.from_private_bytes(
         _decode_key(private_key_b64, 32)
     )
