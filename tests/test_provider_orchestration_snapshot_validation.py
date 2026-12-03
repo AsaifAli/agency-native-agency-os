@@ -58,6 +58,18 @@ def test_provider_orchestration_snapshot_rejects_invalid_fields(field, value):
         )
 
 
+def test_provider_orchestration_snapshot_allows_valid_thread_reference_on_workflow_event():
+    snapshot = valid_snapshot()
+    snapshot.update({
+        "provider_event_type": "workflow_run.created",
+        "status": "created",
+        "workflow_run_id": "wrun_123",
+    })
+    assert validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id="sesn_parent",
+    ) == snapshot
+
+
 def test_provider_orchestration_snapshot_requires_paired_os_agent_identity():
     snapshot = valid_snapshot()
     snapshot["os_agent_version_id"] = None
