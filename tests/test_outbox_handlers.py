@@ -46,3 +46,31 @@ def test_internal_alert_lifecycle_sink_is_registered_without_external_delivery()
     from app.outbox_handlers import OUTBOX_HANDLERS
 
     assert OUTBOX_HANDLERS["operations.alert.lifecycle"] is consume_internal_operational_alert_event
+
+
+def test_artifact_outbox_handlers_remain_unregistered_without_private_storage():
+    from app.outbox_handlers import build_outbox_handlers
+
+    handlers = build_outbox_handlers(
+        artifact_session_factory=lambda: None,
+        artifact_storage=None,
+        artifact_scanner=None,
+    )
+
+    assert "artifact.store.requested" not in handlers
+    assert "artifact.scan.requested" not in handlers
+    assert "artifact.delete.requested" not in handlers
+
+
+def test_artifact_outbox_handlers_register_only_with_explicit_private_storage():
+    from app.outbox_handlers import build_outbox_handlers
+
+    storage = object()
+    handlers = build_outbox_handlers(
+        artifact_session_factory=lambda: None,
+        artifact_storage=storage,
+        artifact_scanner=None,
+    )
+
+    assert handlers["artifact.store.requested"] is handlers["artifact.scan.requested"]
+    assert handlers["artifact.scan.requested"] is handlers["artifact.delete.requested"]
