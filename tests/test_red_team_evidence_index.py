@@ -25,3 +25,20 @@ def test_red_team_evidence_index_has_fail_closed_lifecycle_and_retention_metadat
     assert "deleted" in str(status_check.sqltext)
     assert table.columns["retention_until"].nullable is True
     assert table.columns["legal_hold"].nullable is False
+
+
+def test_evidence_index_migration_backfills_canonical_refs_and_installs_completion_trigger():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "g8h0j2l4n6p8_red_team_evidence_index.py"
+    ).read_text()
+    assert "INSERT INTO public.red_team_evidence_objects" in migration
+    assert "attempt.status IN ('passed', 'failed')" in migration
+    assert "ON CONFLICT (org_id, workspace_id, reference) DO NOTHING" in migration
+    assert "CREATE TRIGGER red_team_evidence_object_index" in migration
+    assert "AFTER INSERT OR UPDATE OF evidence_references, status" in migration
+    assert "SET row_security = off" in migration
+    assert "OWNER TO agency_os_migrator" in migration
