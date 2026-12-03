@@ -224,7 +224,7 @@ def test_persist_workflow_stop_event_requires_active_worker_lease_and_control_re
     ctx = control_context
     execution = ctx["db"].get(Execution, ctx["execution_id"])
     execution.status = ExecutionStatus.running
-    execution.request_metadata = {"control_request": {"action": "cancel"}}
+    execution.request_metadata = {"control_request": {"action": "cancel", "interrupt_event_id": "sevt_interrupt_1"}}
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,
@@ -254,7 +254,7 @@ def test_persist_workflow_stop_event_rejects_without_active_control_request(cont
     ctx = control_context
     execution = ctx["db"].get(Execution, ctx["execution_id"])
     execution.status = ExecutionStatus.running
-    execution.request_metadata = {}
+    execution.request_metadata = {"control_request": {"action": "cancel"}}
     attempt = ExecutionAttempt(
         execution_id=execution.id,
         attempt_number=1,
@@ -268,7 +268,7 @@ def test_persist_workflow_stop_event_rejects_without_active_control_request(cont
     ctx["db"].add(attempt)
     ctx["db"].commit()
 
-    with pytest.raises(InvalidExecutionState, match="No active provider interruption"):
+    with pytest.raises(InvalidExecutionState, match="persisted provider interruption"):
         persist_execution_workflow_stop_event(
             ctx["db"],
             execution_id=execution.id,

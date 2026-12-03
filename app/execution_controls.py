@@ -426,8 +426,12 @@ def persist_execution_workflow_stop_event(
     )
     metadata = dict(execution.request_metadata or {})
     request = dict(metadata.get("control_request") or {})
-    if request.get("action") not in {"pause", "cancel"}:
-        raise InvalidExecutionState("No active provider interruption request exists")
+    if (
+        request.get("action") not in {"pause", "cancel"}
+        or not isinstance(request.get("interrupt_event_id"), str)
+        or not request.get("interrupt_event_id")
+    ):
+        raise InvalidExecutionState("Workflow stop requires a persisted provider interruption request")
     existing = request.get("workflow_stop_event_id")
     if existing and existing != provider_event_id:
         raise InvalidExecutionState("A different workflow-stop event is already persisted")
