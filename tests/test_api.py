@@ -990,25 +990,74 @@ def _grant_test_founder_authority():
         db.close()
 
 
-def test_provider_spend_policy_requires_explicit_founder_authority():
+def test_provider_spend_reads_are_workspace_scoped_but_policy_writes_require_founder():
     db = SessionLocal()
     try:
-        user = db.query(User).filter_by(email="owner@test.local").one()
+        owner = db.query(User).filter_by(email="owner@test.local").one()
         org = db.query(Organization).filter_by(name="Test Org").one()
-        grant = db.query(FounderAuthority).filter_by(
-            org_id=org.id, user_id=user.id,
-        ).one_or_none()
-        if grant is not None:
-            grant.active = False
-            db.commit()
+        viewer = User(
+            email=f"spend-reader-{uuid.uuid4().hex}@test.local",
+            display_name="Spend Read-Only Viewer",
+        )
+        org_owner = User(
+            email=f"spend-org-owner-{uuid.uuid4().hex}@test.local",
+            display_name="Organization Owner Without Founder Grant",
+        )
+        db.add_all([viewer, org_owner])
+        db.flush()
+        db.add_all([
+            Membership(org_id=org.id, user_id=viewer.id, role=Role.viewer),
+            Membership(org_id=org.id, user_id=org_owner.id, role=Role.owner),
+            WorkspaceGrant(
+                org_id=org.id, workspace_id="ws-test", user_id=viewer.id,
+                granted_by=owner.id,
+            ),
+            WorkspaceGrant(
+                org_id=org.id, workspace_id="ws-test", user_id=org_owner.id,
+                granted_by=owner.id,
+            ),
+        ])
+        db.commit()
+        viewer_email = viewer.email
+        org_owner_email = org_owner.email
     finally:
         db.close()
     client = TestClient(app)
     org_id = _org_id()
     path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy"
-    headers = {"Authorization": "Bearer dev:owner@test.local"}
-    denied = client.get(path, headers=headers)
-    assert denied.status_code == 403
+    summary_path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/summary"
+    headers = {"Authorization": f"Bearer dev:{viewer_email}"}
+
+    # Workspace members can inspect policy and aggregate spend, but cannot
+    # mutate founder-controlled budget or emergency-stop settings.
+    policy_read = client.get(path, headers=headers)
+    assert policy_read.status_code == 200, policy_read.text
+    summary_read = client.get(summary_path, headers=headers)
+    assert summary_read.status_code == 200, summary_read.text
+    denied_write = client.patch(path, headers=headers, json={
+        "expected_version": 0,
+        "enabled": False,
+        "limit_minor": None,
+        "dispatch_enabled": False,
+    })
+    assert denied_write.status_code == 403
+
+    # Organization ownership is not a substitute for explicit Founder Authority.
+    org_owner_write = client.patch(path, headers={
+        "Authorization": f"Bearer dev:{org_owner_email}",
+    }, json={
+        "expected_version": 0,
+        "enabled": False,
+        "limit_minor": None,
+        "dispatch_enabled": False,
+    })
+    assert org_owner_write.status_code == 403
+
+    cross_workspace = client.get(
+        f"/v1/orgs/{org_id}/workspaces/not-granted/provider-spend/summary",
+        headers=headers,
+    )
+    assert cross_workspace.status_code == 404
 
     unauthenticated = client.get(path)
     assert unauthenticated.status_code == 401

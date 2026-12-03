@@ -41,9 +41,19 @@ class ProviderSpendPolicyUpdate(BaseModel):
         return self
 
 
-def _authorize(org_id: str, workspace_id: str, principal: Principal, db: Session) -> None:
+def _authorize_workspace_read(
+    org_id: str, workspace_id: str, principal: Principal, db: Session,
+) -> None:
+    """Authorize aggregate spend visibility for an active workspace member."""
     require_membership(org_id, principal, db)
     require_workspace_access(org_id, workspace_id, principal, db)
+
+
+def _authorize_founder_write(
+    org_id: str, workspace_id: str, principal: Principal, db: Session,
+) -> None:
+    """Require explicit founder authority for spend policy mutations."""
+    _authorize_workspace_read(org_id, workspace_id, principal, db)
     require_founder_authority(db, org_id, principal.user.id)
 
 
@@ -90,7 +100,7 @@ def get_provider_spend_policy(
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
-    _authorize(org_id, workspace_id, principal, db)
+    _authorize_workspace_read(org_id, workspace_id, principal, db)
     return _serialize_policy(_get_policy(db, org_id, workspace_id))
 
 
@@ -102,7 +112,7 @@ def update_provider_spend_policy(
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
-    _authorize(org_id, workspace_id, principal, db)
+    _authorize_founder_write(org_id, workspace_id, principal, db)
     lock_provider_spend_policy_scope(
         db, org_id=org_id, workspace_id=workspace_id, provider=_PROVIDER,
     )
@@ -189,7 +199,7 @@ def get_provider_spend_summary(
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ):
-    _authorize(org_id, workspace_id, principal, db)
+    _authorize_workspace_read(org_id, workspace_id, principal, db)
     now = datetime.now(timezone.utc)
     period_start, period_end = _utc_month_bounds(now)
     policy = _get_policy(db, org_id, workspace_id)

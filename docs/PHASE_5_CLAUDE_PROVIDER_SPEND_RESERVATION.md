@@ -133,6 +133,7 @@ The Phase 5 runtime implementation is present on main:
 
 - Tenant-scoped USD-cent policy, period account, reservation and append-only ledger models/migrations.
 - Founder-authorized, version-checked policy mutation and audit; the monthly cap is disabled by default and no amount is invented.
+- Policy and aggregate spend GET endpoints are available to authorized workspace members; only explicit Founder Authority may change the policy or emergency dispatch stop.
 - A separate founder-controlled dispatch stop for new Claude sessions.
 - Worker-owned reservation committed before the Managed Agents create call; provider calls are not made when reservation or policy authorization fails.
 - Attempt/session correlation, resume reuse, idempotent reservation and definitive-rejection release.

@@ -102,6 +102,7 @@ Architecture remains a modular monolith: Next.js/React Founder Console, Python F
 - The cap remains disabled by default; no monthly amount is invented. Existing INR workforce capability budgets and project/commercial budgets remain separate.
 - Settlement uses validated provider-reported list cost. Cumulative session snapshots replace the prior settled amount rather than being added together; each authoritative observation remains in the append-only ledger. Duplicate and stale observations are idempotently ignored.
 - Founder Console /budgets exposes workspace policy, monthly reserved/settled/unknown totals, remaining cap and policy audit history.
+- Policy and aggregate spend reads require an active workspace grant; only explicit Founder Authority can mutate the cap or emergency dispatch stop. API regression tests cover viewer read access, organization-owner write denial and cross-workspace denial.
 - Security foundations include scoped foreign keys, explicit tenant RLS inventory, founder-only policy write policies, least-privilege worker grants and append-only ledger enforcement.
 - **Verification:** 184 focused provider-spend, Managed Agents runtime, worker-service and worker-runner tests passed. The founder-run full PostgreSQL Compose suite passed 1,549 tests; GitHub Actions run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610) passed 1,549 backend/PostgreSQL tests plus frontend typecheck/build and migration/runtime checks on `90ec7e9`. Live provider, staging and production readiness are not claimed.
 
