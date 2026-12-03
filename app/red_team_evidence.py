@@ -96,7 +96,7 @@ def inspect_red_team_evidence_index_record(
         )
         if scope_digest != expected_scope_digest:
             raise ValueError("evidence scope digest mismatch")
-        if str(uuid.UUID(artifact_id)) != artifact_id:
+        if not isinstance(artifact_id, str) or str(uuid.UUID(artifact_id)) != artifact_id:
             raise ValueError("artifact identifier is not canonical")
         object_version = _decode_object_version(version_token)
         if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
