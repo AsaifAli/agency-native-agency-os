@@ -2736,7 +2736,11 @@ def test_workflow_stop_message_reconciles_persisted_event_against_provider_histo
     }}
     runtime = ManagedAgentsRuntime(config())
     with pytest.raises(RuntimeManualReviewRequired, match="missing from provider history"):
-        runtime._ensure_workflow_runs_stop(None, "sesn_test", request_obj, [], "running")
+        runtime._ensure_workflow_runs_stop(
+            None, "sesn_test", request_obj,
+            [{"id": "sevt_interrupt_1", "type": "user.interrupt", "processed_at": "2026-12-03T10:00:00Z"}],
+            "running",
+        )
 
 
 def test_workflow_stop_message_refuses_if_os_persistence_callback_is_missing():
