@@ -172,6 +172,14 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
 
     red_team_processed = Mock(return_value=0)
     monkeypatch.setattr(runner, "_run_red_team_attempts", red_team_processed)
+    evidence_storage = object()
+    evidence_reconciliation = Mock(return_value={
+        "checked": 2, "verified": 2, "missing": 0, "unverified": 0,
+    })
+    monkeypatch.setattr(
+        runner, "reconcile_red_team_evidence_in_scoped_workspace",
+        evidence_reconciliation,
+    )
 
     stop_event = StopAfterWait()
     processor = Mock(return_value=None)
@@ -186,6 +194,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         maintenance_interval_seconds=15,
         maintenance_batch_size=10,
         clock=lambda: 100.0,
+        red_team_evidence_storage=evidence_storage,
     )
 
     promote.assert_called_once()
@@ -196,6 +205,10 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         "worker_id": "test-worker", "batch_size": 10,
     }
     assert red_team_processed.call_args.args[0] is not None
+    evidence_reconciliation.assert_called_once()
+    assert evidence_reconciliation.call_args.kwargs["storage"] is evidence_storage
+    assert evidence_reconciliation.call_args.kwargs["limit"] == 10
+    assert evidence_reconciliation.call_args.kwargs["scoped_session_factory"] is not None
     processor.assert_called_once_with(
         worker_id="test-worker",
         lease_seconds=60,
