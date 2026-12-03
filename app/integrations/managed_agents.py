@@ -38,7 +38,7 @@ from app.tool_registry import get_tool_by_provider_name, managed_agent_custom_to
 
 
 _NATIVE_RESEARCH_DOMAIN_RE = re.compile(
-    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 )
 
 
@@ -454,21 +454,21 @@ class ManagedAgentsRuntime(AgentRuntime):
         if mcp_url is not None:
             mcp_servers = [{"type": "url", "name": "agency_os", "url": mcp_url}]
             mcp_toolset = {
-            "type": "mcp_toolset",
-            "mcp_server_name": "agency_os",
-            "default_config": {
-                "enabled": False,
-                "permission_policy": {"type": "always_allow"},
-            },
-            "configs": [
-                {
-                    "name": key,
-                    "enabled": True,
+                "type": "mcp_toolset",
+                "mcp_server_name": "agency_os",
+                "default_config": {
+                    "enabled": False,
                     "permission_policy": {"type": "always_allow"},
-                }
-                for key in configured_keys
-            ],
-        }
+                },
+                "configs": [
+                    {
+                        "name": key,
+                        "enabled": True,
+                        "permission_policy": {"type": "always_allow"},
+                    }
+                    for key in configured_keys
+                ],
+            }
             tools.append(mcp_toolset)
         if request is not None:
             native_toolset = self._native_research_toolset(request)
