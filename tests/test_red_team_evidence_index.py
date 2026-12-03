@@ -282,3 +282,18 @@ def test_inventory_cursor_rpcs_require_worker_capability_and_advance_atomically(
     assert "GRANT INSERT" not in migration
     assert "GRANT UPDATE" not in migration
     assert "GRANT DELETE" not in migration
+
+
+def test_inventory_cursor_load_rpc_casts_varchar_columns_to_declared_text_types():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "t1u3w5y7a9c1_red_team_inventory_cursor_type_fix.py"
+    ).read_text()
+    assert 'revision = "t1u3w5y7a9c1"' in migration
+    assert 'down_revision = "s9t1v3x5z7b9"' in migration
+    assert "scan.key_marker::text" in migration
+    assert "scan.version_marker::text" in migration
+    assert "scan.status::text" in migration
