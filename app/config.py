@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     red_team_evidence_s3_region: str = "us-east-1"
     red_team_evidence_s3_endpoint_url: str = ""
     red_team_evidence_s3_access_key_id: str | None = None
-    red_team_evidence_s3_secret_access_key: str | None = None
+    red_team_evidence_s3_secret_access_key: str | None = Field(default=None, repr=False)
     red_team_evidence_s3_prefix: str = "red-team-evidence"
     red_team_evidence_s3_force_path_style: bool = False
 
@@ -70,12 +70,12 @@ class Settings(BaseSettings):
     # registry; trusted worker adapters receive the private key from a secret store.
     red_team_runner_id: str = ""
     red_team_runner_key_id: str = ""
-    red_team_runner_private_key_b64: str | None = None
+    red_team_runner_private_key_b64: str | None = Field(default=None, repr=False)
     red_team_trusted_runner_keys_json: str = "{}"
 
     # Separate Ed25519 key for signed Red Team reports; never reuse runner keys.
     red_team_report_signing_key_id: str = ""
-    red_team_report_signing_private_key_b64: str | None = None
+    red_team_report_signing_private_key_b64: str | None = Field(default=None, repr=False)
 
     outbox_lease_seconds: int = Field(default=120, ge=15, le=3600)
     outbox_base_retry_seconds: int = Field(default=15, ge=1, le=3600)

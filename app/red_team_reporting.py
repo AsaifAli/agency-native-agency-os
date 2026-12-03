@@ -5,6 +5,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Literal, Mapping, Sequence
 
@@ -187,7 +188,7 @@ def _decode_key(value: str, expected_length: int) -> bytes:
 
 def sign_red_team_report(report: dict, *, key_id: str, private_key_b64: str) -> dict:
     """Sign canonical report bytes; the runner attestation key is never reused."""
-    if not isinstance(key_id, str) or not key_id.strip() or len(key_id) > 64:
+    if not isinstance(key_id, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", key_id) is None:
         raise ValueError("report signing key ID is invalid")
     canonical = _canonical_report(report)
     private_key = Ed25519PrivateKey.from_private_bytes(_decode_key(private_key_b64, 32))
@@ -210,7 +211,8 @@ def verify_signed_red_team_report(
         }:
             return False
         if (
-            not isinstance(trusted_key_id, str) or not trusted_key_id.strip()
+            not isinstance(trusted_key_id, str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", trusted_key_id) is None
             or envelope["key_id"] != trusted_key_id
         ):
             return False
