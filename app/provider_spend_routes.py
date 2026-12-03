@@ -27,10 +27,12 @@ class ProviderSpendPolicyUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    expected_version: int = Field(ge=0)
-    enabled: bool
-    limit_minor: int | None = Field(default=None, gt=0)
-    dispatch_enabled: bool
+    expected_version: int = Field(ge=0, le=2_147_483_647, strict=True)
+    enabled: bool = Field(strict=True)
+    limit_minor: int | None = Field(
+        default=None, gt=0, le=9_223_372_036_854_775_807, strict=True,
+    )
+    dispatch_enabled: bool = Field(strict=True)
 
     @model_validator(mode="after")
     def validate_cap(self):
