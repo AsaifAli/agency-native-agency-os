@@ -203,7 +203,7 @@ def upgrade() -> None:
             IF session_user <> 'agency_os_worker'
                OR p_credential_id IS NULL OR p_provider_credential_id IS NULL
                OR p_worker_id IS NULL
-               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}
+               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}$' THEN
             END IF;
             UPDATE public.machine_session_credentials AS cred
                SET provider_cleanup_last_error_code = p_error_code,
