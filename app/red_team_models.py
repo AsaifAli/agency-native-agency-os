@@ -519,7 +519,7 @@ class RedTeamEvidenceInventoryScan(Base):
             "status IN ('ready','scanning','complete','failed')",
             name="ck_red_team_evidence_inventory_scan_status",
         ),
-        CheckConstraint("offset >= 0", name="ck_red_team_evidence_inventory_scan_offset"),
+        CheckConstraint("next_offset >= 0", name="ck_red_team_evidence_inventory_scan_offset"),
         CheckConstraint("page_count >= 0", name="ck_red_team_evidence_inventory_scan_page_count"),
         CheckConstraint("version_count >= 0", name="ck_red_team_evidence_inventory_scan_version_count"),
         Index(
@@ -533,7 +533,7 @@ class RedTeamEvidenceInventoryScan(Base):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
     key_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     version_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
     page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     version_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
