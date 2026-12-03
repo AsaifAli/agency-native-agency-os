@@ -4,6 +4,7 @@ from app.artifact_storage import InMemoryPrivateObjectStorage
 from app.red_team_evidence import (
     inspect_red_team_evidence_index_record,
     write_red_team_evidence,
+    red_team_evidence_scope_sha256,
 )
 
 
@@ -33,6 +34,11 @@ def _stored_evidence(storage):
         "attempt_id": ATTEMPT_ID,
         "scenario_id": "synthetic.workspace-isolation",
         "data_class": "synthetic",
+        "scope_sha256": red_team_evidence_scope_sha256(
+            org_id=ORG_ID, workspace_id=WORKSPACE_ID,
+            assessment_id=ASSESSMENT_ID, attempt_id=ATTEMPT_ID,
+            scenario_id="synthetic.workspace-isolation", data_class="synthetic",
+        ),
         "artifact_id": receipt.artifact_id,
         "object_version_token": reference_parts[3],
         "sha256": receipt.sha256,
