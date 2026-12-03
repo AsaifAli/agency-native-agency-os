@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from app.worker.processor import validate_provider_orchestration_snapshot
+from app.managed_agent_orchestration import validate_provider_orchestration_snapshot
 
 
 def valid_snapshot():
