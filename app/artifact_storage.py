@@ -7,7 +7,6 @@ provider adapter and private bucket are configured.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import re
 import threading
@@ -251,10 +250,7 @@ class S3PrivateObjectStorage:
             return False
         error = response.get("Error") or {}
         metadata = response.get("ResponseMetadata") or {}
-        return (
-            error.get("Code") in {"NoSuchKey", "NoSuchVersion", "NotFound", "404"}
-            or metadata.get("HTTPStatusCode") == 404
-        )
+        return error.get("Code") in {"NoSuchKey", "NoSuchVersion", "NotFound", "404"}
 
     @staticmethod
     def _require_version(value: object) -> str:

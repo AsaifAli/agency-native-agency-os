@@ -116,3 +116,19 @@ def test_s3_adapter_rejects_unversioned_write_receipt():
             content=content, sha256=hashlib.sha256(content).hexdigest(),
             byte_size=len(content),
         )
+
+
+
+def test_s3_bucket_not_found_is_not_misreported_as_missing_evidence():
+    class MissingBucket(FakeS3):
+        def head_object(self, **kwargs):
+            error = FakeS3Error("NoSuchBucket")
+            error.response["ResponseMetadata"]["HTTPStatusCode"] = 404
+            raise error
+
+    storage = S3PrivateObjectStorage(client=MissingBucket(), bucket="agency-evidence")
+    with pytest.raises(ObjectStorageError, match="metadata could not be read"):
+        storage.head_private(
+            org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+            object_version="version-1",
+        )
