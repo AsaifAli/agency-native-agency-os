@@ -96,6 +96,15 @@ def test_main_fails_closed_when_provider_factory_is_not_configured(monkeypatch):
             "signature_algorithm": "test-ed25519",
             "unexpected": "value",
         },
+        {
+            "signer": object(),
+            "verifier": object(),
+            "key_registry": object(),
+            "store": object(),
+            "signing_key_id": "key-1",
+            "signature_algorithm": "test-ed25519",
+            "worker_options": {"worker_id": "attacker-controlled"},
+        },
     ],
 )
 def test_main_rejects_incomplete_or_unexpected_provider_factory_contract(
