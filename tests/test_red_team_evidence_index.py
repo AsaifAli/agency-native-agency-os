@@ -77,3 +77,16 @@ def test_evidence_reconciliation_records_audit_and_never_grants_direct_table_wri
     assert "REVOKE ALL ON FUNCTION" in migration
     assert "TO agency_os_worker" in migration
     assert "GRANT UPDATE ON TABLE public.red_team_evidence_objects" not in migration
+
+
+def test_evidence_index_trigger_handles_status_only_terminal_transitions():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "i0j2l4n6p8q0_red_team_evidence_trigger_jsonb_guard.py"
+    ).read_text()
+    assert "OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb" in migration
+    assert "AND OLD.status = NEW.status THEN" in migration
+    assert "ON CONFLICT (org_id, workspace_id, reference) DO NOTHING" in migration

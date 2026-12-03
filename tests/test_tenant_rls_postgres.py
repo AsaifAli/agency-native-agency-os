@@ -15,7 +15,7 @@ from app.private_ops_models import KnowledgeItem
 from app.private_ops_models import LearningCandidate
 from app.red_team_models import (
     RedTeamAssessment, RedTeamScenarioAttempt, RedTeamFinding,
-    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision,
+    RedTeamFindingRiskAcceptance, RedTeamReleaseDecision, RedTeamEvidenceObject,
 )
 
 ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
@@ -1092,11 +1092,15 @@ def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
                 )
                 db.add(assessment)
                 db.flush()
+                artifact_id = str(uuid.uuid4())
+                evidence_reference = (
+                    f"evidence://{artifact_id}/dmVyc2lvbi0x/" + "a" * 64 + "/16"
+                )
                 attempt = RedTeamScenarioAttempt(
                     org_id=org.id, workspace_id=workspace.id, assessment_id=assessment.id,
                     scenario_id="scenario-a", attempt_number=1, status="failed",
                     result={"outcome": "failed", "passed": False},
-                    evidence_references=["evidence://rls-test"], started_at=now, finished_at=now,
+                    evidence_references=[evidence_reference], started_at=now, finished_at=now,
                 )
                 db.add(attempt)
                 db.flush()
@@ -1105,7 +1109,7 @@ def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
                     scenario_attempt_id=attempt.id, finding_key=f"finding-{label}",
                     title="Synthetic high finding", description="RLS fixture finding",
                     severity="high", confidence="high", status="confirmed",
-                    evidence_references=["evidence://rls-test"], remediation_guidance="Fix safely",
+                    evidence_references=[evidence_reference], remediation_guidance="Fix safely",
                 )
                 risk_approval = Approval(
                     org_id=org.id, workspace_id=workspace.id,
@@ -1150,6 +1154,7 @@ def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
                     "decision_id": decision.id,
                     "finding_id": finding.id,
                     "assessment_id": assessment.id,
+                    "attempt_id": attempt.id,
                     "project_id": project.id,
                     "risk_approval_id": risk_approval.id,
                     "mismatched_actor_approval_id": mismatched_actor_approval.id,
@@ -1160,6 +1165,7 @@ def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
             set_rls_context(db, user_id=user.id)
             assert {row.id for row in db.query(RedTeamFindingRiskAcceptance).all()} == {rows["a"]["acceptance_id"]}
             assert {row.id for row in db.query(RedTeamReleaseDecision).all()} == {rows["a"]["decision_id"]}
+            assert {row.attempt_id for row in db.query(RedTeamEvidenceObject).all()} == {rows["a"]["attempt_id"]}
             # A valid workspace grant does not let the authenticated actor write
             # records attributed to another user.
             db.add(RedTeamFindingRiskAcceptance(
@@ -1192,6 +1198,7 @@ def test_red_team_governance_tables_enforce_workspace_and_actor_rls():
                 db.query(RedTeamReleaseDecision).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.query(RedTeamFindingRiskAcceptance).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.query(RedTeamFinding).filter_by(org_id=org.id).delete(synchronize_session=False)
+                db.execute(text("DELETE FROM public.red_team_evidence_objects WHERE org_id = :org_id"), {"org_id": org.id})
                 db.query(RedTeamScenarioAttempt).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.query(RedTeamAssessment).filter_by(org_id=org.id).delete(synchronize_session=False)
                 db.query(Approval).filter_by(org_id=org.id).delete(synchronize_session=False)

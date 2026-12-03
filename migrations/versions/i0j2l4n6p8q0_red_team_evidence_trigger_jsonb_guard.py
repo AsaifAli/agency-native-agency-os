@@ -36,7 +36,8 @@ def upgrade() -> None:
             END IF;
 
             IF TG_OP = 'UPDATE' THEN
-                IF OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb THEN
+                IF OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb
+                   AND OLD.status = NEW.status THEN
                     RETURN NEW;
                 END IF;
             END IF;
@@ -80,7 +81,8 @@ def upgrade() -> None:
                     parts[1], parts[2], parts[3], parts[4]::integer,
                     evidence_reference, 'verified', false, clock_timestamp(),
                     NULL, NULL, clock_timestamp(), clock_timestamp()
-                );
+                )
+                ON CONFLICT (org_id, workspace_id, reference) DO NOTHING;
             END LOOP;
             RETURN NEW;
         END
