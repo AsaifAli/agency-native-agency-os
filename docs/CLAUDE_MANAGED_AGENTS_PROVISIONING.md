@@ -16,7 +16,7 @@ The provider Agent ID and version returned by the script must be recorded in a *
 - Skills must be pinned and pass the reviewed OS catalog digest check. The only built-in tool added for Skills is the read-only Skills reader.
 - Multiagent requires a resolved, version-pinned predefined roster; inline agents are rejected.
 - Updates first retrieve the provider Agent and include its current version for optimistic concurrency.
-- A private local journal is atomically written with mode 0600 before provider writes. Ambiguous outcomes enter manual review and are never retried automatically.
+- A private local journal is atomically written with mode 0600 before provider writes. A separate mode-0600 process lock serializes invocations because the provider create endpoint has no idempotency key. An unchanged manifest is reported as unchanged only after a provider GET confirms the recorded Agent ID/version is still active. Ambiguous outcomes enter manual review and are never retried automatically.
 
 ## Manifest
 

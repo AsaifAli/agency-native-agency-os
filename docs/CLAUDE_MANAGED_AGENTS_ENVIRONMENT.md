@@ -38,6 +38,6 @@ ANTHROPIC_API_KEY=... python -m scripts.provision_claude_environment \
   --apply
 ```
 
-The private journal defaults to `~/.config/agency-os/claude-environments.json` and is atomically stored with mode 0600. Ambiguous provider writes enter manual review and are not retried. The script deliberately does not update or delete environments: use a new key and create a new restricted environment for policy changes, review it, then explicitly move the OS configuration to the new ID. Existing sessions may retain prior sandbox limits until they end.
+The private journal defaults to `~/.config/agency-os/claude-environments.json` and is atomically stored with mode 0600. A separate mode-0600 process lock serializes creates. An unchanged manifest is reported as unchanged only after a provider GET confirms the Environment is active and its exact restricted networking policy has not drifted. Ambiguous provider writes enter manual review and are not retried. The script deliberately does not update or delete environments: use a new key and create a new restricted environment for policy changes, review it, then explicitly move the OS configuration to the new ID. Existing sessions may retain prior sandbox limits until they end.
 
 Managed Agents is beta and is not eligible for ZDR or HIPAA BAA. Use public/synthetic data only unless a separate approved runtime and data-handling review establishes eligibility.
