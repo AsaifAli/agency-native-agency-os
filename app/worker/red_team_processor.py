@@ -196,6 +196,10 @@ def process_one_red_team_attempt(
     """
     if cancel_event is not None and cancel_event.is_set():
         return False
+    # No Red Team execution is enabled in production until a separate,
+    # isolated sandbox broker and reviewed client-target adapters are deployed.
+    if settings.app_env.lower() == "production":
+        return False
     trusted_runners = scenario_runners if scenario_runners is not None else SCENARIO_RUNNERS
     # Do not lease or finalize work until a reviewed scenario runner and
     # evidence writer are registered. Leaving attempts queued is safer than
