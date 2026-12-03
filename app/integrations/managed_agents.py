@@ -1093,8 +1093,13 @@ class ManagedAgentsRuntime(AgentRuntime):
                     raise RuntimeManualReviewRequired("Claude returned a child thread without a valid ID.")
                 if thread.get("parent_thread_id") is None or thread.get("archived_at") is not None:
                     continue
-                # Workflow threads are owned and archived by the provider.
-                if thread.get("workflow_run_id") is not None:
+                # Workflow and advisor threads are owned by the provider.
+                thread_agent = thread.get("agent")
+                if (
+                    thread.get("workflow_run_id") is not None
+                    or isinstance(thread_agent, dict)
+                    and (thread_agent.get("type") == "advisor" or thread_agent.get("name") == "anthropic.advisor")
+                ):
                     continue
                 status = thread.get("status")
                 if status in {"terminated"}:
