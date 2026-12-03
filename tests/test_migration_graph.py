@@ -497,6 +497,18 @@ def test_red_team_runner_attestation_migration_follows_final_schema_merge():
     assert _is_ancestor(script, "c4e6a8b0d2f4", "h9i1k3m5n7p2")
     assert script.get_heads() == ["d4f6a8c0e2b4"]
 
+
+def test_artifact_scan_evidence_migration_follows_artifact_metadata_table():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revision = script.get_revision("z9d4f6a8b0c2")
+    assert set(_revision_parents(revision)) == {
+        "z8b2d4f6a1c3", "f0a1b2c3d4e5",
+    }
+    assert _is_ancestor(script, "f0a1b2c3d4e5", "z9d4f6a8b0c2")
+
+
 def test_red_team_evidence_index_follows_runner_attestation_migration():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
