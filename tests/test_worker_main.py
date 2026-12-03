@@ -19,6 +19,7 @@ def test_main_handles_shutdown_signal_and_disposes_engine(monkeypatch):
         signal_registration,
     )
     monkeypatch.setattr(worker_main, "run_worker", run_worker)
+    monkeypatch.setattr(worker_main, "build_red_team_evidence_storage", lambda settings: None)
     monkeypatch.setattr(worker_main.worker_engine, "dispose", dispose)
     monkeypatch.setattr(
         worker_main.socket,
@@ -31,8 +32,9 @@ def test_main_handles_shutdown_signal_and_disposes_engine(monkeypatch):
         lambda: type("UUID", (), {"hex": "test-id"})(),
     )
 
-    def stop_worker(stop_event, worker_id):
+    def stop_worker(stop_event, worker_id, red_team_evidence_storage):
         assert worker_id == "test-host:test-id"
+        assert red_team_evidence_storage is None
         term_handler = next(
             args[1]
             for args, kwargs in signal_registration.call_args_list
@@ -52,6 +54,7 @@ def test_main_handles_shutdown_signal_and_disposes_engine(monkeypatch):
 
 def test_main_disposes_engine_when_worker_fails(monkeypatch):
     monkeypatch.setattr(worker_main.signal, "signal", Mock())
+    monkeypatch.setattr(worker_main, "build_red_team_evidence_storage", lambda settings: None)
     monkeypatch.setattr(
         worker_main,
         "run_worker",

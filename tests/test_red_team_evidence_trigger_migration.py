@@ -49,3 +49,19 @@ def test_all_evidence_index_migrations_avoid_postgres_regex_repeat_limit():
     ):
         source = (base / name).read_text()
         assert "[A-Za-z0-9_-]{1,342}" not in source
+
+
+
+def test_scenario_id_repair_migration_adds_and_backfills_existing_evidence_rows():
+    migration_path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/l4m6n8p0q2s4_red_team_evidence_scenario_column_repair.py"
+    )
+    source = migration_path.read_text()
+
+    assert "ADD COLUMN IF NOT EXISTS scenario_id" in source
+    assert "UPDATE public.red_team_evidence_objects AS evidence" in source
+    assert "FROM public.red_team_scenario_attempts AS attempt" in source
+    assert "SET scenario_id = attempt.scenario_id" in source
+    assert "ALTER COLUMN scenario_id SET NOT NULL" in source
+    assert "ck_red_team_evidence_scenario_id_length" in source
