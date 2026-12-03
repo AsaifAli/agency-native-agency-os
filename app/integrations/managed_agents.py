@@ -208,8 +208,8 @@ class ManagedAgentsRuntime(AgentRuntime):
     def archive_vault_credential(self, vault_id: str, provider_credential_id: str) -> None:
         """Archive and independently verify one exact persisted Vault credential ID.
 
-        This method is intentionally independent of execution/session callbacks so
-        the workspace-scoped maintenance worker can recover interrupted cleanup.
+        This method is independent of execution callbacks so the workspace-scoped
+        maintenance worker can recover interrupted cleanup without broad listing.
         """
         if (
             not isinstance(vault_id, str)
@@ -219,28 +219,28 @@ class ManagedAgentsRuntime(AgentRuntime):
         ):
             raise RuntimeManualReviewRequired("Persisted Vault credential references are invalid.")
 
+        path = f"/v1/vaults/{vault_id}/credentials/{provider_credential_id}"
         with self.client_factory() as client:
-            credentials = self._list_mcp_vault_credentials(client, vault_id)
-            matches = [
-                item for item in credentials
-                if item.get("id") == provider_credential_id
-            ]
-            if len(matches) != 1:
+            credential = self._request(client, "GET", path)
+            if (
+                not isinstance(credential, dict)
+                or credential.get("id") != provider_credential_id
+            ):
                 raise RuntimeManualReviewRequired(
-                    "The exact persisted Vault credential could not be uniquely verified."
+                    "Anthropic Vault did not return the exact persisted credential."
                 )
-            if matches[0].get("archived_at") is None:
+            if credential.get("archived_at") is None:
                 self._archive_mcp_vault_credential(
                     client, vault_id, provider_credential_id,
                 )
-                # A successful POST is not proof of archival. Re-read provider
-                # state and persist completion only after archived_at is present.
-                credentials = self._list_mcp_vault_credentials(client, vault_id)
-                matches = [
-                    item for item in credentials
-                    if item.get("id") == provider_credential_id
-                ]
-            if len(matches) != 1 or matches[0].get("archived_at") is None:
+                # A successful POST is not proof of archival. Re-read the exact
+                # provider resource and require archived_at before OS completion.
+                credential = self._request(client, "GET", path)
+            if (
+                not isinstance(credential, dict)
+                or credential.get("id") != provider_credential_id
+                or credential.get("archived_at") is None
+            ):
                 raise RuntimeManualReviewRequired(
                     "Anthropic Vault did not confirm archival of the exact credential."
                 )
