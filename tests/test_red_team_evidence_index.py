@@ -267,6 +267,8 @@ def test_inventory_cursor_rpcs_require_worker_capability_and_advance_atomically(
     assert "FOR UPDATE" in migration
     assert "p_expected_key_marker" in migration
     assert "p_expected_version_marker" in migration
+    assert "scan.next_offset" in migration
+    assert "scan.offset" not in migration
     assert "red_team.evidence.inventory_page_committed" in migration
     assert "REVOKE ALL ON FUNCTION" in migration
     assert "GRANT EXECUTE ON FUNCTION" in migration
