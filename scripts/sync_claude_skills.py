@@ -79,12 +79,15 @@ def _provider_write(
     name: str,
     archive: bytes,
 ) -> dict[str, Any]:
-    response = client.request(
-        method,
-        path,
-        data={"display_name": name},
-        files={"files[]": (f"{name}.zip", archive, "application/zip")},
-    )
+    try:
+        response = client.request(
+            method,
+            path,
+            **({"data": {"display_name": name}} if path == "/v1/skills" else {}),
+            files={"files[]": (f"{name}.zip", archive, "application/zip")},
+        )
+    except httpx.HTTPError as exc:
+        raise SkillSyncError("Anthropic Skills API transport outcome is ambiguous; reconcile provider state.") from exc
     if response.status_code < 200 or response.status_code >= 300:
         raise SkillSyncError(f"Anthropic Skills API returned HTTP {response.status_code}.")
     try:
