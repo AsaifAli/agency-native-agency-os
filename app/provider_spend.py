@@ -87,6 +87,7 @@ def reserve_claude_provider_session(
         not isinstance(amount_minor, int)
         or isinstance(amount_minor, bool)
         or amount_minor <= 0
+        or amount_minor > 9_223_372_036_854_775_807
     ):
         raise ProviderSpendReservationError(
             "Reservation amount must be a positive integer number of USD cents"
