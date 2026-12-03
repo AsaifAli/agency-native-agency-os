@@ -151,3 +151,43 @@ def test_provider_orchestration_accepts_timezone_aware_iso8601_timestamp():
     assert validate_provider_orchestration_snapshot(
         snapshot, expected_session_id="sesn_parent",
     ) == snapshot
+
+
+def test_provider_orchestration_accepts_valid_phase_event():
+    snapshot = valid_snapshot()
+    snapshot.update({
+        "provider_event_type": "workflow_run.phase_started",
+        "status": "phase_started",
+        "workflow_run_id": "wrun_123",
+        "phase_id": "phase_1",
+    })
+    assert validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id="sesn_parent",
+    ) == snapshot
+
+
+def test_provider_orchestration_accepts_terminal_workflow_result():
+    snapshot = valid_snapshot()
+    snapshot.update({
+        "provider_event_type": "workflow_run.status_ended",
+        "status": "ended",
+        "workflow_run_id": "wrun_123",
+        "workflow_result_type": "completed",
+    })
+    assert validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id="sesn_parent",
+    ) == snapshot
+
+
+def test_provider_orchestration_accepts_outcome_attribution_only_on_outcome_events():
+    snapshot = valid_snapshot()
+    snapshot.update({
+        "provider_event_type": "span.outcome_evaluation_end",
+        "status": "ended",
+        "outcome_id": "outcome_123",
+        "outcome_result": "satisfied",
+        "outcome_iteration": 2,
+    })
+    assert validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id="sesn_parent",
+    ) == snapshot
