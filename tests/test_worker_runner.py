@@ -216,9 +216,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     assert red_team_processed.call_args.args[0] is not None
     evidence_reconciliation.assert_called_once()
     orphan_inventory.assert_called_once_with(
-        scoped_session_factory=runner.scoped_worker_workspace_session_factory(
-            capability, session_factory=session_factory,
-        ),
+        scoped_session_factory=session_factory,
         storage=evidence_storage,
         org_id="org-1",
         workspace_id="workspace-1",
