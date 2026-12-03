@@ -61,13 +61,15 @@ def _expected_object_key(context) -> str:
 
 
 def _validate_context(context, *, operation: str) -> tuple[str, str, int]:
+    legal_hold = getattr(context, "legal_hold", None)
     if (
         getattr(context, "operation", None) != operation
         or getattr(context, "artifact_status", None)
         != {"scan": "scanning", "delete": "deleting"}[operation]
-        or getattr(context, "legal_hold", None) is not False
+        or not isinstance(legal_hold, bool)
+        or (operation == "delete" and legal_hold)
     ):
-        if operation == "delete" and getattr(context, "legal_hold", None) is True:
+        if operation == "delete" and legal_hold is True:
             raise ArtifactProcessingError("artifact is protected by legal hold")
         raise ArtifactProcessingError("artifact operation context is stale or invalid")
 
