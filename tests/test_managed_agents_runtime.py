@@ -1235,6 +1235,83 @@ def test_managed_agents_cleans_up_mcp_credential_when_spend_reservation_is_denie
     assert archived == [(os_credential_id, "vcrd_spend_denied")]
 
 
+def test_managed_agents_cleans_up_mcp_credential_when_rejection_cannot_release_hold():
+    calls, revoked, archived = [], [], []
+    os_session_id = "a1b2c3d4-e5f6-4789-9012-1234567890ab"
+    os_credential_id = "b1b2c3d4-e5f6-4789-9012-1234567890ab"
+    mcp_url = (
+        "https://mcp.example.test/v1/integrations/claude/mcp/sessions/"
+        f"{os_session_id}"
+    )
+    metadata = {
+        "agency_os_execution_id": "exec-test",
+        "agency_os_session_id": os_session_id,
+        "agency_os_mcp_server_url": mcp_url,
+    }
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "GET" and req.url.path == "/v1/environments/env_test":
+            return httpx.Response(200, json={
+                "id": "env_test", "archived_at": None,
+                "config": {"type": "cloud", "networking": {
+                    "type": "limited", "allow_mcp_servers": False,
+                    "allowed_hosts": ["mcp.example.test"],
+                }},
+            })
+        if req.method == "POST" and req.url.path == "/v1/vaults/vlt_test/credentials":
+            return httpx.Response(200, json={
+                "id": "vcrd_release_unavailable", "archived_at": None,
+                "auth": {"type": "static_bearer", "mcp_server_url": mcp_url},
+                "metadata": metadata,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(400, json={
+                "type": "error", "error": {"type": "invalid_request_error"},
+            })
+        if (
+            req.method == "POST"
+            and req.url.path == "/v1/vaults/vlt_test/credentials/vcrd_release_unavailable/archive"
+        ):
+            return httpx.Response(200, json={
+                "id": "vcrd_release_unavailable",
+                "archived_at": "2026-12-03T00:00:00Z",
+            })
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        _mcp_config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(handler),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    req = _mcp_request(
+        release_provider_session=None,
+        revoke_mcp_session_credential=lambda credential_id, reason: revoked.append(
+            (credential_id, reason)
+        ),
+        mark_mcp_provider_credential_archived=lambda credential_id, provider_id: archived.append(
+            (credential_id, provider_id)
+        ),
+    )
+
+    with pytest.raises(RuntimeManualReviewRequired, match="reservation could not be released"):
+        runtime.start(req)
+
+    assert revoked == [(
+        os_credential_id, "MCP_SESSION_CREATE_REJECTED_RELEASE_UNAVAILABLE",
+    )]
+    assert archived == [(os_credential_id, "vcrd_release_unavailable")]
+    assert calls.count(("POST", "/v1/sessions")) == 1
+
+
 def test_managed_agents_reconciles_ambiguous_vault_create_without_duplicate_post():
     calls = []
     mcp_url = "https://mcp.example.test/v1/integrations/claude/mcp/sessions/a1b2c3d4-e5f6-4789-9012-1234567890ab"
