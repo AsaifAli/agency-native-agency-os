@@ -349,10 +349,20 @@ def process_one_execution(
         provider_agent_roster = {}
         if execution.runtime == "claude_managed_agents" and agent_version and (agent_version.runtime_config or {}).get("multiagent"):
             from app.managed_agent_orchestration import resolve_provider_multiagent
-            provider_multiagent, provider_agent_roster = resolve_provider_multiagent(
-                db, org_id=execution.org_id, workspace_id=execution.workspace_id,
-                parent_agent_id=execution.agent_id, runtime_config=agent_version.runtime_config or {},
-            )
+            try:
+                provider_multiagent, provider_agent_roster = resolve_provider_multiagent(
+                    db, org_id=execution.org_id, workspace_id=execution.workspace_id,
+                    parent_agent_id=execution.agent_id, runtime_config=agent_version.runtime_config or {},
+                )
+            except ValueError:
+                fail_execution(
+                    db, execution_id=execution.id, attempt_id=attempt_id,
+                    worker_id=worker_id, error_code="CLAUDE_AGENT_ROSTER_INVALID",
+                    error_message="The pinned Claude specialist roster is unavailable or ineligible.",
+                    retryable=False,
+                )
+                db.commit()
+                return execution_id
 
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
@@ -442,10 +452,13 @@ def process_one_execution(
                 attempt = callback_db.query(ExecutionAttempt).filter_by(
                     id=attempt_id, execution_id=execution_id, worker_id=worker_id,
                 ).with_for_update().one_or_none()
+                lease_expires_at = attempt.lease_expires_at if attempt is not None else None
+                if lease_expires_at is not None and lease_expires_at.tzinfo is None:
+                    lease_expires_at = lease_expires_at.replace(tzinfo=timezone.utc)
                 if (
                     attempt is None or getattr(attempt.status, "value", attempt.status) != "running"
-                    or attempt.lease_expires_at is None
-                    or attempt.lease_expires_at <= datetime.now(timezone.utc)
+                    or lease_expires_at is None
+                    or lease_expires_at <= datetime.now(timezone.utc)
                     or attempt.external_run_id != snapshot["provider_session_id"]
                 ):
                     raise RuntimeError("Provider orchestration event lost its execution lease or session binding.")
