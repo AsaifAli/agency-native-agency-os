@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.outbox_service import OutboxMessage
+from app.artifact_processing import process_artifact_operation
 
 
 class ArtifactWorkerCapabilityError(RuntimeError):
@@ -299,8 +300,6 @@ def create_artifact_operation_handler(*, session_factory, storage, scanner=None)
         raise ValueError("a workspace-scoped artifact session factory is required")
     if storage is None:
         raise ValueError("private artifact storage must be configured before handler creation")
-
-    from app.artifact_processing import process_artifact_operation
 
     def handle(message: OutboxMessage) -> None:
         with session_factory() as db:
