@@ -151,8 +151,8 @@ Provider usage snapshots are cumulative for a session. A settled ledger row reco
 
 - Local focused implementation/integration slice: **189 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including cumulative-snapshot replacement.
 - Founder-run isolated PostgreSQL Compose full suite on `90ec7e9`: **1,549 passed in 122.82 seconds**; focused signed-report/data-protection regression group: **71 passed**.
-- GitHub Actions push run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610) on `90ec7e9` completed successfully: **1,549 backend/PostgreSQL tests passed in 152.01 seconds**, frontend TypeScript check and production build passed, hardened runtime image build, PostgreSQL role bootstrap, Alembic graph validation, disposable PostgreSQL migration upgrade and Python compilation passed.
-- The workspace-read authorization correction passed its focused local regression tests; its exact-commit PostgreSQL/CI run remains pending.
+- GitHub Actions push run [47066837957](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47066837957) on main commit `524d317` completed successfully: **1,569 backend/PostgreSQL tests passed in 206.03 seconds**, frontend TypeScript check and production build passed, hardened runtime image build, PostgreSQL role bootstrap, Alembic graph validation, disposable PostgreSQL migration upgrade and Python compilation passed.
+- Workspace-scoped spend reads and explicit Founder Authority-only policy writes are covered by regression tests in the passing full backend/PostgreSQL CI run above. The cap remains disabled by default; no live provider dispatch or production spend was exercised.
 - Live Anthropic/Claude provider compatibility, staging isolation, deployment, backup restore and production readiness are not verified.
 
 The monthly cap remains disabled by default. Do not enable a workspace monthly cap, activate live provider spend, deploy, or claim production readiness without separate founder authorization and staging evidence.
