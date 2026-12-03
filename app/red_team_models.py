@@ -517,7 +517,7 @@ class RedTeamEvidenceInventoryScan(Base):
         ),
         ForeignKeyConstraint(
             ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
-            ondelete="CASCADE", name="fk_red_team_evidence_inventory_scan_workspace_scope",
+            ondelete="RESTRICT", name="fk_red_team_evidence_inventory_scan_workspace_scope",
         ),
         CheckConstraint(
             "status IN ('ready','scanning','complete','failed')",
