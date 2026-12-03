@@ -159,3 +159,75 @@ def test_scoped_reconciliation_fails_closed_if_workspace_lease_is_lost(monkeypat
         )
     assert inspected == []
     assert not any("record_red_team_evidence_reconciliation" in sql for sql, _ in db.calls)
+
+
+def test_orphan_inventory_page_records_candidates_through_workspace_rpc():
+    from contextlib import contextmanager
+    from app.red_team_evidence_orphan_worker import record_orphan_inventory_page
+
+    versions = [
+        SimpleNamespace(
+            artifact_id="00000000-0000-0000-0000-000000000011",
+            object_version="provider-version-1",
+            is_delete_marker=False,
+        ),
+        SimpleNamespace(
+            artifact_id="00000000-0000-0000-0000-000000000012",
+            object_version="provider-version-2",
+            is_delete_marker=True,
+        ),
+    ]
+    db = _ReconciliationDB([])
+    db.execute = lambda statement, parameters=None: (
+        db.calls.append((str(statement), parameters or {}))
+        or _Scalar(True)
+    )
+
+    @contextmanager
+    def scoped_factory():
+        yield db
+
+    result = record_orphan_inventory_page(
+        scoped_session_factory=scoped_factory,
+        org_id="00000000-0000-0000-0000-000000000001",
+        workspace_id="00000000-0000-0000-0000-000000000002",
+        versions=versions,
+    )
+
+    assert result == {"observed": 2, "recorded": 2}
+    calls = [params for sql, params in db.calls if "record_red_team_evidence_orphan_candidate" in sql]
+    assert calls == [
+        {
+            "artifact_id": versions[0].artifact_id,
+            "object_version_token": versions[0].object_version,
+            "is_delete_marker": False,
+        },
+        {
+            "artifact_id": versions[1].artifact_id,
+            "object_version_token": versions[1].object_version,
+            "is_delete_marker": True,
+        },
+    ]
+
+
+def test_orphan_inventory_page_rejects_provider_versions_outside_workspace_contract():
+    from contextlib import contextmanager
+    from app.red_team_evidence_orphan_worker import record_orphan_inventory_page
+
+    db = _ReconciliationDB([])
+
+    @contextmanager
+    def scoped_factory():
+        yield db
+
+    with pytest.raises(ValueError, match="invalid provider inventory version"):
+        record_orphan_inventory_page(
+            scoped_session_factory=scoped_factory,
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            versions=[SimpleNamespace(
+                artifact_id="../other-workspace",
+                object_version="provider-version",
+                is_delete_marker=False,
+            )],
+        )
