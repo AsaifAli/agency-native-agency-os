@@ -7,9 +7,9 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "z9d4f6a8b0c2"
-down_revision = "z8b2d4f6a1c3"
+down_revision = ("z8b2d4f6a1c3", "f0a1b2c3d4e5")
 branch_labels = None
-depends_on = "f0a1b2c3d4e5"
+depends_on = None
 
 
 def upgrade() -> None:
