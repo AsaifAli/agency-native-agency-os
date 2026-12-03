@@ -46,6 +46,8 @@ def main() -> None:
             key_id=settings.red_team_runner_key_id,
             private_key_b64=settings.red_team_runner_private_key_b64,
             trusted_runner_keys_json=settings.red_team_trusted_runner_keys_json,
+            runner_image_digest=settings.red_team_runner_image_digest,
+            toolchain_digest=settings.red_team_toolchain_digest,
         )
         evidence_storage = build_red_team_evidence_storage(settings)
         run_worker(
