@@ -104,3 +104,24 @@ def test_final_evidence_trigger_migration_preserves_jsonb_and_terminal_status_gu
     assert "OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb" in migration
     assert "AND OLD.status = NEW.status THEN" in migration
     assert "ON CONFLICT (org_id, workspace_id, reference) DO NOTHING" in migration
+
+
+def test_orphan_candidate_model_is_workspace_scoped_and_never_authorizes_deletion():
+    from app.red_team_models import RedTeamEvidenceOrphanCandidate
+
+    table = RedTeamEvidenceOrphanCandidate.__table__
+    assert table.name == "red_team_evidence_orphan_candidates"
+    assert {"org_id", "workspace_id", "artifact_id", "object_version_token"} <= set(table.columns.keys())
+    assert {"first_seen_at", "last_seen_at", "observation_count", "status"} <= set(table.columns.keys())
+    assert any(
+        constraint.name == "uq_red_team_evidence_orphan_exact_version"
+        for constraint in table.constraints
+    )
+    status_check = next(
+        constraint for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+        and constraint.name == "ck_red_team_evidence_orphan_candidate_status"
+    )
+    assert "discovered" in str(status_check.sqltext)
+    assert "manual_review" in str(status_check.sqltext)
+    assert "deleted" not in str(status_check.sqltext)
