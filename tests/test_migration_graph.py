@@ -484,3 +484,11 @@ def test_final_merge_unifies_both_parallel_qa_release_merge_revisions():
     assert _is_ancestor(script, "a0b2c4d6e8f1", "c4e6a8b0d2f4")
     assert _is_ancestor(script, "f4a6c8d0e2b3", "c4e6a8b0d2f4")
     assert script.get_heads() == ["c4e6a8b0d2f4"]
+
+
+def test_red_team_evidence_index_follows_release_governance():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+    revision = script.get_revision("g8h0j2l4n6p8")
+    assert revision.down_revision == "f4a6c8d0e2b3"
+    assert script.get_heads() == ["g8h0j2l4n6p8"]
