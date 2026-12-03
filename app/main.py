@@ -1219,6 +1219,10 @@ app.include_router(revenue_delivery_router)
 from app.telephony.routes import router as telephony_router
 app.include_router(telephony_router)
 
+# Signed Anthropic Managed Agents webhook wake-ups.
+from app.integrations.managed_agent_webhooks import router as managed_agent_webhook_router
+app.include_router(managed_agent_webhook_router)
+
 # Website-to-OS signed lead intake.
 from app.website_intake_routes import router as website_intake_router
 app.include_router(website_intake_router)

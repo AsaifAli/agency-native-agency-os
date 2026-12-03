@@ -147,3 +147,23 @@ Executions may include an explicit `provider_outcome` contract (description, tex
 
 
 The Outcomes event stream includes `span.outcome_evaluation_start`, `span.outcome_evaluation_ongoing` and `span.outcome_evaluation_end`. The adapter records only the outcome ID, zero-based iteration and verdict; it deliberately omits grader explanations and deliverable text. `needs_revision` is non-terminal and the adapter continues polling; only `satisfied` plus a normal session `end_turn` can complete the execution successfully. `max_iterations_reached`, `failed` and `interrupted` require manual review.
+
+
+## Signed Managed Agents webhooks
+
+An optional signed webhook receiver is available at
+`POST /v1/integrations/claude/managed-agents/webhooks`. It verifies Standard
+Webhooks `webhook-id`, `webhook-timestamp`, and `webhook-signature` headers
+against the raw request body, enforces a bounded timestamp window, validates
+the provider organization/workspace binding, and writes a minimal event signal
+to the OS transactional outbox. The fixed configuration maps one Anthropic
+workspace to one Agency OS workspace; the request cannot choose a tenant.
+
+The outbox consumer resolves the provider session to exactly one OS-owned
+execution inside the already leased workspace and appends an idempotent audit
+receipt. Missing or ambiguous session bindings retry through the bounded
+outbox policy. The webhook is a wake-up/audit hint only: it does not mutate
+execution status, authorize a tool, or replace the worker's authenticated
+provider polling and canonical session/event reconciliation. Keep the feature
+disabled until a dedicated `whsec_` secret and both provider and OS workspace
+IDs are provisioned in the runtime secret store.

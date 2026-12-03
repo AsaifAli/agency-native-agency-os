@@ -117,6 +117,14 @@ class Settings(BaseSettings):
     claude_managed_timeout_seconds: int = Field(default=900, ge=30, le=3600)
     claude_managed_poll_interval_seconds: float = Field(default=2.0, ge=0.2, le=30)
     anthropic_request_timeout_seconds: float = Field(default=20.0, ge=1, le=120)
+    # Signed Anthropic Managed Agents webhook is an optional wake-up/audit hint.
+    claude_managed_webhooks_enabled: bool = False
+    claude_managed_webhook_secret: str | None = None
+    claude_managed_webhook_org_id: str = ""
+    claude_managed_webhook_workspace_id: str = ""
+    claude_managed_webhook_provider_org_id: str = ""
+    claude_managed_webhook_provider_workspace_id: str = ""
+    claude_managed_webhook_clock_skew_seconds: int = Field(default=300, ge=30, le=900)
     # Native Claude web research is a per-agent opt-in, restricted to explicit domains.
     claude_managed_native_research_enabled: bool = False
     claude_managed_native_research_allowed_domains: str = ""

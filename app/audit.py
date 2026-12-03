@@ -22,11 +22,17 @@ def record_event(
         {"report_sha256"} if event_type == "red_team.report.generated"
         else (
             {
-                "provider_event_id", "provider_session_id", "session_thread_id",
-                "workflow_run_id", "phase_id", "outcome_id", "os_agent_id", "os_agent_version_id",
+                "provider_webhook_id", "provider_session_id", "outbox_event_id",
             }
-            if event_type == "execution.provider_orchestration_event"
-            else frozenset()
+            if event_type == "execution.provider_webhook_received"
+            else (
+                {
+                    "provider_event_id", "provider_session_id", "session_thread_id",
+                    "workflow_run_id", "phase_id", "outcome_id", "os_agent_id", "os_agent_version_id",
+                }
+                if event_type == "execution.provider_orchestration_event"
+                else frozenset()
+            )
         )
     )
     safe_payload, _report = protect_untrusted_payload(

@@ -223,6 +223,7 @@ def _run_outbox_maintenance(
         db.commit()
 
     handlers = build_outbox_handlers(
+        session_factory=session_factory,
         artifact_session_factory=session_factory,
         artifact_storage=artifact_storage,
         artifact_scanner=artifact_scanner,

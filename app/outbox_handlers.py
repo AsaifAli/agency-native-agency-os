@@ -65,6 +65,7 @@ if settings.n8n_webhook_enabled:
 
 def build_outbox_handlers(
     *,
+    session_factory=None,
     artifact_session_factory=None,
     artifact_storage=None,
     artifact_scanner=None,
@@ -76,6 +77,11 @@ def build_outbox_handlers(
     at execution time for scan events and fails closed when absent.
     """
     handlers = dict(OUTBOX_HANDLERS)
+    if session_factory is not None:
+        from app.integrations.managed_agent_webhooks import create_managed_agent_webhook_handler
+        handlers["claude.managed_agent.webhook_received"] = create_managed_agent_webhook_handler(
+            session_factory=session_factory,
+        )
     if artifact_storage is not None:
         from app.artifact_worker import create_artifact_operation_handler
 
