@@ -90,3 +90,17 @@ def test_evidence_index_trigger_handles_status_only_terminal_transitions():
     assert "OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb" in migration
     assert "AND OLD.status = NEW.status THEN" in migration
     assert "ON CONFLICT (org_id, workspace_id, reference) DO NOTHING" in migration
+
+
+
+def test_final_evidence_trigger_migration_preserves_jsonb_and_terminal_status_guard():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "k3l5m7n9p1r3_red_team_evidence_regex_bound.py"
+    ).read_text()
+    assert "OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb" in migration
+    assert "AND OLD.status = NEW.status THEN" in migration
+    assert "ON CONFLICT (org_id, workspace_id, reference) DO NOTHING" in migration

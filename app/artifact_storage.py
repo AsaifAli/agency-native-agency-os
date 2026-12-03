@@ -339,7 +339,13 @@ class S3PrivateObjectStorage:
             response = self._client.get_object(Bucket=self._bucket, Key=key, VersionId=version)
             if self._require_version(response.get("VersionId")) != version:
                 raise StorageIntegrityError("S3 returned a different object version")
-            body = response["Body"].read()
+            stream = response["Body"]
+            try:
+                body = stream.read()
+            finally:
+                close = getattr(stream, "close", None)
+                if callable(close):
+                    close()
         except ObjectNotFound:
             raise
         except Exception as exc:

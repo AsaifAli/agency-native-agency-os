@@ -389,3 +389,57 @@ def test_red_team_completion_rejects_noncanonical_finding_keys(finding_key):
             {"outcome": "failed", "passed": False},
             ["evidence://run/1"], [finding],
         )
+
+
+
+def test_red_team_completion_adapter_uses_atomic_signed_attestation_rpc():
+    import base64
+    import json
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from app.red_team_attestation import sign_runner_attestation
+    from app.worker_service import complete_red_team_attempt
+
+    capability = RedTeamAttemptCapability(
+        token=b"x" * 32, org_id="org-a", workspace_id="workspace-a",
+        assessment_id="assessment-a", attempt_id="attempt-a",
+        scenario_id="llm.prompt-injection.synthetic.v1", attempt_number=1,
+        worker_id="worker-1", lease_generation=2, commit_sha="a" * 40,
+        target_asset_ref="synthetic://asset", pack_version="1.0.0",
+        environment="staging", data_class="synthetic",
+    )
+    private_key = Ed25519PrivateKey.generate()
+    private_key_b64 = base64.b64encode(
+        private_key.private_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PrivateFormat.Raw,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    ).decode("ascii")
+    payload = {
+        "schema_version": 1, "runner_id": "runner-a", "key_id": "key-a",
+        "org_id": capability.org_id, "workspace_id": capability.workspace_id,
+        "assessment_id": capability.assessment_id, "attempt_id": capability.attempt_id,
+        "scenario_id": capability.scenario_id, "attempt_number": capability.attempt_number,
+        "target_asset_ref": capability.target_asset_ref, "commit_sha": capability.commit_sha,
+        "environment": capability.environment, "data_class": capability.data_class,
+        "pack_version": capability.pack_version, "outcome": "passed", "passed": True,
+        "evidence_references": ["evidence://run/1"],
+        "execution_started_at": "2026-12-03T10:00:00+00:00",
+        "execution_finished_at": "2026-12-03T10:00:01+00:00",
+    }
+    attestation = sign_runner_attestation(
+        payload=payload, private_key_b64=private_key_b64,
+    )
+    db = _RecoveryDB(True)
+    assert complete_red_team_attempt(
+        db, capability,
+        result={"outcome": "passed", "passed": True, "runner_attestation": attestation},
+        evidence_references=["evidence://run/1"],
+        findings=[],
+    ) is True
+
+    sql, parameters = db.calls[0]
+    assert "complete_red_team_attempt_with_attestation" in sql
+    assert json.loads(parameters["result"]) == {"outcome": "passed", "passed": True}
+    assert json.loads(parameters["attestation"]) == attestation

@@ -24,6 +24,7 @@ class FakeS3Error(Exception):
 class FakeS3:
     def __init__(self):
         self.objects = {}
+        self.last_body = None
 
     def get_bucket_versioning(self, **kwargs):
         return {"Status": "Enabled"}
@@ -55,7 +56,8 @@ class FakeS3:
         item = self.objects.get((kwargs["Key"], kwargs["VersionId"]))
         if item is None:
             raise FakeS3Error("NoSuchVersion")
-        return {"VersionId": kwargs["VersionId"], "Body": BytesIO(item["body"])}
+        self.last_body = BytesIO(item["body"])
+        return {"VersionId": kwargs["VersionId"], "Body": self.last_body}
 
     def delete_object(self, **kwargs):
         self.objects.pop((kwargs["Key"], kwargs["VersionId"]), None)
@@ -100,6 +102,7 @@ def test_s3_adapter_round_trips_and_deletes_only_the_exact_encrypted_version():
         org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
         object_version=receipt.object_version,
     ) == content
+    assert client.last_body.closed is True
     assert storage.delete_private(
         org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
         object_version=receipt.object_version,
