@@ -16,7 +16,7 @@ class AgentVersionCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_runtime_options(self):
-        unknown = set(self.runtime_config) - {"timeout_seconds"}
+        unknown = set(self.runtime_config) - {"timeout_seconds", "native_research"}
         if unknown:
             raise ValueError("runtime_config contains unsupported keys")
         if "timeout_seconds" in self.runtime_config:
@@ -28,6 +28,11 @@ class AgentVersionCreate(BaseModel):
                 or not 30 <= timeout <= 3600
             ):
                 raise ValueError("timeout_seconds must be an integer from 30 to 3600 for Managed Agents")
+        if "native_research" in self.runtime_config and (
+            self.runtime != "claude_managed_agents"
+            or not isinstance(self.runtime_config["native_research"], bool)
+        ):
+            raise ValueError("native_research must be a boolean for Claude Managed Agents")
         return self
 
 
