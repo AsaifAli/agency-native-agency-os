@@ -133,6 +133,7 @@ The Phase 5 runtime implementation is present on main:
 
 - Tenant-scoped USD-cent policy, period account, reservation and append-only ledger models/migrations.
 - Founder-authorized, version-checked policy mutation and audit; the monthly cap is disabled by default and no amount is invented.
+- Policy and aggregate spend GET endpoints are available to active members with an exact workspace grant; policy PATCH and emergency-stop changes require explicit Founder Authority, not organization-owner role.
 - Policy and aggregate spend GET endpoints are available to authorized workspace members; only explicit Founder Authority may change the policy or emergency dispatch stop.
 - A separate founder-controlled dispatch stop for new Claude sessions.
 - Worker-owned reservation committed before the Managed Agents create call; provider calls are not made when reservation or policy authorization fails.
@@ -148,9 +149,10 @@ Provider usage snapshots are cumulative for a session. A settled ledger row reco
 
 ### Verification evidence and remaining gates
 
-- Local focused implementation/integration slice: **184 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including cumulative-snapshot replacement.
+- Local focused implementation/integration slice: **189 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including cumulative-snapshot replacement.
 - Founder-run isolated PostgreSQL Compose full suite on `90ec7e9`: **1,549 passed in 122.82 seconds**; focused signed-report/data-protection regression group: **71 passed**.
 - GitHub Actions push run [47060355610](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47060355610) on `90ec7e9` completed successfully: **1,549 backend/PostgreSQL tests passed in 152.01 seconds**, frontend TypeScript check and production build passed, hardened runtime image build, PostgreSQL role bootstrap, Alembic graph validation, disposable PostgreSQL migration upgrade and Python compilation passed.
+- The workspace-read authorization correction passed its focused local regression tests; its exact-commit PostgreSQL/CI run remains pending.
 - Live Anthropic/Claude provider compatibility, staging isolation, deployment, backup restore and production readiness are not verified.
 
 The monthly cap remains disabled by default. Do not enable a workspace monthly cap, activate live provider spend, deploy, or claim production readiness without separate founder authorization and staging evidence.
