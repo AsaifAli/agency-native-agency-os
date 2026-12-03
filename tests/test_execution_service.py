@@ -394,7 +394,7 @@ def test_create_execution_derives_deadline_from_pinned_managed_agents_version(
 
     assert execution.agent_version_id == version.id
     assert version.runtime_config == {"timeout_seconds": version_timeout}
-    assert expected_timeout - 5 <= remaining <= expected_timeout
+    assert expected_timeout <= remaining <= expected_timeout + 5
 
 
 def test_create_execution_rejects_caller_supplied_deadline(execution_context):

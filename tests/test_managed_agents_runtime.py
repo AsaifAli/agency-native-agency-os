@@ -787,7 +787,7 @@ def test_managed_agents_resume_reconciles_existing_marker_without_duplicate_mess
             transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None, clock=lambda: next(ticks),
     )
-    with pytest.raises(RuntimeTransientError):
+    with pytest.raises(RuntimeManualReviewRequired):
         runtime.start(request(
             external_run_id="sesn_resume", attempt_number=2,
             request_metadata={"control_request": {"action": "resume", "resume_token": token}},
@@ -820,7 +820,7 @@ def test_managed_agents_resume_sends_marker_once_and_persists_provider_event():
             transport=httpx.MockTransport(_with_default_limited_environment(handler))),
         sleep=lambda _seconds: None, clock=lambda: next(ticks),
     )
-    with pytest.raises(RuntimeTransientError):
+    with pytest.raises(RuntimeManualReviewRequired):
         runtime.start(request(
             external_run_id="sesn_resume_new", attempt_number=2,
             request_metadata={"control_request": {"action": "resume", "resume_token": token}},

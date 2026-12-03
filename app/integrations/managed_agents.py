@@ -537,7 +537,9 @@ class ManagedAgentsRuntime(AgentRuntime):
 
     @staticmethod
     def _assert_request_live(
-        request: ExecutionRequest, *, check_control: bool = False,
+        request: ExecutionRequest, *,
+        check_control: bool = False,
+        check_lease: bool = True,
     ) -> None:
         deadline = request.deadline_at
         if deadline is not None:
@@ -549,7 +551,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                 raise RuntimeManualReviewRequired(
                     "The OS deadline elapsed around provider work; completion requires review."
                 )
-        if request.lease_check is not None and request.lease_check() is not True:
+        if check_lease and request.lease_check is not None and request.lease_check() is not True:
             raise RuntimeLeaseLost("Worker execution lease was lost around provider work.")
         if check_control and request.control_check is not None:
             if request.control_check() in {"cancel", "pause"}:
@@ -1105,9 +1107,13 @@ class ManagedAgentsRuntime(AgentRuntime):
                         )
                     # Fail closed: every new billable session must have a committed
                     # OS-owned reservation before the provider create request.
-                    self._assert_request_live(request, check_control=True)
+                    self._assert_request_live(
+                        request, check_control=False, check_lease=False,
+                    )
                     request.reserve_provider_session()
-                    self._assert_request_live(request, check_control=True)
+                    self._assert_request_live(
+                        request, check_control=False, check_lease=False,
+                    )
                 except Exception:
                     # MCP credentials are provisioned before the spend hold so a
                     # denial must revoke/archive them before leaving this attempt.
@@ -1115,7 +1121,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                         cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
                     raise
                 try:
-                    self._assert_request_live(request, check_control=True)
+                    self._assert_request_live(
+                        request, check_control=False, check_lease=False,
+                    )
                     created = self._request(client, "POST", "/v1/sessions", json=body)
                 except RuntimeNotConfiguredError as exc:
                     # Only these explicit 4xx responses establish that the
@@ -1206,7 +1214,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                         ) from None
                 # Persist the provider ID before checking the deadline so a
                 # late session can be reconciled instead of being duplicated.
-                self._assert_request_live(request)
+                # The polling loop owns lease-loss/cancellation interruption.
+                self._assert_request_live(request, check_lease=False)
 
             resume_request = (request.request_metadata or {}).get("control_request") or {}
             if resume_request.get("action") == "resume" and resuming_existing_session:

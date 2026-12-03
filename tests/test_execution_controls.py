@@ -128,7 +128,7 @@ def test_cancel_rejects_successful_execution(control_context):
         )
 
 
-def test_worker_acknowledges_cancel_requested_during_runtime(control_context, monkeypatch):
+def test_worker_requires_review_when_cancel_arrives_during_provider_work(control_context, monkeypatch):
     ctx = control_context
 
     class RuntimeCancelledAfterRequest:
@@ -166,15 +166,16 @@ def test_worker_acknowledges_cancel_requested_during_runtime(control_context, mo
         attempt = verify_db.query(ExecutionAttempt).filter_by(
             execution_id=ctx["execution_id"]
         ).one()
-        assert saved.status == ExecutionStatus.cancelled
+        assert saved.status == ExecutionStatus.failed
         assert saved.result is None
-        assert saved.error_code == "EXECUTION_CANCELLED"
+        assert saved.error_code == "RUNTIME_REQUIRES_REVIEW"
         assert attempt.status.value == "failed"
+        assert attempt.error_code == "RUNTIME_REQUIRES_REVIEW"
         assert attempt.lease_expires_at is None
         assert verify_db.query(AuditEvent).filter_by(
             resource_id=ctx["execution_id"],
             event_type="execution.cancelled",
-        ).count() == 1
+        ).count() == 0
 
 
 def test_cancel_retry_wait_requeues_for_provider_reconciliation(control_context):
