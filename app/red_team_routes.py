@@ -9,6 +9,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import or_
+from sqlalchemy.exc import IntegrityError
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session, aliased
 
@@ -1495,6 +1496,7 @@ def get_red_team_assessment_report(
         created_by_user_id=principal.user.id,
     )
     db.add(artifact)
+    db.flush()
     record_event(
         db, org_id, principal.user.id, "red_team.report.generated",
         "red_team_report_artifact", artifact.id, workspace_id,
@@ -1755,6 +1757,7 @@ def create_red_team_evidence_orphan_review(
         reviewed_by_user_id=principal.user.id,
     )
     db.add(review)
+    db.flush()
     record_event(
         db, org_id, principal.user.id,
         "red_team.evidence.orphan_candidate.reviewed",
@@ -1768,6 +1771,23 @@ def create_red_team_evidence_orphan_review(
             ).hexdigest(),
         },
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raced = db.query(RedTeamEvidenceOrphanReview).filter_by(
+            org_id=org_id,
+            workspace_id=body.workspace_id,
+            candidate_id=candidate_id,
+            idempotency_key=body.idempotency_key,
+        ).first()
+        if raced is not None and (
+            raced.decision == body.decision
+            and raced.note == note
+            and raced.reviewed_by_user_id == principal.user.id
+        ):
+            response.status_code = 200
+            return raced
+        raise HTTPException(409, "Idempotency key was concurrently consumed") from None
     db.refresh(review)
     return review
