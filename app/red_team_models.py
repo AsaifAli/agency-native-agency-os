@@ -504,3 +504,45 @@ class RedTeamEvidenceOrphanCandidate(Base):
     resolution_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamEvidenceInventoryScan(Base):
+    """Durable workspace-scoped provider inventory continuation state."""
+
+    __tablename__ = "red_team_evidence_inventory_scans"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id",
+            name="uq_red_team_evidence_inventory_scan_workspace",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE", name="fk_red_team_evidence_inventory_scan_workspace_scope",
+        ),
+        CheckConstraint(
+            "status IN ('ready','scanning','complete','failed')",
+            name="ck_red_team_evidence_inventory_scan_status",
+        ),
+        CheckConstraint("offset >= 0", name="ck_red_team_evidence_inventory_scan_offset"),
+        CheckConstraint("page_count >= 0", name="ck_red_team_evidence_inventory_scan_page_count"),
+        CheckConstraint("version_count >= 0", name="ck_red_team_evidence_inventory_scan_version_count"),
+        Index(
+            "ix_red_team_evidence_inventory_scan_status_updated",
+            "status", "updated_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    key_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    version_marker: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ready")
+    page_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    version_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
