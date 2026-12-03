@@ -6,6 +6,7 @@ def test_artifact_worker_completion_migration_binds_updates_to_exact_live_lease(
         "migrations/versions/n9b1d3f5a7c9_artifact_worker_completion_capabilities.py"
     )
     sql = path.read_text(encoding="utf-8")
+    compile(sql, str(path), "exec")
 
     assert 'revision = "n9b1d3f5a7c9"' in sql
     assert 'down_revision = "m8n0p2r4t6v8"' in sql
