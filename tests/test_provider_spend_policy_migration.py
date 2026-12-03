@@ -14,7 +14,7 @@ def test_provider_spend_policy_migration_is_the_single_head_after_terminal_rls()
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("e2f4a6c8d0b1")
     assert revision.down_revision == "f1a3c5e7b9d1"
-    assert script.get_heads() == ["s9t1v3x5z7b9"]
+    assert script.get_heads() == ["t1u3w5y7a9c1"]
 
 
 def test_provider_spend_policy_migration_defaults_dispatch_on_and_versions_rows():
