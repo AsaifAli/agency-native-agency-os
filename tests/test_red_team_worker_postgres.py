@@ -13,13 +13,23 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from app.action_policy import red_team_assessment_resource_id
+from app.auth import Principal, get_principal
 from app.artifact_storage import InMemoryPrivateObjectStorage
 from app.config import settings
-from app.db import scoped_worker_workspace_session_factory, verify_postgres_role
+from app.db import (
+    get_db, scoped_worker_workspace_session_factory, set_rls_context,
+    verify_postgres_role,
+)
 from app.domain_models import Project
-from app.models import Approval, ApprovalStatus, Organization, User, Workspace
+from app.models import (
+    Approval, ApprovalStatus, FounderAuthority, Membership, Organization,
+    Role, User, Workspace, WorkspaceGrant,
+)
+from app.red_team_routes import router
 from app.red_team_engine import list_scenarios
 from app.red_team_evidence import verify_red_team_evidence_reference
 from app.red_team_models import (
@@ -86,6 +96,16 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
         )
         db.add(workspace)
         db.flush()
+        db.add_all([
+            Membership(org_id=org.id, user_id=user.id, role=Role.owner),
+            FounderAuthority(
+                org_id=org.id, user_id=user.id, grant_source="test_fixture",
+            ),
+            WorkspaceGrant(
+                org_id=org.id, workspace_id=workspace.id,
+                user_id=user.id, granted_by=user.id,
+            ),
+        ])
         project = Project(
             org_id=org.id, workspace_id=workspace.id,
             name="Synthetic Red Team acceptance target",
@@ -122,48 +142,39 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
             requested_by=user.id,
             decided_by=user.id,
             decided_at=now - timedelta(minutes=1),
-            consumed_at=now - timedelta(seconds=30),
-            consumed_by=user.id,
         )
         db.add(approval)
-        db.flush()
-
-        assessment = RedTeamAssessment(
-            org_id=org.id,
-            workspace_id=workspace.id,
-            project_id=project.id,
-            approval_id=approval.id,
-            authorization_ref=approval.id,
-            authorized_by_user_id=user.id,
-            target_asset_ref=target_asset_ref,
-            commit_sha=commit_sha,
-            environment="staging",
-            data_class="synthetic",
-            pack_version=pack_version,
-            scenario_ids=scenario_ids,
-            status="queued",
-            expires_at=now + timedelta(minutes=20),
-            created_by_user_id=user.id,
-        )
-        db.add(assessment)
-        db.flush()
-        db.add_all([
-            RedTeamScenarioAttempt(
-                org_id=org.id,
-                workspace_id=workspace.id,
-                assessment_id=assessment.id,
-                scenario_id=scenario_id,
-                attempt_number=1,
-                status="queued",
-            )
-            for scenario_id in scenario_ids
-        ])
         db.commit()
-        assessment_id = assessment.id
         workspace_id = workspace.id
         org_id = org.id
         project_id = project.id
+        approval_id = approval.id
 
+        app = FastAPI()
+        app.include_router(router)
+
+        def override_db():
+            session = Admin()
+            try:
+                set_rls_context(session, user_id=user.id)
+                yield session
+            finally:
+                session.close()
+
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_principal] = lambda: Principal(user=user)
+        api = TestClient(app)
+        response = api.post(
+            f"/v1/orgs/{org_id}/red-team/assessments",
+            headers={"Authorization": "Bearer synthetic-red-team-test"},
+            json={**request_payload, "approval_id": approval_id},
+        )
+        assert response.status_code == 201, response.text
+        assessment_id = response.json()["id"]
+
+        consumed = db.query(Approval).filter_by(id=approval_id).one()
+        assert consumed.consumed_at is not None
+        assert consumed.consumed_by == user.id
         ordered_workspace_ids = [
             row[0] for row in db.query(Workspace.id).order_by(Workspace.id).all()
         ]
