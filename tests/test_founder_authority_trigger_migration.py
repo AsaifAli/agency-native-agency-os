@@ -25,4 +25,4 @@ def test_qualification_founder_predicate_migration_follows_current_schema_head()
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("b3e5f7a9c1d2")
     assert revision.down_revision == "a8c0e2f4b6d8"
-    assert script.get_heads() == ["t1u3w5y7a9c1"]
+    assert script.get_heads() == ["t2u4v6x8z0a2"]
