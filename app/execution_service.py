@@ -163,15 +163,19 @@ def create_execution(
         return existing
 
     now = datetime.now(timezone.utc)
+    maximum_deadline = now + timedelta(seconds=settings.worker_execution_timeout_seconds)
     if deadline_at is None:
-        deadline_at = now + timedelta(seconds=settings.worker_execution_timeout_seconds)
+        deadline_at = maximum_deadline
     elif (
         not isinstance(deadline_at, datetime)
         or deadline_at.tzinfo is None
         or deadline_at.utcoffset() is None
         or deadline_at <= now
+        or deadline_at > maximum_deadline
     ):
-        raise ValueError("deadline_at must be a timezone-aware future timestamp")
+        raise ValueError(
+            "deadline_at must be a timezone-aware future timestamp within the configured execution timeout"
+        )
 
     # Validate every resource within the requested organization and
     # workspace. Do not trust IDs supplied by the caller independently.

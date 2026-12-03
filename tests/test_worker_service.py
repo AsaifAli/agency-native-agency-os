@@ -189,6 +189,15 @@ def test_claim_creates_attempt_and_audit_event(worker_context):
     assert event.payload["worker_id"] == "worker-test-1"
 
 
+def test_execution_deadline_cannot_exceed_configured_timeout(worker_context):
+    ctx = worker_context
+    deadline = datetime.now(timezone.utc) + timedelta(
+        seconds=settings.worker_execution_timeout_seconds + 1
+    )
+    with pytest.raises(ValueError, match="configured execution timeout"):
+        create_worker_execution(ctx, deadline_at=deadline)
+
+
 def test_claim_skips_execution_after_os_deadline(worker_context):
     ctx = worker_context
     execution = create_worker_execution(ctx)
