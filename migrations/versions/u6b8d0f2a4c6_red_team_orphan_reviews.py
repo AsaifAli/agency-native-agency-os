@@ -10,6 +10,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.create_unique_constraint(
+        "uq_red_team_evidence_orphan_candidates_scope_id",
+        "red_team_evidence_orphan_candidates",
+        ["org_id", "workspace_id", "id"],
+    )
     op.create_table(
         "red_team_evidence_orphan_reviews",
         sa.Column("id", sa.String(36), primary_key=True),
