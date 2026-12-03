@@ -103,11 +103,12 @@ def validate_provider_orchestration_snapshot(
 
     thread_id = snapshot["session_thread_id"]
     thread_event = event_type.startswith("session.thread_") or event_type.startswith("agent.thread_message_")
-    if thread_event:
-        if not isinstance(thread_id, str) or _PROVIDER_ID_PATTERN.fullmatch(thread_id) is None:
-            raise ValueError("Provider orchestration thread identity is invalid")
-    elif thread_id is not None:
-        raise ValueError("Unexpected provider thread identity on a non-thread event")
+    if thread_id is not None and (
+        not isinstance(thread_id, str) or _PROVIDER_ID_PATTERN.fullmatch(thread_id) is None
+    ):
+        raise ValueError("Provider orchestration thread identity is invalid")
+    if thread_event and thread_id is None:
+        raise ValueError("Provider orchestration thread event is missing its thread identity")
 
     workflow_id = snapshot["workflow_run_id"]
     if workflow_id is not None and (
