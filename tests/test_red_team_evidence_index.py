@@ -249,3 +249,28 @@ def test_orphan_candidate_workspace_foreign_key_is_applied_after_inventory_schem
     assert '"org_id", "workspace_id"' in migration
     assert "fk_red_team_evidence_orphan_workspace_scope" in migration
     assert "orphan candidate workspace scope constraint is missing" in migration
+
+def test_inventory_cursor_rpcs_require_worker_capability_and_advance_atomically():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "s9t1v3x5z7b9_red_team_inventory_scan_rpcs.py"
+    ).read_text()
+    assert 'down_revision = "q8s0u2w4y6a8"' in migration
+    assert "load_red_team_evidence_inventory_scan" in migration
+    assert "advance_red_team_evidence_inventory_scan" in migration
+    assert "session_user <> 'agency_os_worker'" in migration
+    assert "worker_workspace_transaction_context" in migration
+    assert "worker_has_workspace_context" in migration
+    assert "FOR UPDATE" in migration
+    assert "p_expected_key_marker" in migration
+    assert "p_expected_version_marker" in migration
+    assert "red_team.evidence.inventory_page_committed" in migration
+    assert "REVOKE ALL ON FUNCTION" in migration
+    assert "GRANT EXECUTE ON FUNCTION" in migration
+    assert "TO agency_os_worker" in migration
+    assert "GRANT INSERT" not in migration
+    assert "GRANT UPDATE" not in migration
+    assert "GRANT DELETE" not in migration
