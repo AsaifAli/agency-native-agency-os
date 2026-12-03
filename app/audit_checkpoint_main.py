@@ -78,6 +78,18 @@ def _build_provider_dependencies() -> dict[str, Any]:
     worker_options = dependencies.get("worker_options", {})
     if not isinstance(worker_options, Mapping):
         raise TypeError("checkpoint worker_options must be a mapping")
+    allowed_worker_options = {
+        "poll_interval_seconds",
+        "lease_seconds",
+        "heartbeat_interval_seconds",
+        "batch_size",
+    }
+    unsupported_worker_options = set(worker_options) - allowed_worker_options
+    if unsupported_worker_options:
+        raise ValueError(
+            "checkpoint worker_options contain unsupported fields: "
+            + ", ".join(sorted(unsupported_worker_options))
+        )
 
     result = {key: dependencies[key] for key in _REQUIRED_ADAPTERS}
     result["worker_options"] = dict(worker_options)
