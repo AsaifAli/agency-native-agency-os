@@ -1154,7 +1154,14 @@ class ManagedAgentsRuntime(AgentRuntime):
             if persisted_event_id and persisted_event_id != event_id:
                 raise RuntimeManualReviewRequired("Provider workflow-stop event differs from the persisted OS event.")
             if not persisted_event_id:
-                request.persist_workflow_stop_event(event_id)
+                try:
+                    request.persist_workflow_stop_event(event_id)
+                except RuntimeLeaseLost:
+                    raise
+                except Exception as exc:
+                    raise RuntimeTransientError(
+                        "Provider workflow-stop event was accepted but OS persistence failed; reconcile from provider history on retry."
+                    ) from exc
                 metadata = dict(request.request_metadata or {})
                 control = dict(metadata.get("control_request") or {})
                 control["workflow_stop_event_id"] = event_id
@@ -1176,10 +1183,17 @@ class ManagedAgentsRuntime(AgentRuntime):
             "Do not start new runs or delegate additional work. Let active runs end as stopped and report their final state. "
             + marker
         )
-        response = self._request(
-            client, "POST", f"/v1/sessions/{session_id}/events",
-            json={"events": [{"type": "user.message", "content": [{"type": "text", "text": message}]}]},
-        )
+        try:
+            response = self._request(
+                client, "POST", f"/v1/sessions/{session_id}/events",
+                json={"events": [{"type": "user.message", "content": [{"type": "text", "text": message}]}]},
+            )
+        except RuntimeExecutionError as exc:
+            if type(exc) is RuntimeExecutionError:
+                raise RuntimeManualReviewRequired(
+                    "Provider may have accepted the workflow-stop message but returned an unusable response; reconcile manually."
+                ) from exc
+            raise
         sent_events = response.get("data", []) if isinstance(response, dict) else None
         if (
             not isinstance(sent_events, list) or len(sent_events) != 1
@@ -1189,7 +1203,14 @@ class ManagedAgentsRuntime(AgentRuntime):
         ):
             raise RuntimeManualReviewRequired("Provider accepted a workflow-stop message without a reconcilable event ID.")
         event_id = sent_events[0]["id"]
-        request.persist_workflow_stop_event(event_id)
+        try:
+            request.persist_workflow_stop_event(event_id)
+        except RuntimeLeaseLost:
+            raise
+        except Exception as exc:
+            raise RuntimeTransientError(
+                "Provider workflow-stop event was accepted but OS persistence failed; reconcile from provider history on retry."
+            ) from exc
         metadata = dict(request.request_metadata or {})
         control = dict(metadata.get("control_request") or {})
         control["workflow_stop_event_id"] = event_id
