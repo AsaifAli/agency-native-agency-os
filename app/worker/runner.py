@@ -21,7 +21,7 @@ from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_
 from app.mcp_vault_cleanup import cleanup_pending_mcp_vault_credentials
 from app.machine_identity import expire_due_agent_sessions
 from app.retention import purge_due_retention_data
-from app.outbox_handlers import OUTBOX_HANDLERS
+from app.outbox_handlers import build_outbox_handlers
 from app.outbox_service import dispatch_outbox_batch, reconcile_outbox_events, summarize_outbox
 from app.operational_alert_service import sync_outbox_alerts
 from app.worker_service import (
@@ -214,19 +214,26 @@ def _run_outbox_maintenance(
     *,
     worker_id: str,
     batch_size: int,
+    artifact_storage: PrivateObjectStorage | None = None,
+    artifact_scanner: object | None = None,
 ) -> tuple[int, int, int, int]:
     """Reconcile and dispatch only events visible in the selected workspace."""
     with session_factory() as db:
         requeued, dead_lettered = reconcile_outbox_events(db, limit=batch_size)
         db.commit()
 
-    if not OUTBOX_HANDLERS:
+    handlers = build_outbox_handlers(
+        artifact_session_factory=session_factory,
+        artifact_storage=artifact_storage,
+        artifact_scanner=artifact_scanner,
+    )
+    if not handlers:
         return 0, 0, dead_lettered, requeued
 
     published, retried, dispatched_dead = dispatch_outbox_batch(
         session_factory,
         worker_id=worker_id,
-        handlers=OUTBOX_HANDLERS,
+        handlers=handlers,
         limit=min(batch_size, 250),
         lease_seconds=settings.outbox_lease_seconds,
         base_retry_seconds=settings.outbox_base_retry_seconds,
@@ -322,6 +329,8 @@ def run_worker(
     maintenance_batch_size: int | None = None,
     clock: Callable[[], float] = time.monotonic,
     red_team_evidence_storage: PrivateObjectStorage | None = None,
+    artifact_storage: PrivateObjectStorage | None = None,
+    artifact_scanner: object | None = None,
 ) -> None:
     """Process executions globally; maintenance uses one leased workspace at a time."""
     if not isinstance(worker_id, str) or not worker_id.strip():
@@ -435,6 +444,8 @@ def run_worker(
                             scoped_factory,
                             worker_id=worker_id,
                             batch_size=maintenance_batch_size,
+                            artifact_storage=artifact_storage,
+                            artifact_scanner=artifact_scanner,
                         )
                     if not stop_event.is_set():
                         _run_outbox_alert_reconciliation(
