@@ -321,6 +321,67 @@ def upgrade() -> None:
         $function$
     """)
 
+    op.execute("""
+        CREATE OR REPLACE FUNCTION agency_os_private.guard_artifact_delete_fence()
+        RETURNS trigger
+        LANGUAGE plpgsql
+        SET search_path = pg_catalog, public, agency_os_private
+        AS $function$
+        BEGIN
+            IF NEW.status IN ('deleting', 'deleted') AND NEW.legal_hold IS TRUE THEN
+                RAISE EXCEPTION 'artifact legal hold prevents deletion'
+                    USING ERRCODE = '23514';
+            END IF;
+
+            IF OLD.status = 'deleting'
+               AND NEW.status NOT IN ('deleting', 'deleted') THEN
+                RAISE EXCEPTION 'artifact deletion lifecycle cannot be reversed'
+                    USING ERRCODE = '23514';
+            END IF;
+
+            IF OLD.status = 'deleted' AND NEW.status <> 'deleted' THEN
+                RAISE EXCEPTION 'deleted artifact tombstones are immutable'
+                    USING ERRCODE = '23514';
+            END IF;
+
+            IF OLD.status IN ('deleting', 'deleted') AND (
+                NEW.org_id IS DISTINCT FROM OLD.org_id
+                OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+                OR NEW.scope_type IS DISTINCT FROM OLD.scope_type
+                OR NEW.scope_id IS DISTINCT FROM OLD.scope_id
+                OR NEW.storage_provider IS DISTINCT FROM OLD.storage_provider
+                OR NEW.object_key IS DISTINCT FROM OLD.object_key
+                OR NEW.original_filename IS DISTINCT FROM OLD.original_filename
+                OR NEW.media_type IS DISTINCT FROM OLD.media_type
+                OR NEW.byte_size IS DISTINCT FROM OLD.byte_size
+                OR NEW.sha256 IS DISTINCT FROM OLD.sha256
+                OR NEW.object_version IS DISTINCT FROM OLD.object_version
+                OR NEW.classification IS DISTINCT FROM OLD.classification
+                OR NEW.legal_hold IS DISTINCT FROM OLD.legal_hold
+            ) THEN
+                RAISE EXCEPTION 'artifact deletion identity and legal-hold metadata are immutable'
+                    USING ERRCODE = '23514';
+            END IF;
+
+            RETURN NEW;
+        END
+        $function$
+    """)
+    op.execute("""
+        ALTER FUNCTION agency_os_private.guard_artifact_delete_fence()
+        OWNER TO agency_os_migrator
+    """)
+    op.execute("""
+        REVOKE ALL ON FUNCTION agency_os_private.guard_artifact_delete_fence()
+        FROM PUBLIC, agency_os_app, agency_os_worker
+    """)
+    op.execute("""
+        CREATE TRIGGER trg_artifacts_delete_fence
+        BEFORE UPDATE ON public.artifacts
+        FOR EACH ROW
+        EXECUTE FUNCTION agency_os_private.guard_artifact_delete_fence()
+    """)
+
     for signature in (
         "agency_os_private.complete_artifact_scan(text, integer, text, text, text, text, text, bigint)",
         "agency_os_private.complete_artifact_delete(text, integer, text, text, bigint)",
