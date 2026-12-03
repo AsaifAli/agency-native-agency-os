@@ -1047,12 +1047,31 @@ class ManagedAgentsRuntime(AgentRuntime):
                     # the reservation held for manual reconciliation.
                     definitive_rejections = {400, 401, 403, 404, 413}
                     if exc.status_code in definitive_rejections:
-                        if request.release_provider_session is None:
+                        if not callable(request.release_provider_session):
+                            if mcp_state is not None:
+                                cleanup_mcp(
+                                    "MCP_SESSION_CREATE_REJECTED_RELEASE_UNAVAILABLE"
+                                )
                             raise RuntimeManualReviewRequired(
                                 "Claude rejected session creation, but the OS "
                                 "reservation could not be released; manual review is required."
                             ) from exc
-                        request.release_provider_session(exc.status_code)
+                        try:
+                            request.release_provider_session(exc.status_code)
+                        except Exception:
+                            # Release is idempotent. Retry once in case the
+                            # transaction committed but its acknowledgement was lost.
+                            try:
+                                request.release_provider_session(exc.status_code)
+                            except Exception:
+                                if mcp_state is not None:
+                                    cleanup_mcp(
+                                        "MCP_SESSION_CREATE_REJECTED_RELEASE_FAILED"
+                                    )
+                                raise RuntimeManualReviewRequired(
+                                    "Claude rejected session creation, but the OS "
+                                    "reservation could not be released; manual review is required."
+                                ) from None
                     else:
                         if mcp_state is not None:
                             cleanup_mcp("MCP_SESSION_CREATE_UNCERTAIN")
