@@ -47,6 +47,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_finding_verifications", None)
     expected.pop("red_team_finding_risk_acceptances", None)
     expected.pop("red_team_release_decisions", None)
+    expected.pop("red_team_evidence_objects", None)  # dedicated evidence-index RLS migration
     expected.pop("provider_usage_observations", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
@@ -157,6 +158,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
         "red_team_finding_risk_acceptances", "red_team_release_decisions",
+        "red_team_evidence_objects",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
@@ -201,6 +203,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
         "red_team_finding_risk_acceptances", "red_team_release_decisions",
+        "red_team_evidence_objects",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
