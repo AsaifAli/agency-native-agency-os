@@ -207,6 +207,28 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             delete_event_id = delete_event.id
             db.commit()
 
+        # Once deletion is committed, neither a late legal hold nor a change
+        # to the exact object generation may race the external delete.
+        from sqlalchemy.exc import IntegrityError
+
+        with Admin() as db:
+            deleting = db.query(Artifact).filter_by(
+                id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            deleting.legal_hold = True
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
+        with Admin() as db:
+            deleting = db.query(Artifact).filter_by(
+                id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            deleting.object_version = "replacement-generation"
+            with pytest.raises(IntegrityError):
+                db.flush()
+            db.rollback()
+
         delete_message = OutboxMessage(
             id=delete_event_id,
             org_id=org_id,
