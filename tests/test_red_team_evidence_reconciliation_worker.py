@@ -191,6 +191,8 @@ def test_orphan_inventory_page_commits_candidates_and_cursor_in_one_transaction(
         db.calls.append((sql, params))
         if "load_red_team_evidence_inventory_scan" in sql:
             return _Rows([{
+                "org_id": "00000000-0000-0000-0000-000000000001",
+                "workspace_id": "00000000-0000-0000-0000-000000000002",
                 "key_marker": None, "version_marker": None,
                 "offset_value": 0, "status": "ready",
                 "page_count": 0, "version_count": 0, "completed_at": None,
@@ -244,6 +246,8 @@ def test_orphan_inventory_page_rejects_a_stale_cursor_before_recording_candidate
         db.calls.append((sql, parameters or {}))
         if "load_red_team_evidence_inventory_scan" in sql:
             return _Rows([{
+                "org_id": "00000000-0000-0000-0000-000000000001",
+                "workspace_id": "00000000-0000-0000-0000-000000000002",
                 "key_marker": "already-advanced", "version_marker": None,
                 "offset_value": 0, "status": "scanning",
                 "page_count": 1, "version_count": 1, "completed_at": None,
