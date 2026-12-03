@@ -665,6 +665,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     }]
                 },
             )
+            self._assert_request_live(request, check_control=True)
             processed += 1
         return processed
 
@@ -1190,11 +1191,10 @@ class ManagedAgentsRuntime(AgentRuntime):
                     )
                 try:
                     request.persist_external_run_id(session_id)
-                    self._assert_request_live(request)
                 except Exception:
                     # The provider create is not repeated. Replaying the same
-                    # session ID through the OS callback is safe and recovers a
-                    # lost commit acknowledgement because linking is idempotent.
+                    # session ID through the OS callback is safe and recovers
+                    # a lost commit acknowledgement because linking is idempotent.
                     try:
                         request.persist_external_run_id(session_id)
                     except Exception:
@@ -1204,6 +1204,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                             "The provider session was created but its ID could not be "
                             "persisted by Agency OS; reconcile before retrying."
                         ) from None
+                # Persist the provider ID before checking the deadline so a
+                # late session can be reconciled instead of being duplicated.
+                self._assert_request_live(request)
 
             resume_request = (request.request_metadata or {}).get("control_request") or {}
             if resume_request.get("action") == "resume" and resuming_existing_session:
