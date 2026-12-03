@@ -205,6 +205,46 @@ class ManagedAgentsRuntime(AgentRuntime):
             f"/v1/vaults/{vault_id}/credentials/{credential_id}/archive",
         )
 
+    def archive_vault_credential(self, vault_id: str, provider_credential_id: str) -> None:
+        """Archive and independently verify one exact persisted Vault credential ID.
+
+        This method is intentionally independent of execution/session callbacks so
+        the workspace-scoped maintenance worker can recover interrupted cleanup.
+        """
+        if (
+            not isinstance(vault_id, str)
+            or not re.fullmatch(r"vlt_[A-Za-z0-9_-]{1,150}", vault_id)
+            or not isinstance(provider_credential_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", provider_credential_id)
+        ):
+            raise RuntimeManualReviewRequired("Persisted Vault credential references are invalid.")
+
+        with self.client_factory() as client:
+            credentials = self._list_mcp_vault_credentials(client, vault_id)
+            matches = [
+                item for item in credentials
+                if item.get("id") == provider_credential_id
+            ]
+            if len(matches) != 1:
+                raise RuntimeManualReviewRequired(
+                    "The exact persisted Vault credential could not be uniquely verified."
+                )
+            if matches[0].get("archived_at") is None:
+                self._archive_mcp_vault_credential(
+                    client, vault_id, provider_credential_id,
+                )
+                # A successful POST is not proof of archival. Re-read provider
+                # state and persist completion only after archived_at is present.
+                credentials = self._list_mcp_vault_credentials(client, vault_id)
+                matches = [
+                    item for item in credentials
+                    if item.get("id") == provider_credential_id
+                ]
+            if len(matches) != 1 or matches[0].get("archived_at") is None:
+                raise RuntimeManualReviewRequired(
+                    "Anthropic Vault did not confirm archival of the exact credential."
+                )
+
     def _reconcile_mcp_vault_credential(
         self,
         client: httpx.Client,

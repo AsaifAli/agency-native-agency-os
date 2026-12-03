@@ -18,6 +18,7 @@ from app.worker.processor import process_one_execution
 from app.integrations.runtime_registry import is_runtime_available
 from app.worker.runtime_factory import get_runtime
 from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_usage
+from app.mcp_vault_cleanup import cleanup_pending_mcp_vault_credentials
 from app.machine_identity import expire_due_agent_sessions
 from app.retention import purge_due_retention_data
 from app.outbox_handlers import OUTBOX_HANDLERS
@@ -137,6 +138,25 @@ def _run_provider_usage_reconciliation(
     )
     return result["reconciled"]
 
+
+
+
+def _run_mcp_vault_cleanup(
+    session_factory: SessionFactory,
+    *,
+    worker_id: str,
+    batch_size: int,
+) -> int:
+    """Archive revoked provider credentials inside the current workspace lease."""
+    if not is_runtime_available("claude_managed_agents"):
+        return 0
+    runtime = get_runtime("claude_managed_agents")
+    return cleanup_pending_mcp_vault_credentials(
+        session_factory,
+        runtime=runtime,
+        worker_id=worker_id,
+        limit=min(batch_size, 10),
+    )
 
 
 def _run_session_maintenance(
@@ -331,7 +351,7 @@ def run_worker(
 
         if now >= next_maintenance_at:
             cursor_workspace_id = None
-            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
             while not stop_event.is_set():
                 # The database chooses exactly one workspace. The worker never
                 # receives an unscoped tenant inventory or chooses a tenant ID.
@@ -364,6 +384,7 @@ def run_worker(
                     }
                     published = retried = dead = requeued = 0
                     usage_reconciled = 0
+                    vault_credentials_archived = 0
                     red_team_recovered = 0
                     red_team_processed = 0
                     evidence_reconciled = {"checked": 0, "verified": 0, "missing": 0, "unverified": 0}
@@ -413,6 +434,12 @@ def run_worker(
                         usage_reconciled = _run_provider_usage_reconciliation(
                             scoped_factory, maintenance_batch_size,
                         )
+                    if not stop_event.is_set():
+                        vault_credentials_archived = _run_mcp_vault_cleanup(
+                            scoped_factory,
+                            worker_id=worker_id,
+                            batch_size=maintenance_batch_size,
+                        )
                     lease_heartbeat.assert_healthy()
                 finally:
                     try:
@@ -438,10 +465,12 @@ def run_worker(
                 totals[10] += red_team_recovered
                 totals[11] += red_team_processed
                 totals[12] += evidence_reconciled["checked"]
+                totals[13] += vault_credentials_archived
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
                     promoted, recovered, queued, expired_sessions,
                     published, retried, dead, requeued, usage_reconciled,
+                    vault_credentials_archived,
                     red_team_recovered, red_team_processed, evidence_reconciled["checked"],
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
                 ))
@@ -459,8 +488,8 @@ def run_worker(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
                     "delegated_queued=%s red_team_attempts_recovered=%s red_team_attempts_processed=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
-                    "tool_payloads_purged=%s red_team_evidence_reconciled=%s browser_sessions_pruned=%s",
-                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[12], pruned_browser_sessions,
+                    "tool_payloads_purged=%s red_team_evidence_reconciled=%s browser_sessions_pruned=%s vault_credentials_archived=%s",
+                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[12], pruned_browser_sessions, totals[13],
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 
