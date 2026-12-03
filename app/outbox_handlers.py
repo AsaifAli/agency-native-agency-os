@@ -84,8 +84,10 @@ def build_outbox_handlers(
             storage=artifact_storage,
             scanner=artifact_scanner,
         )
+        # Store events remain unregistered until bounded streaming upload
+        # transport is implemented; never claim work that the processor cannot
+        # complete without buffering an untrusted upload.
         handlers.update({
-            "artifact.store.requested": handler,
             "artifact.scan.requested": handler,
             "artifact.delete.requested": handler,
         })
