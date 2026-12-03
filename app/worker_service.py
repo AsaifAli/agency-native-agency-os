@@ -1309,6 +1309,10 @@ def complete_execution(
             usage=result.get("usage"),
         )
 
+    now = datetime.now(timezone.utc)
+    if execution.deadline_at is not None and _as_utc(execution.deadline_at) <= now:
+        raise ExecutionDeadlineExceeded("Execution deadline elapsed during result finalization.")
+
     execution.status = ExecutionStatus.succeeded
     metadata = dict(execution.request_metadata or {})
     metadata.pop("control_request", None)

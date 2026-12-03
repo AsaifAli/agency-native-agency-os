@@ -542,47 +542,57 @@ def process_one_execution(
                     info = request.get_mcp_provider_credential()
                     if isinstance(info, dict) and isinstance(info.get("credential_id"), str):
                         request.revoke_mcp_session_credential(info["credential_id"], reason)
-        runtime_result = runtime.start(request)
-        if request.control_check is not None and request.control_check() == "cancel":
-            raise RuntimeCancelled("OS cancellation request observed after provider return.")
         if (
             execution_deadline_at is not None
             and execution_deadline_at <= datetime.now(timezone.utc)
         ):
-            runtime_failure_usage = (
-                runtime_result.usage if isinstance(runtime_result.usage, dict) else None
-            )
             runtime_error = (
                 "EXECUTION_DEADLINE_EXCEEDED",
-                "The OS-owned execution deadline elapsed; late provider output was discarded.",
+                "The OS-owned execution deadline elapsed before provider dispatch.",
                 False,
             )
         else:
-            runtime_result, output_protection = protect_execution_result(runtime_result)
-            if output_protection.total_redactions:
-                try:
-                    with session_factory() as audit_db:
-                        record_event(
-                            audit_db, execution_org_id, None,
-                            "execution.output_redacted", "execution", execution_id,
-                            execution_workspace_id,
-                            {
-                                "redaction_counts": output_protection.redaction_counts,
-                                "data_class": execution_data_class.value,
-                            },
-                        )
-                        audit_db.commit()
-                except Exception:
-                    runtime_error = (
-                        "DATA_PROTECTION_AUDIT_FAILED",
-                        "Data-protection audit could not be persisted; provider output was discarded.",
-                        False,
-                    )
-            if runtime_error is None:
-                serialized_result = _serialize_result(runtime_result)
+            runtime_result = runtime.start(request)
+            if request.control_check is not None and request.control_check() == "cancel":
+                raise RuntimeCancelled("OS cancellation request observed after provider return.")
+            if (
+                execution_deadline_at is not None
+                and execution_deadline_at <= datetime.now(timezone.utc)
+            ):
                 runtime_failure_usage = (
                     runtime_result.usage if isinstance(runtime_result.usage, dict) else None
                 )
+                runtime_error = (
+                    "EXECUTION_DEADLINE_EXCEEDED",
+                    "The OS-owned execution deadline elapsed; late provider output was discarded.",
+                    False,
+                )
+            else:
+                runtime_result, output_protection = protect_execution_result(runtime_result)
+                if output_protection.total_redactions:
+                    try:
+                        with session_factory() as audit_db:
+                            record_event(
+                                audit_db, execution_org_id, None,
+                                "execution.output_redacted", "execution", execution_id,
+                                execution_workspace_id,
+                                {
+                                    "redaction_counts": output_protection.redaction_counts,
+                                    "data_class": execution_data_class.value,
+                                },
+                            )
+                            audit_db.commit()
+                    except Exception:
+                        runtime_error = (
+                            "DATA_PROTECTION_AUDIT_FAILED",
+                            "Data-protection audit could not be persisted; provider output was discarded.",
+                            False,
+                        )
+                if runtime_error is None:
+                    serialized_result = _serialize_result(runtime_result)
+                    runtime_failure_usage = (
+                        runtime_result.usage if isinstance(runtime_result.usage, dict) else None
+                    )
     except DataProtectionBlocked as exc:
         if settings.claude_managed_mcp_enabled and "revoke_terminal_mcp_credential" in locals():
             revoke_terminal_mcp_credential("MCP_EXECUTION_DATA_PROTECTION_BLOCKED")
