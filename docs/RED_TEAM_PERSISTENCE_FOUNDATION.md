@@ -28,7 +28,7 @@ A separate bounded provider inventory pass lists exact object versions under the
 
 Legacy evidence rows are rebound to the current scenario/data-class scope during migration. Rows whose scope digest changes are marked unverified until the worker re-verifies the exact object version.
 
-**Still partial:** no founder-approved retention schedule is configured, and physical evidence deletion is not exposed as an approval-gated workflow. Legal holds are not bypassed. The current worker-wide S3 credential is not workspace-scoped, so the adapter and inventory scanner must remain limited to synthetic/public demo data until per-workspace credential scoping (for example, STS session tags) is implemented and verified. No live bucket or production storage credentials have been configured or verified.
+**Still partial:** no founder-approved retention schedule is configured, and physical evidence deletion is not exposed as an approval-gated workflow. Legal holds are not bypassed. The adapter now assumes a short-lived IAM role separately for each storage operation, tagging the session with exact OrgId, WorkspaceId and Purpose values; static S3 keys and custom endpoints are rejected. This is an implemented code boundary, not proof of IAM enforcement. The bootstrap identity must be restricted to assuming only the configured role, and the role trust policy must require the session tags while its S3 policy must scope access to the matching tagged workspace prefix. These external IAM policies and cross-account STS behavior remain unverified. Until they are provisioned and independently tested, keep storage disabled or limited to synthetic/public demo data. No live bucket or production storage credentials have been configured or verified.
 
 ## Release governance
 
@@ -61,8 +61,8 @@ CI is responsible for the full backend suite, disposable-PostgreSQL migrations/R
 
 ## External configuration still required
 
-1. Provision a private, versioned S3-compatible bucket with all four Public Access Block settings enabled and server-side encryption. Supply worker-only credentials through the approved secret manager; keep `RED_TEAM_EVIDENCE_S3_ENABLED=false` until the bucket and IAM policy are reviewed.
-2. Restrict storage egress and IAM to the intended bucket/prefix. Do not use the current worker-wide credential for confidential client data.
+1. Provision a private, versioned AWS S3 bucket with all four Public Access Block settings enabled and server-side encryption. Configure `RED_TEAM_EVIDENCE_S3_WORKSPACE_ROLE_ARN`; static access keys and custom S3 endpoints are rejected. Keep `RED_TEAM_EVIDENCE_S3_ENABLED=false` until bucket, role trust and IAM policies are reviewed.
+2. Restrict the worker bootstrap identity to `sts:AssumeRole` on only that evidence role. Require `OrgId`, `WorkspaceId` and `Purpose=red-team-evidence` session tags in the role trust policy; use `${aws:PrincipalTag/OrgId}/${aws:PrincipalTag/WorkspaceId}` conditions to scope object operations. Verify cross-workspace denial and exact-prefix access with synthetic data before enabling storage.
 3. Provision the separate report signing private key and key ID through the API secret manager. Distribute the corresponding public key and key ID through an independent verifier trust configuration.
 4. Configure `RED_TEAM_RUNNER_ID`, `RED_TEAM_RUNNER_KEY_ID` and `RED_TEAM_RUNNER_PRIVATE_KEY_B64` only in the worker secret environment. The API and worker both need `RED_TEAM_TRUSTED_RUNNER_KEYS_JSON`; keep the private key out of API environments, source control and prompts. If signer fields are blank, Red Team attempts remain unclaimed; partial or mismatched configuration fails worker startup.
 5. Before enabling any scanner, provide a reviewed sandbox, egress allowlist, resource/time limits, trusted runner key distribution, cancellation/recovery and synthetic staging acceptance.

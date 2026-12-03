@@ -338,3 +338,85 @@ def test_s3_inventory_rejects_repeated_pagination_markers():
             org_id=ORG, workspace_id=WORKSPACE, limit=10,
             key_marker=marker, version_marker="v1",
         )
+
+
+
+def test_workspace_scoped_storage_assumes_distinct_tagged_role_for_each_scope():
+    from app.artifact_storage import WorkspaceScopedS3PrivateObjectStorage
+
+    class FakeSTS:
+        def __init__(self):
+            self.calls = []
+
+        def assume_role(self, **kwargs):
+            self.calls.append(kwargs)
+            number = len(self.calls)
+            return {"Credentials": {
+                "AccessKeyId": f"temporary-access-{number}",
+                "SecretAccessKey": f"temporary-secret-{number}",
+                "SessionToken": f"temporary-token-{number}",
+            }}
+
+    sts = FakeSTS()
+    clients = []
+
+    def client_factory(credentials):
+        client = FakeS3()
+        client.credentials = credentials
+        clients.append(client)
+        return client
+
+    storage = WorkspaceScopedS3PrivateObjectStorage(
+        sts_client=sts,
+        role_arn="arn:aws:iam::123456789012:role/agency-os-red-team-evidence",
+        external_id="agency-os-test-external-id",
+        bucket="agency-evidence",
+        prefix="private/red-team",
+        client_factory=client_factory,
+    )
+    content = b"synthetic workspace evidence"
+    digest = hashlib.sha256(content).hexdigest()
+    storage.put_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        content=content, sha256=digest, byte_size=len(content),
+    )
+    other_workspace = "00000000-0000-0000-0000-000000000099"
+    storage.put_private(
+        org_id=ORG, workspace_id=other_workspace, artifact_id=ARTIFACT,
+        content=content, sha256=digest, byte_size=len(content),
+    )
+
+    assert len(sts.calls) == 2
+    assert sts.calls[0]["Tags"] == [
+        {"Key": "OrgId", "Value": ORG},
+        {"Key": "WorkspaceId", "Value": WORKSPACE},
+        {"Key": "Purpose", "Value": "red-team-evidence"},
+    ]
+    assert sts.calls[1]["Tags"][1]["Value"] == other_workspace
+    assert sts.calls[0]["RoleSessionName"] != sts.calls[1]["RoleSessionName"]
+    assert sts.calls[0]["ExternalId"] == "agency-os-test-external-id"
+    assert clients[0].credentials["SessionToken"] != clients[1].credentials["SessionToken"]
+    assert len(clients[0].objects) == 1
+    assert len(clients[1].objects) == 1
+
+
+def test_workspace_scoped_storage_fails_closed_on_missing_assumed_credentials():
+    from app.artifact_storage import WorkspaceScopedS3PrivateObjectStorage
+
+    class BrokenSTS:
+        def assume_role(self, **kwargs):
+            return {"Credentials": {"AccessKeyId": "only-one-field"}}
+
+    storage = WorkspaceScopedS3PrivateObjectStorage(
+        sts_client=BrokenSTS(),
+        role_arn="arn:aws:iam::123456789012:role/agency-os-red-team-evidence",
+        bucket="agency-evidence",
+        prefix="private/red-team",
+        client_factory=lambda _credentials: FakeS3(),
+    )
+    with pytest.raises(ObjectStorageError, match="credentials or client"):
+        storage.put_private(
+            org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+            content=b"synthetic", sha256=hashlib.sha256(b"synthetic").hexdigest(),
+            byte_size=9,
+        )

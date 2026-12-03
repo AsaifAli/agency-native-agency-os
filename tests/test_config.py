@@ -124,3 +124,40 @@ def test_agency_and_managed_agents_mcp_must_share_origin_and_allowlist_when_both
             claude_managed_mcp_vault_id="vlt_test",
             claude_managed_mcp_enabled_tool_keys="workspace.knowledge.search",
         )
+
+
+
+def test_red_team_s3_requires_workspace_role_and_rejects_static_credentials():
+    base = dict(
+        _env_file=None,
+        red_team_evidence_s3_enabled=True,
+        red_team_evidence_s3_bucket="agency-evidence",
+    )
+    with pytest.raises(ValidationError, match="WORKSPACE_ROLE_ARN"):
+        Settings(**base)
+
+    with pytest.raises(ValidationError, match="static S3 credentials"):
+        Settings(
+            **base,
+            red_team_evidence_s3_workspace_role_arn=(
+                "arn:aws:iam::123456789012:role/agency-os-red-team-evidence"
+            ),
+            red_team_evidence_s3_access_key_id="static-access",
+            red_team_evidence_s3_secret_access_key="static-secret",
+        )
+
+
+def test_red_team_s3_accepts_workspace_role_and_optional_external_id():
+    settings = Settings(
+        _env_file=None,
+        red_team_evidence_s3_enabled=True,
+        red_team_evidence_s3_bucket="agency-evidence",
+        red_team_evidence_s3_workspace_role_arn=(
+            "arn:aws:iam::123456789012:role/agency-os-red-team-evidence"
+        ),
+        red_team_evidence_s3_workspace_external_id="agency-os-external-id",
+    )
+    assert settings.red_team_evidence_s3_workspace_role_arn.endswith(
+        "agency-os-red-team-evidence"
+    )
+    assert settings.red_team_evidence_s3_workspace_external_id == "agency-os-external-id"

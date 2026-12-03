@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     red_team_evidence_s3_endpoint_url: str = ""
     red_team_evidence_s3_access_key_id: str | None = None
     red_team_evidence_s3_secret_access_key: str | None = Field(default=None, repr=False)
+    red_team_evidence_s3_workspace_role_arn: str = ""
+    red_team_evidence_s3_workspace_external_id: str | None = Field(default=None, repr=False)
     red_team_evidence_s3_prefix: str = "red-team-evidence"
     red_team_evidence_s3_force_path_style: bool = False
 
@@ -149,8 +151,20 @@ class Settings(BaseSettings):
                 raise ValueError("RED_TEAM_EVIDENCE_S3_BUCKET must be a valid bucket name")
             if not isinstance(self.red_team_evidence_s3_region, str) or not self.red_team_evidence_s3_region.strip():
                 raise ValueError("RED_TEAM_EVIDENCE_S3_REGION is required")
-            if bool(self.red_team_evidence_s3_access_key_id) != bool(self.red_team_evidence_s3_secret_access_key):
-                raise ValueError("S3 access key ID and secret access key must be configured together")
+            if self.red_team_evidence_s3_access_key_id or self.red_team_evidence_s3_secret_access_key:
+                raise ValueError("static S3 credentials are prohibited; use workspace-scoped STS credentials")
+            if not re.fullmatch(
+                r"arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}",
+                self.red_team_evidence_s3_workspace_role_arn or "",
+            ):
+                raise ValueError("RED_TEAM_EVIDENCE_S3_WORKSPACE_ROLE_ARN must be a valid IAM role ARN")
+            if self.red_team_evidence_s3_endpoint_url:
+                raise ValueError("workspace-scoped STS credentials require the AWS S3 endpoint")
+            if self.red_team_evidence_s3_workspace_external_id is not None and (
+                not 2 <= len(self.red_team_evidence_s3_workspace_external_id) <= 1224
+                or any(ord(char) < 33 or ord(char) > 126 for char in self.red_team_evidence_s3_workspace_external_id)
+            ):
+                raise ValueError("RED_TEAM_EVIDENCE_S3_WORKSPACE_EXTERNAL_ID is invalid")
             endpoint = self.red_team_evidence_s3_endpoint_url
             if endpoint:
                 parsed = urlparse(endpoint)

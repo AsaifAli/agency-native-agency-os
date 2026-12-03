@@ -574,6 +574,116 @@ class S3PrivateObjectStorage:
 
 
 
+
+class WorkspaceScopedS3PrivateObjectStorage:
+    """Resolve short-lived S3 credentials for exactly one org/workspace per operation.
+
+    The bootstrap identity should only assume the configured evidence role. That
+    role must require OrgId, WorkspaceId and Purpose session tags and constrain
+    object access using those principal tags. Credentials are never cached.
+    """
+
+    def __init__(self, *, sts_client, role_arn: str, bucket: str, prefix: str,
+                 client_factory, external_id: str | None = None) -> None:
+        if not isinstance(role_arn, str) or not re.fullmatch(
+            r"arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}",
+            role_arn,
+        ):
+            raise ValueError("workspace evidence role ARN is invalid")
+        if external_id is not None and (
+            not isinstance(external_id, str) or not 2 <= len(external_id) <= 1224
+            or any(ord(char) < 33 or ord(char) > 126 for char in external_id)
+        ):
+            raise ValueError("workspace evidence role external ID is invalid")
+        if not callable(client_factory):
+            raise ValueError("workspace S3 client factory is required")
+        self._sts = sts_client
+        self._role_arn = role_arn
+        self._bucket = bucket
+        self._prefix = prefix
+        self._client_factory = client_factory
+        self._external_id = external_id
+
+    def _storage_for_scope(self, *, org_id: str, workspace_id: str) -> S3PrivateObjectStorage:
+        S3PrivateObjectStorage._logical_object_key(
+            org_id=org_id, workspace_id=workspace_id, artifact_id="scope-validation",
+        )
+        scope_digest = hashlib.sha256(
+            f"{org_id}:{workspace_id}".encode("utf-8")
+        ).hexdigest()[:24]
+        request = {
+            "RoleArn": self._role_arn,
+            "RoleSessionName": f"agency-os-red-team-{scope_digest}",
+            "DurationSeconds": 900,
+            "Tags": [
+                {"Key": "OrgId", "Value": org_id},
+                {"Key": "WorkspaceId", "Value": workspace_id},
+                {"Key": "Purpose", "Value": "red-team-evidence"},
+            ],
+        }
+        if self._external_id:
+            request["ExternalId"] = self._external_id
+        try:
+            assumed = self._sts.assume_role(**request)
+            credentials = assumed.get("Credentials") if isinstance(assumed, dict) else None
+            required = ("AccessKeyId", "SecretAccessKey", "SessionToken")
+            if not isinstance(credentials, dict) or any(
+                not isinstance(credentials.get(key), str) or not credentials[key]
+                for key in required
+            ):
+                raise ValueError("invalid assumed credentials")
+            client = self._client_factory(credentials)
+            return S3PrivateObjectStorage(client=client, bucket=self._bucket, prefix=self._prefix)
+        except (ObjectStorageError, StorageIntegrityError):
+            raise
+        except Exception:
+            raise ObjectStorageError(
+                "workspace-scoped S3 credentials or client could not be initialized"
+            ) from None
+
+    def put_private(self, *, org_id: str, workspace_id: str, artifact_id: str,
+                    content: bytes, sha256: str, byte_size: int) -> PrivateObjectReceipt:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).put_private(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+            content=content, sha256=sha256, byte_size=byte_size,
+        )
+
+    def read_private(self, *, org_id: str, workspace_id: str, artifact_id: str,
+                     object_version: str) -> bytes:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).read_private(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+            object_version=object_version,
+        )
+
+    def head_private(self, *, org_id: str, workspace_id: str, artifact_id: str,
+                     object_version: str) -> PrivateObjectReceipt:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).head_private(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+            object_version=object_version,
+        )
+
+    def delete_private(self, *, org_id: str, workspace_id: str, artifact_id: str,
+                       object_version: str) -> bool:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).delete_private(
+            org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
+            object_version=object_version,
+        )
+
+    def list_private_versions_page(self, *, org_id: str, workspace_id: str,
+                                   limit: int = 100, key_marker: str | None = None,
+                                   version_marker: str | None = None,
+                                   offset: int = 0) -> PrivateObjectInventoryPage:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).list_private_versions_page(
+            org_id=org_id, workspace_id=workspace_id, limit=limit,
+            key_marker=key_marker, version_marker=version_marker, offset=offset,
+        )
+
+    def list_private_versions(self, *, org_id: str, workspace_id: str,
+                              limit: int = 100) -> tuple[PrivateObjectVersion, ...]:
+        return self._storage_for_scope(org_id=org_id, workspace_id=workspace_id).list_private_versions(
+            org_id=org_id, workspace_id=workspace_id, limit=limit,
+        )
+
 def build_red_team_evidence_storage(settings):
     """Build the configured private S3 adapter for the worker, or leave it disabled."""
     if not settings.red_team_evidence_s3_enabled:
@@ -584,24 +694,38 @@ def build_red_team_evidence_storage(settings):
     except ImportError as exc:
         raise RuntimeError("boto3 is required when Red Team S3 evidence storage is enabled") from exc
 
-    client_options = {
-        "service_name": "s3",
-        "region_name": settings.red_team_evidence_s3_region,
-        "config": Config(
-            signature_version="s3v4",
-            connect_timeout=5,
-            read_timeout=15,
-            retries={"max_attempts": 3, "mode": "standard"},
-            s3={"addressing_style": "path" if settings.red_team_evidence_s3_force_path_style else "auto"},
-        ),
-    }
+    if not settings.red_team_evidence_s3_workspace_role_arn:
+        raise RuntimeError("RED_TEAM_EVIDENCE_S3_WORKSPACE_ROLE_ARN is required")
+    if settings.red_team_evidence_s3_access_key_id or settings.red_team_evidence_s3_secret_access_key:
+        raise RuntimeError("static S3 credentials are prohibited; use workspace-scoped STS credentials")
     if settings.red_team_evidence_s3_endpoint_url:
-        client_options["endpoint_url"] = settings.red_team_evidence_s3_endpoint_url
-    if settings.red_team_evidence_s3_access_key_id:
-        client_options["aws_access_key_id"] = settings.red_team_evidence_s3_access_key_id
-        client_options["aws_secret_access_key"] = settings.red_team_evidence_s3_secret_access_key
-    client = boto3.client(**client_options)
-    return S3PrivateObjectStorage(
-        client=client, bucket=settings.red_team_evidence_s3_bucket,
+        raise RuntimeError("workspace-scoped STS credentials require the AWS S3 endpoint")
+    common_config = Config(
+        signature_version="s3v4",
+        connect_timeout=5,
+        read_timeout=15,
+        retries={"max_attempts": 3, "mode": "standard"},
+        s3={"addressing_style": "path" if settings.red_team_evidence_s3_force_path_style else "auto"},
+    )
+    sts_client = boto3.client(
+        "sts", region_name=settings.red_team_evidence_s3_region, config=common_config,
+    )
+
+    def create_scoped_s3_client(credentials):
+        return boto3.client(
+            "s3",
+            region_name=settings.red_team_evidence_s3_region,
+            aws_access_key_id=credentials["AccessKeyId"],
+            aws_secret_access_key=credentials["SecretAccessKey"],
+            aws_session_token=credentials["SessionToken"],
+            config=common_config,
+        )
+
+    return WorkspaceScopedS3PrivateObjectStorage(
+        sts_client=sts_client,
+        role_arn=settings.red_team_evidence_s3_workspace_role_arn,
+        external_id=settings.red_team_evidence_s3_workspace_external_id,
+        bucket=settings.red_team_evidence_s3_bucket,
         prefix=settings.red_team_evidence_s3_prefix,
+        client_factory=create_scoped_s3_client,
     )
