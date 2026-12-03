@@ -257,6 +257,10 @@ def test_checkpoint_login_cannot_claim_under_another_authenticated_instance_iden
         engine.dispose()
 
 
+@pytest.mark.skipif(
+    not os.getenv("AGENCY_OS_TEST_DATABASE_URL"),
+    reason="Requires the disposable PostgreSQL superuser fixture to test legacy login retirement",
+)
 def test_legacy_shared_checkpoint_role_cannot_claim_even_if_login_is_enabled():
     import secrets
 
