@@ -26,6 +26,10 @@ def test_artifact_worker_completion_migration_binds_updates_to_exact_live_lease(
     assert "REVOKE ALL ON FUNCTION" in sql
     assert "TO agency_os_worker" in sql
     assert "FROM PUBLIC, agency_os_app" in sql
+    assert "guard_artifact_delete_fence" in sql
+    assert "NEW.status IN ('deleting', 'deleted')" in sql
+    assert "NEW.object_version IS DISTINCT FROM OLD.object_version" in sql
+    assert "NEW.legal_hold IS TRUE" in sql
 
 
 def test_artifact_worker_completion_migration_is_forward_only():
