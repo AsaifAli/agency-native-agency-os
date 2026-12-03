@@ -1807,10 +1807,10 @@ class ManagedAgentsRuntime(AgentRuntime):
                         cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
                     raise
                 create_started_at = datetime.now(timezone.utc) - timedelta(seconds=5)
+                self._assert_request_live(
+                    request, check_control=False, check_lease=False,
+                )
                 try:
-                    self._assert_request_live(
-                        request, check_control=False, check_lease=False,
-                    )
                     created = self._request(client, "POST", "/v1/sessions", json=body)
                 except RuntimeNotConfiguredError as exc:
                     # Only these explicit 4xx responses establish that the
@@ -1889,7 +1889,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                             cleanup_mcp("MCP_SESSION_CREATE_MALFORMED")
                         raise RuntimeManualReviewRequired(
                             "Claude Managed Agents returned a malformed session creation response or unusable ID; "
-                            "returning a usable ID; exact provider reconciliation did not "
+                            "exact provider reconciliation did not "
                             "find one unique session."
                         )
                 if request.persist_external_run_id is None:
