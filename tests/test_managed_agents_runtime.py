@@ -2260,6 +2260,11 @@ def test_provider_agent_must_match_exact_versioned_skill_references():
             return httpx.Response(200, json={
                 "id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [],
                 "skills": [{"type": "custom", "skill_id": skill_ref["skill_id"], "version": skill_ref["version"]}],
+                "tools": [{
+                    "type": "agent_toolset_20260401",
+                    "default_config": {"enabled": False},
+                    "configs": [{"type": "read", "name": "read", "enabled": True}],
+                }],
                 "multiagent": None,
             })
         return httpx.Response(404)
@@ -2447,3 +2452,20 @@ def test_multiagent_execution_requires_durable_provider_event_callback():
                 "advisor": {"type": "enabled", "model": "claude-opus-5-5"},
             },
         ))
+
+
+
+def test_skills_read_toolset_rejects_write_or_shell_access():
+    assert ManagedAgentsRuntime._is_skills_read_toolset({
+        "type": "agent_toolset_20260401",
+        "default_config": {"enabled": False},
+        "configs": [{"type": "read", "name": "read", "enabled": True}],
+    })
+    assert not ManagedAgentsRuntime._is_skills_read_toolset({
+        "type": "agent_toolset_20260401",
+        "default_config": {"enabled": False},
+        "configs": [
+            {"type": "read", "name": "read", "enabled": True},
+            {"type": "bash", "name": "bash", "enabled": True},
+        ],
+    })
