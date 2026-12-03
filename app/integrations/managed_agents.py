@@ -535,6 +535,28 @@ class ManagedAgentsRuntime(AgentRuntime):
         # of a custom tool waiting to resume; fail to review instead of timing out.
         return all(isinstance(event_id, str) and event_id in answered for event_id in event_ids)
 
+    @staticmethod
+    def _assert_request_live(
+        request: ExecutionRequest, *, check_control: bool = False,
+    ) -> None:
+        deadline = request.deadline_at
+        if deadline is not None:
+            if deadline.tzinfo is None or deadline.utcoffset() is None:
+                raise RuntimeNotConfiguredError(
+                    "The OS-owned execution deadline must be timezone-aware."
+                )
+            if datetime.now(timezone.utc) >= deadline:
+                raise RuntimeManualReviewRequired(
+                    "The OS deadline elapsed around provider work; completion requires review."
+                )
+        if request.lease_check is not None and request.lease_check() is not True:
+            raise RuntimeLeaseLost("Worker execution lease was lost around provider work.")
+        if check_control and request.control_check is not None:
+            if request.control_check() in {"cancel", "pause"}:
+                raise RuntimeManualReviewRequired(
+                    "Execution control arrived around provider work; side effects require review."
+                )
+
     def _process_custom_tool_events(
         self,
         client: httpx.Client,
@@ -568,6 +590,7 @@ class ManagedAgentsRuntime(AgentRuntime):
 
         processed = 0
         for event in pending:
+            self._assert_request_live(request, check_control=True)
             event_id = event["id"]
             name = event.get("name")
             payload = event.get("input")
@@ -595,12 +618,17 @@ class ManagedAgentsRuntime(AgentRuntime):
                     result = request.execute_custom_tool(name, payload, event_id)
                     if not isinstance(result, dict):
                         raise TypeError("Tool result must be an object.")
+                    # A callback may have committed a side effect before its
+                    # deadline/lease/control changed. Never return a late result.
+                    self._assert_request_live(request, check_control=True)
                 except RuntimeToolRejected:
                     result = {
                         "error": "OS_TOOL_CALL_REJECTED",
                         "message": "The Agency OS denied this tool call by policy.",
                     }
                     is_error = True
+                except (RuntimeManualReviewRequired, RuntimeLeaseLost):
+                    raise
                 except Exception:
                     # Infrastructure or unexpected adapter failures must reach the
                     # worker retry path; do not let the agent report false success.
@@ -623,6 +651,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                 })
                 is_error = True
 
+            self._assert_request_live(request, check_control=True)
             self._request(
                 client,
                 "POST",
@@ -965,6 +994,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         raise RuntimeManualReviewRequired(
                             "No execution-scoped MCP session preparation callback is available."
                         )
+                    self._assert_request_live(request, check_control=True)
                     prepared = request.prepare_mcp_session()
                     if (
                         not isinstance(prepared, dict)
@@ -982,6 +1012,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     }
                     mcp_url = self._mcp_session_url(prepared["session_id"])
                     try:
+                        self._assert_request_live(request, check_control=True)
                         provider_credential_id = self._create_mcp_vault_credential(
                             client,
                             request=request,
@@ -990,6 +1021,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                             mcp_url=mcp_url,
                         )
                         mcp_state["provider_credential_id"] = provider_credential_id
+                        self._assert_request_live(request, check_control=True)
                         if request.persist_mcp_provider_credential is None:
                             raise RuntimeManualReviewRequired(
                                 "No OS persistence callback exists for the Anthropic Vault credential."
@@ -999,6 +1031,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                             self.config.claude_managed_mcp_vault_id,
                             provider_credential_id,
                         )
+                        self._assert_request_live(request, check_control=True)
                     except RuntimeManualReviewRequired:
                         cleanup_mcp("MCP_VAULT_CREATE_AMBIGUOUS")
                         raise
@@ -1071,7 +1104,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                         )
                     # Fail closed: every new billable session must have a committed
                     # OS-owned reservation before the provider create request.
+                    self._assert_request_live(request, check_control=True)
                     request.reserve_provider_session()
+                    self._assert_request_live(request, check_control=True)
                 except Exception:
                     # MCP credentials are provisioned before the spend hold so a
                     # denial must revoke/archive them before leaving this attempt.
@@ -1079,6 +1114,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
                     raise
                 try:
+                    self._assert_request_live(request, check_control=True)
                     created = self._request(client, "POST", "/v1/sessions", json=body)
                 except RuntimeNotConfiguredError as exc:
                     # Only these explicit 4xx responses establish that the
@@ -1154,6 +1190,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     )
                 try:
                     request.persist_external_run_id(session_id)
+                    self._assert_request_live(request)
                 except Exception:
                     # The provider create is not repeated. Replaying the same
                     # session ID through the OS callback is safe and recovers a
@@ -1264,9 +1301,17 @@ class ManagedAgentsRuntime(AgentRuntime):
                     interrupt_sent = True
 
                 try:
+                    if request.deadline_at is not None and datetime.now(timezone.utc) >= request.deadline_at:
+                        raise RuntimeManualReviewRequired(
+                            "The OS deadline elapsed while polling the provider session."
+                        )
                     session = self._request(
                         client, "GET", f"/v1/sessions/{session_id}"
                     )
+                    if request.deadline_at is not None and datetime.now(timezone.utc) >= request.deadline_at:
+                        raise RuntimeManualReviewRequired(
+                            "The OS deadline elapsed while reading the provider session."
+                        )
                 except RuntimeNotConfiguredError:
                     cleanup_mcp("MCP_PROVIDER_SESSION_UNAVAILABLE")
                     raise
@@ -1287,6 +1332,10 @@ class ManagedAgentsRuntime(AgentRuntime):
                 # process them before waiting for session.status_idle.
                 try:
                     events = self._list_events(client, session_id)
+                    if request.deadline_at is not None and datetime.now(timezone.utc) >= request.deadline_at:
+                        raise RuntimeManualReviewRequired(
+                            "The OS deadline elapsed while reading provider events."
+                        )
                 except RuntimeNotConfiguredError:
                     cleanup_mcp("MCP_PROVIDER_EVENTS_UNAVAILABLE")
                     raise
@@ -1370,6 +1419,6 @@ class ManagedAgentsRuntime(AgentRuntime):
             raise RuntimeManualReviewRequired(
                 "Provider interruption was sent but the session/workflow runs did not drain before the deadline."
             )
-        raise RuntimeTransientError(
-            "Claude Managed Agents session exceeded the configured execution timeout."
+        raise RuntimeManualReviewRequired(
+            "Claude Managed Agents session exceeded its deadline without confirmed completion."
         )

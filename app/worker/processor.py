@@ -555,9 +555,20 @@ def process_one_execution(
                 False,
             )
         else:
+            if runtime_name != "claude_managed_agents" and request.control_check is not None:
+                pre_dispatch_control = request.control_check()
+                if pre_dispatch_control == "cancel":
+                    raise RuntimeCancelled("OS cancellation requested before provider dispatch.")
+                if pre_dispatch_control == "pause":
+                    raise RuntimePaused("OS pause requested before provider dispatch.")
             runtime_result = runtime.start(request)
-            if request.control_check is not None and request.control_check() == "cancel":
-                raise RuntimeCancelled("OS cancellation request observed after provider return.")
+            post_return_control = (
+                request.control_check() if request.control_check is not None else None
+            )
+            if post_return_control in {"cancel", "pause"}:
+                raise RuntimeManualReviewRequired(
+                    "Execution control arrived after provider return; completion is ambiguous."
+                )
             if (
                 execution_deadline_at is not None
                 and execution_deadline_at <= datetime.now(timezone.utc)
@@ -566,8 +577,8 @@ def process_one_execution(
                     runtime_result.usage if isinstance(runtime_result.usage, dict) else None
                 )
                 runtime_error = (
-                    "EXECUTION_DEADLINE_EXCEEDED",
-                    "The OS-owned execution deadline elapsed; late provider output was discarded.",
+                    "RUNTIME_REQUIRES_REVIEW",
+                    "The OS-owned deadline elapsed after provider dispatch; late provider output was discarded.",
                     False,
                 )
             else:
@@ -685,8 +696,8 @@ def process_one_execution(
     )
     if deadline_elapsed_after_runtime:
         runtime_error = (
-            "EXECUTION_DEADLINE_EXCEEDED",
-            "The OS-owned execution deadline elapsed; late provider output was discarded.",
+            "RUNTIME_REQUIRES_REVIEW",
+            "The OS-owned deadline elapsed after provider dispatch; late provider output was discarded.",
             False,
         )
     else:
@@ -732,33 +743,40 @@ def process_one_execution(
         )
         return execution_id
 
+    final_control_requires_review = False
     try:
         with session_factory() as db:
             heartbeat.assert_healthy()
-            if get_execution_control_request(
+            final_control = get_execution_control_request(
                 db,
                 execution_id=execution_id,
                 attempt_id=attempt_id,
                 worker_id=worker_id,
-            ) == "cancel":
-                acknowledge_execution_cancel(
-                    db,
-                    execution_id=execution_id,
-                    attempt_id=attempt_id,
-                    worker_id=worker_id,
+            )
+            if final_control in {"cancel", "pause"}:
+                # The control read holds the execution row lock. Release it
+                # before recording the terminal review failure.
+                db.rollback()
+                final_control_requires_review = True
+            else:
+                complete_execution(
+                    db, execution_id=execution_id, attempt_id=attempt_id,
+                    worker_id=worker_id, result=serialized_result,
                 )
                 db.commit()
-                return execution_id
-            complete_execution(
-                db, execution_id=execution_id, attempt_id=attempt_id,
-                worker_id=worker_id, result=serialized_result,
-            )
-            db.commit()
     except ExecutionDeadlineExceeded:
         _record_failure(
             session_factory, execution_id=execution_id, attempt_id=attempt_id,
-            worker_id=worker_id, error_code="EXECUTION_DEADLINE_EXCEEDED",
-            error_message="The OS-owned execution deadline elapsed; late provider output was discarded.",
+            worker_id=worker_id, error_code="RUNTIME_REQUIRES_REVIEW",
+            error_message="The OS-owned deadline elapsed during result finalization; provider completion is ambiguous.",
+            retryable=False, provider_usage=runtime_failure_usage,
+        )
+        return execution_id
+    if final_control_requires_review:
+        _record_failure(
+            session_factory, execution_id=execution_id, attempt_id=attempt_id,
+            worker_id=worker_id, error_code="RUNTIME_REQUIRES_REVIEW",
+            error_message="Execution control arrived during finalization; provider completion is ambiguous.",
             retryable=False, provider_usage=runtime_failure_usage,
         )
     return execution_id

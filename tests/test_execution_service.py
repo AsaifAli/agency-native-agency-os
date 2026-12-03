@@ -1,5 +1,6 @@
 
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import create_engine
@@ -14,6 +15,7 @@ from app.execution_service import (
     create_execution,
 )
 from app.config import settings
+from app.agent_registry_service import create_agent_version
 from app.models import (
     Agent,
     AuditEvent,
@@ -148,6 +150,7 @@ def test_create_execution_queues_and_audits(execution_context):
     assert execution.data_class == DataClass.synthetic
     assert execution.client_authorized is False
     assert execution.request_metadata == {}
+    assert execution.deadline_at is not None
 
     event = (
         ctx["db"].query(AuditEvent)
@@ -345,3 +348,58 @@ def test_agent_version_activation_and_rollback_are_append_only(execution_context
     assert agent.current_version_id == rollback.id
     versions = db.query(AgentVersion).filter_by(agent_id=agent.id).all()
     assert {row.version_number for row in versions} == {1, 2, 3}
+
+
+@pytest.mark.parametrize(
+    ("worker_timeout", "version_timeout", "expected_timeout"),
+    [(3600, 120, 120), (90, 120, 90)],
+)
+def test_create_execution_derives_deadline_from_pinned_managed_agents_version(
+    execution_context, monkeypatch, worker_timeout, version_timeout, expected_timeout,
+):
+    ctx = execution_context
+    db = ctx["db"]
+    agent = db.get(Agent, ctx["agent_id"])
+    agent.runtime = "claude_managed_agents"
+    agent.data_class = DataClass.public
+
+    version = create_agent_version(
+        db,
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        agent_id=agent.id,
+        name=agent.name,
+        department=agent.department,
+        instructions=agent.instructions or "",
+        runtime="claude_managed_agents",
+        data_class=DataClass.public,
+        runtime_config={"timeout_seconds": version_timeout},
+        change_reason="Test pinned runtime deadline",
+        created_by=ctx["user_id"],
+    )
+    agent.current_version_id = version.id
+    db.flush()
+
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda _runtime: True)
+    monkeypatch.setattr(
+        "app.execution_service.assert_managed_agents_eligible",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(settings, "worker_execution_timeout_seconds", worker_timeout)
+    monkeypatch.setattr(settings, "claude_managed_timeout_seconds", 900)
+
+    before = datetime.now(timezone.utc)
+    execution = create_test_execution(ctx)
+    remaining = (execution.deadline_at - before).total_seconds()
+
+    assert execution.agent_version_id == version.id
+    assert version.runtime_config == {"timeout_seconds": version_timeout}
+    assert expected_timeout - 5 <= remaining <= expected_timeout
+
+
+def test_create_execution_rejects_caller_supplied_deadline(execution_context):
+    with pytest.raises(TypeError, match="deadline_at"):
+        create_test_execution(
+            execution_context,
+            deadline_at=datetime.now(timezone.utc),
+        )

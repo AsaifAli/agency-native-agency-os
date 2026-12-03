@@ -116,7 +116,6 @@ def create_execution(
     idempotency_key: str,
     max_attempts: int = 3,
     required_capability_action: str | None = None,
-    deadline_at: datetime | None = None,
 ) -> Execution:
     """
     Create a queued execution.
@@ -161,21 +160,6 @@ def create_execution(
                 "Idempotency key was already used for a different execution"
             )
         return existing
-
-    now = datetime.now(timezone.utc)
-    maximum_deadline = now + timedelta(seconds=settings.worker_execution_timeout_seconds)
-    if deadline_at is None:
-        deadline_at = maximum_deadline
-    elif (
-        not isinstance(deadline_at, datetime)
-        or deadline_at.tzinfo is None
-        or deadline_at.utcoffset() is None
-        or deadline_at <= now
-        or deadline_at > maximum_deadline
-    ):
-        raise ValueError(
-            "deadline_at must be a timezone-aware future timestamp within the configured execution timeout"
-        )
 
     # Validate every resource within the requested organization and
     # workspace. Do not trust IDs supplied by the caller independently.
@@ -248,6 +232,24 @@ def create_execution(
 
     agent_version = ensure_initial_agent_version(db, agent, created_by=requested_by)
     _validate_runtime_policy(agent)
+
+    # The OS owns the absolute deadline. Managed Agents use the immutable
+    # timeout on the exact AgentVersion pinned below; other runtimes retain
+    # the existing worker-wide timeout until an explicit policy is defined.
+    timeout_seconds = settings.worker_execution_timeout_seconds
+    if agent_version.runtime == "claude_managed_agents":
+        runtime_config = agent_version.runtime_config or {}
+        version_timeout = runtime_config.get(
+            "timeout_seconds", settings.claude_managed_timeout_seconds,
+        )
+        if (
+            isinstance(version_timeout, bool)
+            or not isinstance(version_timeout, int)
+            or not 30 <= version_timeout <= 3600
+        ):
+            raise ValueError("Pinned Managed Agents timeout is invalid")
+        timeout_seconds = min(timeout_seconds, version_timeout)
+    deadline_at = datetime.now(timezone.utc) + timedelta(seconds=timeout_seconds)
 
     execution = Execution(
         org_id=org_id,

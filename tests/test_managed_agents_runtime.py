@@ -1917,7 +1917,7 @@ def test_managed_agents_session_deadline_stops_polling_without_claiming_success(
         clock=lambda: next(ticks),
     )
 
-    with pytest.raises(RuntimeTransientError, match="execution timeout"):
+    with pytest.raises(RuntimeManualReviewRequired, match="deadline"):
         runtime.start(request())
 
     assert ("POST", "/v1/sessions") in calls
@@ -2012,7 +2012,7 @@ def test_managed_agents_bounds_polling_by_os_deadline():
         clock=lambda: next(ticks),
     )
 
-    with pytest.raises(RuntimeTransientError, match="execution timeout"):
+    with pytest.raises(RuntimeManualReviewRequired, match="deadline"):
         runtime.start(request(
             deadline_at=datetime.now(timezone.utc) + timedelta(seconds=1),
         ))
@@ -2020,3 +2020,57 @@ def test_managed_agents_bounds_polling_by_os_deadline():
     assert ("POST", "/v1/sessions") in calls
     assert ("GET", "/v1/sessions/sesn_os_deadline") not in calls
 
+
+
+def test_managed_agents_discards_tool_result_when_callback_finishes_after_deadline():
+    from app.tool_registry import managed_agent_custom_tool_definitions
+
+    tool = next(
+        item for item in managed_agent_custom_tool_definitions()
+        if item["name"] == "os_system_health_read"
+    )
+    posted = []
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [tool], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"id": "sesn_late_tool"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_late_tool":
+            return httpx.Response(200, json={"id": "sesn_late_tool", "status": "running"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_late_tool/events":
+            return httpx.Response(200, json={"data": [{
+                "type": "agent.custom_tool_use",
+                "id": "evt_late_tool",
+                "name": "os_system_health_read",
+                "input": {},
+            }]})
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_late_tool/events":
+            posted.extend(json.loads(req.content)["events"])
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(404)
+
+    req = request()
+    req.deadline_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+
+    def late_callback(*_args):
+        req.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        return {"ok": True}
+
+    req.execute_custom_tool = late_callback
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(RuntimeManualReviewRequired, match="deadline"):
+        runtime.start(req)
+
+    assert posted == []

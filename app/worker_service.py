@@ -1458,8 +1458,9 @@ def fail_execution(
         and _as_utc(execution.deadline_at) <= now
     )
     if deadline_elapsed:
-        error_code = "EXECUTION_DEADLINE_EXCEEDED"
-        error_message = "The OS-owned execution deadline elapsed; no retry will be scheduled."
+        if error_code != "RUNTIME_REQUIRES_REVIEW":
+            error_code = "EXECUTION_DEADLINE_EXCEEDED"
+            error_message = "The OS-owned execution deadline elapsed; no retry will be scheduled."
         retryable = False
 
     if provider_usage is not None:

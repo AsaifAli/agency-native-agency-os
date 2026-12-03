@@ -189,13 +189,12 @@ def test_claim_creates_attempt_and_audit_event(worker_context):
     assert event.payload["worker_id"] == "worker-test-1"
 
 
-def test_execution_deadline_cannot_exceed_configured_timeout(worker_context):
-    ctx = worker_context
-    deadline = datetime.now(timezone.utc) + timedelta(
-        seconds=settings.worker_execution_timeout_seconds + 1
-    )
-    with pytest.raises(ValueError, match="configured execution timeout"):
-        create_worker_execution(ctx, deadline_at=deadline)
+def test_execution_deadline_is_not_caller_supplied(worker_context):
+    with pytest.raises(TypeError, match="deadline_at"):
+        create_worker_execution(
+            worker_context,
+            deadline_at=datetime.now(timezone.utc),
+        )
 
 
 def test_claim_skips_execution_after_os_deadline(worker_context):
@@ -691,6 +690,7 @@ def test_retryable_failure_schedules_retry(worker_context):
     db = ctx["db"]
 
     execution, attempt, worker_id = start_running_attempt(ctx)
+    original_deadline = utc_datetime(execution.deadline_at)
 
     failed_execution, failed_attempt = fail_execution(
         db,
@@ -705,6 +705,7 @@ def test_retryable_failure_schedules_retry(worker_context):
     )
 
     assert failed_execution.status == ExecutionStatus.retry_wait
+    assert utc_datetime(failed_execution.deadline_at) == original_deadline
     assert failed_execution.finished_at is None
     assert failed_execution.next_retry_at is not None
     assert failed_execution.error_code == "TEMPORARY_ERROR"
@@ -3091,3 +3092,47 @@ def test_red_team_scope_loader_rejects_missing_or_expired_capability():
 
     with pytest.raises(WorkerServiceError, match="stale or no longer authorized"):
         get_red_team_assessment_scope(FakeDB(), capability)
+
+
+@pytest.mark.parametrize("control_action", [None, "cancel", "pause"])
+def test_processor_requires_review_for_late_or_interrupted_provider_completion(
+    worker_context, monkeypatch, control_action,
+):
+    ctx = worker_context
+    execution, session_factory = mock_worker_context(ctx)
+
+    if control_action is None:
+        execution.deadline_at = datetime.now(timezone.utc) + timedelta(seconds=2)
+        ctx["db"].commit()
+
+    class LateOrInterruptedRuntime:
+        def start(self, request):
+            if control_action is None:
+                time.sleep(2.1)
+            else:
+                request.control_check = lambda: control_action
+            return ExecutionResult(
+                provider="mock",
+                external_run_id="mock-ambiguous-completion",
+                status="succeeded",
+                detail="Provider returned a success after interruption/deadline.",
+            )
+
+    monkeypatch.setattr(
+        processor_module, "get_runtime", lambda _name: LateOrInterruptedRuntime()
+    )
+    processed = process_one_execution(
+        worker_id="ambiguous-provider-completion",
+        session_factory=session_factory,
+    )
+
+    assert processed == execution.id
+    ctx["db"].expire_all()
+    saved = ctx["db"].get(Execution, execution.id)
+    attempt = ctx["db"].query(ExecutionAttempt).filter_by(
+        execution_id=execution.id
+    ).one()
+    assert saved.status == ExecutionStatus.failed
+    assert saved.error_code == "RUNTIME_REQUIRES_REVIEW"
+    assert saved.result is None
+    assert attempt.error_code == "RUNTIME_REQUIRES_REVIEW"
