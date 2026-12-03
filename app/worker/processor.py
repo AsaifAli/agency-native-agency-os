@@ -440,7 +440,8 @@ def process_one_execution(
                 callback_db.commit()
 
         def persist_provider_event(snapshot: dict) -> None:
-            from app.models import AuditEvent, ExecutionAttempt
+            from sqlalchemy.exc import IntegrityError
+            from app.models import ExecutionAttempt
             required = {
                 "provider_event_id", "provider_session_id", "provider_event_type",
                 "status", "session_thread_id", "workflow_run_id", "agent_name",
@@ -462,23 +463,19 @@ def process_one_execution(
                     or attempt.external_run_id != snapshot["provider_session_id"]
                 ):
                     raise RuntimeError("Provider orchestration event lost its execution lease or session binding.")
-                existing = callback_db.query(AuditEvent.payload).filter_by(
-                    org_id=execution_org_id, workspace_id=execution_workspace_id,
-                    event_type="execution.provider_orchestration_event",
-                    resource_type="execution", resource_id=execution_id,
-                ).all()
-                for row in existing:
-                    payload = row[0]
-                    if isinstance(payload, dict) and payload.get("provider_event_id") == snapshot["provider_event_id"]:
-                        if payload != snapshot:
-                            raise RuntimeError("Provider event ID was replayed with different metadata.")
+                try:
+                    record_event(
+                        callback_db, execution_org_id, None,
+                        "execution.provider_orchestration_event", "execution", execution_id,
+                        execution_workspace_id, snapshot,
+                    )
+                    callback_db.commit()
+                except IntegrityError as exc:
+                    callback_db.rollback()
+                    constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+                    if constraint == "uq_audit_provider_orchestration_event":
                         return
-                record_event(
-                    callback_db, execution_org_id, None,
-                    "execution.provider_orchestration_event", "execution", execution_id,
-                    execution_workspace_id, snapshot,
-                )
-                callback_db.commit()
+                    raise
 
         def check_execution_control() -> str | None:
             with session_factory() as control_db:

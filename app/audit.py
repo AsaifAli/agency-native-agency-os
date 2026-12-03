@@ -19,7 +19,15 @@ def record_event(
     if payload is not None and not isinstance(payload, dict):
         raise DataProtectionBlocked("INVALID_UNTRUSTED_PAYLOAD")
     trusted_internal_id_keys = (
-        {"report_sha256"} if event_type == "red_team.report.generated" else frozenset()
+        {"report_sha256"} if event_type == "red_team.report.generated"
+        else (
+            {
+                "provider_event_id", "provider_session_id", "session_thread_id",
+                "workflow_run_id", "phase_id", "os_agent_id", "os_agent_version_id",
+            }
+            if event_type == "execution.provider_orchestration_event"
+            else frozenset()
+        )
     )
     safe_payload, _report = protect_untrusted_payload(
         payload or {}, trusted_internal_id_keys=trusted_internal_id_keys,
