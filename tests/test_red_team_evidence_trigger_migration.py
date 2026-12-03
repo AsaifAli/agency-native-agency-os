@@ -78,5 +78,6 @@ def test_scope_digest_repair_recomputes_legacy_scope_and_blocks_stale_clearance(
     assert "attempt.scenario_id" in source
     assert "encode(sha256(convert_to(concat_ws(" in source
     assert "EVIDENCE_SCOPE_REPAIRED_REVERIFY_REQUIRED" in source
-    assert "status = 'unverified'" in source
-    assert "last_verified_at = NULL" in source
+    assert "THEN 'unverified'" in source
+    assert "last_verified_at = CASE" in source
+    assert "WHEN expected.scope_mismatch THEN NULL" in source

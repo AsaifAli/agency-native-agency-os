@@ -530,7 +530,7 @@ def test_red_team_evidence_reconciliation_follows_trigger_hardening():
     assert _is_ancestor(script, "j2k4m6n8p0q2", "k3l5m7n9p1r3")
 
 
-def test_red_team_evidence_scenario_column_repair_is_latest_migration():
+def test_red_team_evidence_scenario_column_repair_precedes_scope_digest_repair():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
