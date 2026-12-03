@@ -542,3 +542,62 @@ class RedTeamEvidenceInventoryScan(Base):
     last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+
+class RedTeamReportArtifact(Base):
+    """Immutable, workspace-scoped signed report snapshot persisted in PostgreSQL."""
+
+    __tablename__ = "red_team_report_artifacts"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "id",
+            name="uq_red_team_report_artifacts_scope_id",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "assessment_id"],
+            [
+                "red_team_assessments.org_id",
+                "red_team_assessments.workspace_id",
+                "red_team_assessments.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_red_team_report_artifact_assessment_scope",
+        ),
+        ForeignKeyConstraint(
+            ["created_by_user_id"], ["users.id"],
+            ondelete="RESTRICT",
+            name="fk_red_team_report_artifact_creator",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "assessment_id", "report_type", "sha256",
+            name="uq_red_team_report_artifact_snapshot",
+        ),
+        CheckConstraint(
+            "report_type IN ('technical','executive')",
+            name="ck_red_team_report_artifact_type",
+        ),
+        CheckConstraint(
+            "sha256 ~ '^[a-f0-9]{64}$'",
+            name="ck_red_team_report_artifact_sha256",
+        ),
+        CheckConstraint(
+            "length(signer_id) BETWEEN 1 AND 64",
+            name="ck_red_team_report_artifact_signer",
+        ),
+        Index(
+            "ix_red_team_report_artifact_scope_created",
+            "org_id", "workspace_id", "assessment_id", "report_type", "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    assessment_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    report_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    signer_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    signed_envelope: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
