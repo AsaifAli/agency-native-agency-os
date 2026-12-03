@@ -190,3 +190,42 @@ def test_provision_agent_refuses_update_when_provider_version_drifted(tmp_path):
     )) as client:
         with pytest.raises(AgentProvisioningError, match="changed since"):
             provision_agent(client, journal, "market-research", manifest(system="Changed."))
+
+
+@pytest.mark.parametrize("tool_names", [[{}], [None], [1]])
+def test_build_agent_payload_rejects_non_string_tool_names(tool_names):
+    with pytest.raises(AgentProvisioningError, match="tool_names"):
+        build_agent_payload(manifest(tool_names=tool_names))
+
+
+def test_provision_agent_marks_explicit_existing_agent_as_updated(tmp_path):
+    journal = tmp_path / "agents.json"
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={
+                "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+                "version": 1,
+                "archived_at": None,
+            })
+        return httpx.Response(200, json={
+            "id": "agent_01AbCdEfGhIjKlMnOpQrStUv",
+            "version": 2,
+            "archived_at": None,
+        })
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        result = provision_agent(
+            client, journal, "market-research", manifest(),
+            existing_agent_id="agent_01AbCdEfGhIjKlMnOpQrStUv",
+        )
+    assert result["status"] == "updated"
+
+
+def test_provision_agent_journals_non_object_success_response_for_manual_review(tmp_path):
+    journal = tmp_path / "agents.json"
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=["unexpected"])
+    )) as client:
+        with pytest.raises(AgentProvisioningError, match="Agent object"):
+            provision_agent(client, journal, "market-research", manifest())
+    stored = json.loads(journal.read_text())
+    assert stored["agents"]["market-research"]["status"] == "manual_review"

@@ -146,10 +146,14 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
     model = _validate_model(manifest.get("model"))
 
     tool_names = manifest.get("tool_names", [])
-    if not isinstance(tool_names, list) or len(tool_names) > 30 or len(tool_names) != len(set(tool_names)):
+    if (
+        not isinstance(tool_names, list) or len(tool_names) > 30
+        or any(not isinstance(name, str) for name in tool_names)
+        or len(tool_names) != len(set(tool_names))
+    ):
         raise AgentProvisioningError("tool_names must be a unique list of at most 30 OS custom tools.")
     definitions = {item["name"]: item for item in managed_agent_custom_tool_definitions()}
-    if any(not isinstance(name, str) or name not in definitions for name in tool_names):
+    if any(name not in definitions for name in tool_names):
         raise AgentProvisioningError("tool_names contains a tool outside the no-approval OS tool registry.")
     tools = [definitions[name] for name in tool_names]
 
@@ -278,6 +282,7 @@ def provision_agent(
         operation = "create_pending"
 
     previous = current
+    was_update = bool(existing_agent_id)
     journal["agents"][key] = {
         "status": operation,
         "agent_id": existing_agent_id,
@@ -307,9 +312,13 @@ def provision_agent(
         journal["agents"][key]["status"] = "manual_review"
         _save_journal(journal_path, journal)
         raise AgentProvisioningError("Provider Agent write returned invalid JSON; reconcile manually.") from exc
+    if not isinstance(result, dict):
+        journal["agents"][key]["status"] = "manual_review"
+        _save_journal(journal_path, journal)
+        raise AgentProvisioningError("Provider write succeeded without a reconcilable Agent object.")
     returned_id, returned_version = result.get("id"), result.get("version")
     if (
-        not isinstance(result, dict) or not isinstance(returned_id, str)
+        not isinstance(returned_id, str)
         or not _AGENT_ID_RE.fullmatch(returned_id)
         or isinstance(returned_version, bool) or not isinstance(returned_version, int)
         or returned_version < 1 or result.get("archived_at")
@@ -325,7 +334,7 @@ def provision_agent(
         "config_sha256": digest,
     }
     _save_journal(journal_path, journal)
-    return {"key": key, "agent_id": returned_id, "version": returned_version, "status": "created" if previous is None else "updated"}
+    return {"key": key, "agent_id": returned_id, "version": returned_version, "status": "updated" if was_update else "created"}
 
 
 def main() -> int:
