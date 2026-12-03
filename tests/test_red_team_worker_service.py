@@ -425,8 +425,8 @@ def test_red_team_completion_adapter_uses_atomic_signed_attestation_rpc():
         "environment": capability.environment, "data_class": capability.data_class,
         "pack_version": capability.pack_version, "outcome": "passed", "passed": True,
         "evidence_references": ["evidence://run/1"],
-        "runner_image_digest": "sha256:" + "1".repeat(64),
-        "toolchain_digest": "sha256:" + "2".repeat(64),
+        "runner_image_digest": "sha256:" + "1" * 64,
+        "toolchain_digest": "sha256:" + "2" * 64,
         "execution_started_at": "2026-12-03T10:00:00+00:00",
         "execution_finished_at": "2026-12-03T10:00:01+00:00",
     }
