@@ -23,7 +23,7 @@ def upgrade() -> None:
         SET search_path = pg_catalog, public, agency_os_private
         SET row_security = off
         AS $function$
-        DECLARE active_scope record; candidate record;
+        DECLARE active_scope record; candidate record; encoded_version_token text;
         BEGIN
             IF session_user <> 'agency_os_worker'
                OR p_artifact_id IS NULL
@@ -58,6 +58,13 @@ def upgrade() -> None:
                     USING ERRCODE = '42501';
             END IF;
 
+            -- The evidence index stores canonical base64url version tokens,
+            -- while provider inventory returns the raw immutable provider ID.
+            encoded_version_token := rtrim(translate(
+                replace(encode(convert_to(p_object_version_token, 'UTF8'), 'base64'), E'\\n', ''),
+                '+/', '-_'
+            ), '=');
+
             -- Exact indexed versions are not orphans. The artifact ID alone
             -- is intentionally insufficient: every provider version is compared.
             IF EXISTS (
@@ -66,7 +73,7 @@ def upgrade() -> None:
                 WHERE evidence.org_id = active_scope.org_id
                   AND evidence.workspace_id = active_scope.workspace_id
                   AND evidence.artifact_id = p_artifact_id
-                  AND evidence.object_version_token = p_object_version_token
+                  AND evidence.object_version_token = encoded_version_token
             ) THEN
                 RETURN true;
             END IF;
