@@ -1194,6 +1194,64 @@ def test_emergency_dispatch_stop_blocks_new_claude_session_reservations(spend_co
 
 
 
+def test_monthly_spend_limit_fails_execution_without_retry_or_provider_call(
+    spend_context, monkeypatch,
+):
+    ctx = spend_context
+    now = datetime.now(timezone.utc)
+    period_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
+    if now.month == 12:
+        period_end = datetime(now.year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        period_end = datetime(now.year, now.month + 1, 1, tzinfo=timezone.utc)
+    execution = create_execution(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        task_id=ctx["task_id"], agent_id=ctx["agent_id"],
+        requested_by=ctx["user_id"], idempotency_key=f"cap-{uuid.uuid4().hex}",
+    )
+    ctx["db"].add_all([
+        ProviderSpendPolicy(
+            org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            provider="claude_managed_agents", currency="USD",
+            period_kind="calendar_month", limit_minor=100, enabled=True,
+            dispatch_enabled=True, created_by=ctx["user_id"],
+        ),
+        ProviderSpendAccount(
+            org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            provider="claude_managed_agents", currency="USD",
+            period_start=period_start, period_end=period_end,
+            reserved_minor=0, settled_minor=100, unknown_minor=0, version=1,
+        ),
+    ])
+    ctx["db"].commit()
+
+    import app.worker.processor as processor
+    provider_calls = []
+
+    class Runtime:
+        def start(self, request):
+            request.reserve_provider_session()
+            provider_calls.append("create")
+            raise AssertionError("provider create must not run after cap rejection")
+
+    monkeypatch.setattr(processor, "get_runtime", lambda runtime_name: Runtime())
+    processed = processor.process_one_execution(
+        worker_id="spend-cap-worker", session_factory=ctx["Session"],
+    )
+
+    assert processed == execution.id
+    ctx["db"].expire_all()
+    saved = ctx["db"].get(Execution, execution.id)
+    assert saved.status == ExecutionStatus.failed
+    assert saved.error_code == "PROVIDER_SPEND_LIMIT_EXCEEDED"
+    assert saved.next_retry_at is None
+    assert provider_calls == []
+    assert ctx["db"].query(ProviderSpendReservation).count() == 0
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert account.reserved_minor == 0
+    assert account.settled_minor == 100
+
+
 def test_emergency_dispatch_stop_fails_execution_without_retry_or_provider_call(
     spend_context, monkeypatch,
 ):
