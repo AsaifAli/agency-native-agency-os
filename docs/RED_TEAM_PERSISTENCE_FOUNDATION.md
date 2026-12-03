@@ -22,11 +22,13 @@ The worker claims one scenario attempt at a time using the existing workspace ca
 
 Evidence references are indexed from terminal attempts and bound to the exact assessment/attempt/scenario/data-class scope. The optional S3-compatible adapter requires bucket versioning, all four bucket Public Access Block settings and server-side encryption on writes. It reads and deletes exact object versions. It is disabled by default.
 
-A bounded reconciliation worker uses the existing workspace maintenance capability and SECURITY DEFINER RPCs; it has no direct evidence-table write privilege. It checks exact object version, key, digest, byte size and embedded scope. Missing objects and integrity failures cannot support release clearance; provider outages are recorded as unverified, not missing.
+A bounded reconciliation worker uses the existing workspace maintenance capability and SECURITY DEFINER RPCs; it has no direct evidence-table write privilege. It checks exact object version, key, digest, byte size and embedded scope. Missing objects and integrity failures cannot support release clearance; provider outages during indexed-evidence verification are recorded as unverified, not missing.
+
+A separate bounded provider inventory pass lists exact object versions under the current workspace prefix. S3 continuation markers and offsets are persisted in a workspace-scoped cursor; every page is fetched outside the database transaction, then candidate observations and cursor advancement are committed atomically through capability-checked SECURITY DEFINER RPCs. Indexed versions are excluded using the canonical base64url version-token encoding. Unindexed exact versions are recorded as non-destructive candidates; repeated observations are idempotently summarized and audited. Stale cursors, malformed provider entries and workspace mismatches fail closed. Completed scans are refreshed after 24 hours. A provider-list failure leaves the cursor and candidate state unchanged for retry. This scanner does not read object contents or delete provider versions.
 
 Legacy evidence rows are rebound to the current scenario/data-class scope during migration. Rows whose scope digest changes are marked unverified until the worker re-verifies the exact object version.
 
-**Still partial:** no founder-approved retention schedule is configured; provider-side object listing/orphan discovery is not implemented; and physical evidence deletion is not yet exposed as an approval-gated workflow. Legal holds are not bypassed. The current worker-wide S3 credential is not workspace-scoped, so the adapter must remain limited to synthetic/public demo data until per-workspace credential scoping (for example, STS session tags) is implemented and verified.
+**Still partial:** no founder-approved retention schedule is configured, and physical evidence deletion is not exposed as an approval-gated workflow. Legal holds are not bypassed. The current worker-wide S3 credential is not workspace-scoped, so the adapter and inventory scanner must remain limited to synthetic/public demo data until per-workspace credential scoping (for example, STS session tags) is implemented and verified. No live bucket or production storage credentials have been configured or verified.
 
 ## Release governance
 
@@ -51,6 +53,9 @@ The synthetic engine covers the bounded scenario pack. The worker acceptance tes
 - `tests/test_red_team_reporting.py`
 - `tests/test_red_team_api.py`
 - `tests/test_red_team_evidence_trigger_migration.py`
+- `tests/test_red_team_evidence_reconciliation_worker.py`
+- `tests/test_red_team_worker_postgres.py`
+- `tests/test_artifact_storage_s3.py`
 
 CI is responsible for the full backend suite, disposable-PostgreSQL migrations/RLS integration and frontend build. A passing synthetic test suite does not establish real S3 configuration, sandbox/egress enforcement, penetration-test coverage or production readiness.
 
@@ -62,4 +67,4 @@ CI is responsible for the full backend suite, disposable-PostgreSQL migrations/R
 4. Configure `RED_TEAM_RUNNER_ID`, `RED_TEAM_RUNNER_KEY_ID` and `RED_TEAM_RUNNER_PRIVATE_KEY_B64` only in the worker secret environment. The API and worker both need `RED_TEAM_TRUSTED_RUNNER_KEYS_JSON`; keep the private key out of API environments, source control and prompts. If signer fields are blank, Red Team attempts remain unclaimed; partial or mismatched configuration fails worker startup.
 5. Before enabling any scanner, provide a reviewed sandbox, egress allowlist, resource/time limits, trusted runner key distribution, cancellation/recovery and synthetic staging acceptance.
 6. Before production release, implement the deployment adapter and atomic approval/clearance consumption with durable outbox execution and artifact-digest binding.
-7. Before retention or deletion, define a founder-approved retention policy, legal-hold semantics, approval-gated exact-version deletion and provider-side orphan reconciliation.
+7. Before retention or deletion, define a founder-approved retention policy, legal-hold semantics, approval-gated exact-version deletion and backup/artifact cleanup reconciliation.
