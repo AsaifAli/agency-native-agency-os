@@ -210,7 +210,8 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         red_team_evidence_storage=evidence_storage,
     )
 
-    expire_queued.assert_called_once_with(sessions[0], limit=10)
+    # Execution maintenance uses a workspace-scoped session, after the separate scope-claim session.
+    expire_queued.assert_called_once_with(sessions[1], limit=10)
     promote.assert_called_once()
     recover.assert_called_once()
     red_team_recovery.assert_called_once()
