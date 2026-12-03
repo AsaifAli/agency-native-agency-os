@@ -464,6 +464,10 @@ class RedTeamEvidenceOrphanCandidate(Base):
             "org_id", "workspace_id", "artifact_id", "object_version_token",
             name="uq_red_team_evidence_orphan_exact_version",
         ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
+            ondelete="CASCADE", name="fk_red_team_evidence_orphan_workspace_scope",
+        ),
         CheckConstraint(
             "status IN ('discovered','manual_review','resolved')",
             name="ck_red_team_evidence_orphan_candidate_status",
