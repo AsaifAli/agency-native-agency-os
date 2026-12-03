@@ -190,16 +190,17 @@ def sign_red_team_report(report: dict, *, key_id: str, private_key_b64: str) -> 
         "report": report,
         "sha256": hashlib.sha256(canonical).hexdigest(),
         "key_id": key_id,
-        "public_key_b64": base64.b64encode(public_key).decode("ascii"),
         "signature_b64": base64.b64encode(signature).decode("ascii"),
     }
 
 
-def verify_signed_red_team_report(envelope: object) -> bool:
-    """Verify the detached signature and digest without trusting supplied metadata."""
+def verify_signed_red_team_report(
+    envelope: object, *, trusted_public_key_b64: str,
+) -> bool:
+    """Verify against an independently pinned public key, not a key supplied by the report."""
     try:
         if not isinstance(envelope, dict) or set(envelope) != {
-            "report", "sha256", "key_id", "public_key_b64", "signature_b64",
+            "report", "sha256", "key_id", "signature_b64",
         }:
             return False
         if not isinstance(envelope["key_id"], str) or not envelope["key_id"].strip():
@@ -207,7 +208,7 @@ def verify_signed_red_team_report(envelope: object) -> bool:
         canonical = _canonical_report(envelope["report"])
         if hashlib.sha256(canonical).hexdigest() != envelope["sha256"]:
             return False
-        public_key = Ed25519PublicKey.from_public_bytes(_decode_key(envelope["public_key_b64"], 32))
+        public_key = Ed25519PublicKey.from_public_bytes(_decode_key(trusted_public_key_b64, 32))
         signature = _decode_key(envelope["signature_b64"], 64)
         public_key.verify(signature, canonical)
         return True

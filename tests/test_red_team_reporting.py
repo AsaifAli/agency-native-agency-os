@@ -47,14 +47,21 @@ def _fixtures():
     return assessment, attempts, findings
 
 
-def _private_key():
+def _key_pair():
     key = Ed25519PrivateKey.generate()
     raw = key.private_bytes(
         encoding=serialization.Encoding.Raw,
         format=serialization.PrivateFormat.Raw,
         encryption_algorithm=serialization.NoEncryption(),
     )
-    return base64.b64encode(raw).decode("ascii")
+    public = key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return (
+        base64.b64encode(raw).decode("ascii"),
+        base64.b64encode(public).decode("ascii"),
+    )
 
 
 def test_technical_report_sanitizes_pii_and_only_includes_verified_evidence():
@@ -98,13 +105,21 @@ def test_report_signatures_verify_and_detect_tampering():
         report_type="technical",
         generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
     )
+    private_key_b64, trusted_public_key_b64 = _key_pair()
     signed = sign_red_team_report(
-        report, key_id="report-key-2026-01", private_key_b64=_private_key(),
+        report, key_id="report-key-2026-01", private_key_b64=private_key_b64,
     )
 
-    assert verify_signed_red_team_report(signed) is True
+    assert verify_signed_red_team_report(
+        signed, trusted_public_key_b64=trusted_public_key_b64,
+    ) is True
+    assert verify_signed_red_team_report(
+        signed, trusted_public_key_b64=base64.b64encode(b"x" * 32).decode("ascii"),
+    ) is False
     signed["report"]["assessment"]["commit_sha"] = "d" * 40
-    assert verify_signed_red_team_report(signed) is False
+    assert verify_signed_red_team_report(
+        signed, trusted_public_key_b64=trusted_public_key_b64,
+    ) is False
 
 
 def test_report_signing_fails_closed_for_missing_or_invalid_key():
@@ -116,7 +131,7 @@ def test_report_signing_fails_closed_for_missing_or_invalid_key():
         generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
     )
     with pytest.raises(ValueError):
-        sign_red_team_report(report, key_id="", private_key_b64=_private_key())
+        sign_red_team_report(report, key_id="", private_key_b64=_key_pair()[0])
     with pytest.raises(ValueError):
         sign_red_team_report(report, key_id="report-key", private_key_b64="invalid")
 
