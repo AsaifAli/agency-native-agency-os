@@ -83,7 +83,7 @@ def test_release_rejects_evidence_missing_from_durable_object_index():
     attempt = SimpleNamespace(
         id="attempt-a", scenario_id="scenario-a", attempt_number=1,
         status="passed", result={"outcome": "passed", "passed": True},
-        evidence_references=["evidence://artifact-a/version-a/" + "a" * 64 + "/64"],
+        evidence_references=["evidence://00000000-0000-4000-8000-000000000003/dmVyc2lvbi0x/" + "a" * 64 + "/64"],
         started_at=now, finished_at=now,
     )
 
@@ -107,7 +107,7 @@ def test_release_accepts_only_exact_evidence_references_present_in_index():
         scenario_ids=["scenario-a"], created_at=now, finished_at=now,
         expires_at=datetime(2026, 12, 3, tzinfo=timezone.utc),
     )
-    reference = "evidence://artifact-a/version-a/" + "a" * 64 + "/64"
+    reference = "evidence://00000000-0000-4000-8000-000000000003/dmVyc2lvbi0x/" + "a" * 64 + "/64"
     attempt = SimpleNamespace(
         id="attempt-a", scenario_id="scenario-a", attempt_number=1,
         status="passed", result={"outcome": "passed", "passed": True},
