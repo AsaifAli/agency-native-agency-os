@@ -86,7 +86,7 @@ def upgrade() -> None:
         SET search_path = pg_catalog, public, agency_os_private
         SET row_security = off
         AS $function$
-        DECLARE active_scope record; changed_row record; changed boolean := false;
+        DECLARE active_scope record; changed_row record;
         BEGIN
             IF session_user <> 'agency_os_worker'
                OR p_evidence_id IS NULL OR length(p_evidence_id) <> 36
@@ -143,8 +143,7 @@ def upgrade() -> None:
               AND evidence.status IN ('verified','missing','unverified')
             RETURNING evidence.id, evidence.org_id, evidence.workspace_id,
                       evidence.assessment_id, evidence.attempt_id
-            INTO changed_row.id, changed_row.org_id, changed_row.workspace_id,
-                 changed_row.assessment_id, changed_row.attempt_id;
+            INTO changed_row;
 
             IF NOT FOUND THEN
                 RETURN false;
