@@ -79,5 +79,11 @@ def test_scope_digest_repair_recomputes_legacy_scope_and_blocks_stale_clearance(
     assert "encode(sha256(convert_to(concat_ws(" in source
     assert "EVIDENCE_SCOPE_REPAIRED_REVERIFY_REQUIRED" in source
     assert "THEN 'unverified'" in source
-    assert "last_verified_at = CASE" in source
-    assert "WHEN expected.scope_mismatch THEN NULL" in source
+    assert "ADD COLUMN IF NOT EXISTS data_class varchar(16)" in source
+    assert "ADD COLUMN IF NOT EXISTS scope_sha256 varchar(64)" in source
+    assert "SET data_class = assessment.data_class" in source
+    assert "ALTER COLUMN data_class SET NOT NULL" in source
+    assert "ALTER COLUMN scope_sha256 SET NOT NULL" in source
+    assert "Red Team evidence data_class backfill incomplete or unsupported" in source
+    assert "Red Team evidence scope digest backfill incomplete" in source
+    assert "last_verified_at = NULL" not in source

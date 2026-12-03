@@ -11,9 +11,69 @@ def upgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
 
-    # Older deployments may have created the durable index before scenario_id
-    # was added. Rebind every row to the canonical current scope. Previously
-    # verified rows whose binding changes become unverified until exact-object
+    # Older deployments may have created the durable index before scenario_id,
+    # data_class, and scope_sha256 were present. Repair these columns additively;
+    # never drop or recreate the evidence table.
+    op.execute("""
+        ALTER TABLE public.red_team_evidence_objects
+        ADD COLUMN IF NOT EXISTS data_class varchar(16),
+        ADD COLUMN IF NOT EXISTS scope_sha256 varchar(64)
+    """)
+
+    op.execute("""
+        UPDATE public.red_team_evidence_objects AS evidence
+        SET data_class = assessment.data_class
+        FROM public.red_team_assessments AS assessment
+        WHERE assessment.id = evidence.assessment_id
+          AND assessment.org_id = evidence.org_id
+          AND assessment.workspace_id = evidence.workspace_id
+          AND evidence.data_class IS DISTINCT FROM assessment.data_class
+    """)
+
+    op.execute("""
+        DO $migration$
+        BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM public.red_team_evidence_objects AS evidence
+                LEFT JOIN public.red_team_assessments AS assessment
+                  ON assessment.id = evidence.assessment_id
+                 AND assessment.org_id = evidence.org_id
+                 AND assessment.workspace_id = evidence.workspace_id
+                WHERE assessment.id IS NULL
+                   OR evidence.data_class IS NULL
+                   OR evidence.data_class NOT IN ('synthetic', 'public')
+            ) THEN
+                RAISE EXCEPTION
+                    'Red Team evidence data_class backfill incomplete or unsupported; refusing migration';
+            END IF;
+        END;
+        $migration$
+    """)
+
+    op.execute("""
+        ALTER TABLE public.red_team_evidence_objects
+        ALTER COLUMN data_class SET NOT NULL
+    """)
+
+    op.execute("""
+        DO $migration$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_red_team_evidence_data_class'
+                  AND conrelid = 'public.red_team_evidence_objects'::regclass
+            ) THEN
+                ALTER TABLE public.red_team_evidence_objects
+                ADD CONSTRAINT ck_red_team_evidence_data_class
+                CHECK (data_class IN ('synthetic', 'public'));
+            END IF;
+        END;
+        $migration$
+    """)
+
+    # Rebind every row to the canonical current scope. Previously verified
+    # rows whose binding changes become unverified until exact-object
     # reconciliation succeeds; release clearance therefore fails closed.
     op.execute("""
         WITH expected AS (
@@ -61,10 +121,6 @@ def upgrade() -> None:
                     THEN 'EVIDENCE_SCOPE_REPAIRED_REVERIFY_REQUIRED'
                 ELSE evidence.last_error_code
             END,
-            last_verified_at = CASE
-                WHEN expected.scope_mismatch THEN NULL
-                ELSE evidence.last_verified_at
-            END,
             last_reconciled_at = CASE
                 WHEN expected.scope_mismatch THEN NULL
                 ELSE evidence.last_reconciled_at
@@ -81,6 +137,15 @@ def upgrade() -> None:
     op.execute("""
         DO $migration$
         BEGIN
+            IF EXISTS (
+                SELECT 1
+                FROM public.red_team_evidence_objects AS evidence
+                WHERE evidence.scope_sha256 IS NULL
+            ) THEN
+                RAISE EXCEPTION
+                    'Red Team evidence scope digest backfill incomplete; refusing migration';
+            END IF;
+
             IF EXISTS (
                 SELECT 1
                 FROM public.red_team_evidence_objects AS evidence
@@ -102,6 +167,27 @@ def upgrade() -> None:
             ) THEN
                 RAISE EXCEPTION
                     'Red Team evidence scope digest repair incomplete; refusing migration';
+            END IF;
+        END;
+        $migration$
+    """)
+
+    op.execute("""
+        ALTER TABLE public.red_team_evidence_objects
+        ALTER COLUMN scope_sha256 SET NOT NULL
+    """)
+
+    op.execute("""
+        DO $migration$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_red_team_evidence_scope_sha256_length'
+                  AND conrelid = 'public.red_team_evidence_objects'::regclass
+            ) THEN
+                ALTER TABLE public.red_team_evidence_objects
+                ADD CONSTRAINT ck_red_team_evidence_scope_sha256_length
+                CHECK (length(scope_sha256) = 64);
             END IF;
         END;
         $migration$
