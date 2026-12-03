@@ -25,7 +25,8 @@ def test_project_plugins_are_curated_from_official_anthropic_marketplaces():
         "document-skills@anthropic-agent-skills",
         "claude-api@anthropic-agent-skills",
     }
-    assert all(value is True for value in enabled.values())
+    assert all(value is True for key, value in enabled.items() if "security-guidance" not in key)
+    assert enabled["security-guidance@claude-plugins-official"] is False
 
 
 def test_project_plugins_do_not_enable_pr_or_external_integration_automation():

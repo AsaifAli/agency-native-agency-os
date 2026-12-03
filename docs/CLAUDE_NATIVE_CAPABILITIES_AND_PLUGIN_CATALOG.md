@@ -11,18 +11,19 @@ The project-level `.claude/settings.json` registers only the two official Anthro
 | `claude-plugins-official` | `agent-sdk-dev` | Claude Agent SDK engineering guidance |
 | `claude-plugins-official` | `feature-dev` | Structured codebase exploration and feature implementation |
 | `claude-plugins-official` | `frontend-design` | High-quality frontend design and implementation |
-| `claude-plugins-official` | `security-guidance` | Security-focused edit and diff review |
+| `claude-plugins-official` | `security-guidance` (opt-in; disabled by default) | Security-focused edit and diff review after explicit data-egress review |
 | `anthropic-agent-skills` | `document-skills` | Official Excel, Word, PowerPoint and PDF skills |
 | `anthropic-agent-skills` | `claude-api` | Claude API, Managed Agents and SDK documentation |
 
-Marketplace auto-update is disabled in the project configuration so plugin changes are reviewed rather than silently changing the engineering workbench. Project settings register/enable plugins but do not install them automatically. On a trusted project checkout, install once:
+Marketplace auto-update is disabled in the project configuration so plugin changes are reviewed rather than silently changing the engineering workbench. Project settings register/enable plugins but do not install them automatically. `security-guidance` is deliberately disabled by default: its Stop/commit hooks transmit diffs and related source files to a model endpoint. Enable it only after approving that code-egress path and its credential configuration. On a trusted project checkout, install once:
 
 ```bash
 claude plugin marketplace add anthropics/claude-plugins-official
 claude plugin install agent-sdk-dev@claude-plugins-official --scope project
 claude plugin install feature-dev@claude-plugins-official --scope project
 claude plugin install frontend-design@claude-plugins-official --scope project
-claude plugin install security-guidance@claude-plugins-official --scope project
+ # Optional only after reviewing the plugin's code-egress behavior:
+# claude plugin install security-guidance@claude-plugins-official --scope project
 
 claude plugin marketplace add anthropics/skills
 claude plugin install document-skills@anthropic-agent-skills --scope project
