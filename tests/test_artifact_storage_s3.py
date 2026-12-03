@@ -4,6 +4,7 @@ from io import BytesIO
 import pytest
 
 from app.artifact_storage import (
+    PrivateObjectVersion,
     ObjectNotFound, ObjectStorageError, S3PrivateObjectStorage,
     StorageIntegrityError, build_red_team_evidence_storage,
 )
@@ -62,6 +63,15 @@ class FakeS3:
     def delete_object(self, **kwargs):
         self.objects.pop((kwargs["Key"], kwargs["VersionId"]), None)
         return {"VersionId": kwargs["VersionId"]}
+
+    def list_object_versions(self, **kwargs):
+        prefix = kwargs["Prefix"]
+        entries = [
+            {"Key": key, "VersionId": version, "LastModified": None}
+            for (key, version), _item in self.objects.items()
+            if key.startswith(prefix)
+        ]
+        return {"Versions": entries, "DeleteMarkers": [], "IsTruncated": False}
 
 
 def test_s3_adapter_requires_versioned_bucket_and_all_public_access_blocks():
@@ -176,3 +186,60 @@ def test_s3_adapter_round_trips_through_red_team_evidence_writer():
     assert len(client.objects) == 1
     stored_key = next(iter(client.objects))[0]
     assert stored_key.startswith("private/red-team/")
+
+
+def test_s3_inventory_lists_only_exact_workspace_versions_without_reading_objects():
+    client = FakeS3()
+    storage = S3PrivateObjectStorage(client=client, bucket="agency-evidence", prefix="private/red-team")
+    content = b"synthetic inventory"
+    digest = hashlib.sha256(content).hexdigest()
+    receipt = storage.put_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        content=content, sha256=digest, byte_size=len(content),
+    )
+    other_workspace_key = f"private/red-team/{ORG}/00000000-0000-0000-0000-000000000099/{ARTIFACT}"
+    client.objects[(other_workspace_key, "other-version")] = {
+        "body": b"other tenant", "metadata": {"sha256": hashlib.sha256(b"other tenant").hexdigest()},
+        "encryption": "AES256",
+    }
+
+    inventory = storage.list_private_versions(org_id=ORG, workspace_id=WORKSPACE, limit=10)
+
+    assert inventory == (
+        PrivateObjectVersion(
+            artifact_id=ARTIFACT, object_version=receipt.object_version,
+            is_delete_marker=False, last_modified=None,
+        ),
+    )
+    assert client.last_body is None
+
+
+def test_s3_inventory_rejects_provider_keys_outside_requested_workspace():
+    class LeakyList(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [{
+                    "Key": "private/red-team/other-org/other-workspace/00000000-0000-0000-0000-000000000099",
+                    "VersionId": "version-1",
+                }],
+                "DeleteMarkers": [],
+                "IsTruncated": False,
+            }
+
+    storage = S3PrivateObjectStorage(client=LeakyList(), bucket="agency-evidence", prefix="private/red-team")
+    with pytest.raises(StorageIntegrityError, match="outside the requested workspace"):
+        storage.list_private_versions(org_id=ORG, workspace_id=WORKSPACE)
+
+
+def test_s3_inventory_rejects_repeated_pagination_markers():
+    class RepeatingPages(FakeS3):
+        def list_object_versions(self, **kwargs):
+            return {
+                "Versions": [], "DeleteMarkers": [], "IsTruncated": True,
+                "NextKeyMarker": f"private/red-team/{ORG}/{WORKSPACE}/",
+                "NextVersionIdMarker": "v1",
+            }
+
+    storage = S3PrivateObjectStorage(client=RepeatingPages(), bucket="agency-evidence", prefix="private/red-team")
+    with pytest.raises(StorageIntegrityError, match="pagination is invalid"):
+        storage.list_private_versions(org_id=ORG, workspace_id=WORKSPACE, limit=10)

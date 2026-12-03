@@ -83,6 +83,16 @@ def validate_private_object_receipt(
     return receipt
 
 
+@dataclass(frozen=True)
+class PrivateObjectVersion:
+    """Minimal provider inventory record; never includes object bytes or metadata."""
+
+    artifact_id: str
+    object_version: str
+    is_delete_marker: bool
+    last_modified: str | None = None
+
+
 class PrivateObjectStorage(Protocol):
     """Minimum exact-version contract required from a private storage provider."""
 
@@ -105,6 +115,10 @@ class PrivateObjectStorage(Protocol):
         self, *, org_id: str, workspace_id: str, artifact_id: str,
         object_version: str,
     ) -> bool: ...
+
+    def list_private_versions(
+        self, *, org_id: str, workspace_id: str, limit: int = 100,
+    ) -> tuple[PrivateObjectVersion, ...]: ...
 
 
 class InMemoryPrivateObjectStorage:
@@ -202,6 +216,26 @@ class InMemoryPrivateObjectStorage:
             if not versioned:
                 del self._objects[object_key]
         return True
+
+    def list_private_versions(
+        self, *, org_id: str, workspace_id: str, limit: int = 100,
+    ) -> tuple[PrivateObjectVersion, ...]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        prefix = f"{self._object_key(org_id=org_id, workspace_id=workspace_id, artifact_id='inventory-placeholder').rsplit('/', 1)[0]}/"
+        with self._lock:
+            matches = [
+                PrivateObjectVersion(
+                    artifact_id=key[len(prefix):],
+                    object_version=version,
+                    is_delete_marker=False,
+                )
+                for key, versions in self._objects.items()
+                if key.startswith(prefix)
+                for version in versions
+                if key[len(prefix):] and "/" not in key[len(prefix):]
+            ]
+        return tuple(matches[:limit])
 
 
 
@@ -370,6 +404,94 @@ class S3PrivateObjectStorage:
                 raise ObjectNotFound("exact private object version was not found") from None
             raise ObjectStorageError("S3 exact-version delete failed") from None
         return isinstance(response, dict) and response.get("VersionId") == version
+
+    def list_private_versions(
+        self, *, org_id: str, workspace_id: str, limit: int = 100,
+    ) -> tuple[PrivateObjectVersion, ...]:
+        """Enumerate bounded exact-workspace versions and delete markers.
+
+        Listing is inventory only: it does not read, mutate, or delete objects.
+        Callers must compare these opaque IDs with the workspace evidence index
+        while holding the corresponding worker maintenance capability.
+        """
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer between 1 and 1000")
+        logical_prefix = self._logical_object_key(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id="inventory-placeholder",
+        ).rsplit("/", 1)[0] + "/"
+        prefix = f"{self._prefix}/{logical_prefix}"
+        key_marker = None
+        version_marker = None
+        seen_markers: set[tuple[str, str]] = set()
+        inventory: list[PrivateObjectVersion] = []
+        try:
+            while len(inventory) < limit:
+                request = {
+                    "Bucket": self._bucket,
+                    "Prefix": prefix,
+                    "MaxKeys": limit - len(inventory),
+                }
+                if key_marker is not None:
+                    request["KeyMarker"] = key_marker
+                if version_marker is not None:
+                    request["VersionIdMarker"] = version_marker
+                page = self._client.list_object_versions(**request)
+                if not isinstance(page, dict):
+                    raise StorageIntegrityError("S3 version inventory response is invalid")
+                for collection, is_delete_marker in (
+                    ("Versions", False), ("DeleteMarkers", True),
+                ):
+                    entries = page.get(collection, [])
+                    if not isinstance(entries, list):
+                        raise StorageIntegrityError("S3 version inventory entries are invalid")
+                    for entry in entries:
+                        if not isinstance(entry, dict):
+                            raise StorageIntegrityError("S3 version inventory entry is invalid")
+                        key = entry.get("Key")
+                        if not isinstance(key, str) or not key.startswith(prefix):
+                            raise StorageIntegrityError("S3 returned an object outside the requested workspace prefix")
+                        artifact_id = key[len(prefix):]
+                        try:
+                            if "/" in artifact_id or str(uuid.UUID(artifact_id)) != artifact_id:
+                                raise ValueError("invalid artifact id")
+                        except (TypeError, ValueError):
+                            raise StorageIntegrityError("S3 returned a malformed evidence object key") from None
+                        version = self._require_version(entry.get("VersionId"))
+                        last_modified = entry.get("LastModified")
+                        if last_modified is not None:
+                            isoformat = getattr(last_modified, "isoformat", None)
+                            if not callable(isoformat):
+                                raise StorageIntegrityError("S3 returned an invalid object timestamp")
+                            last_modified = isoformat()
+                        inventory.append(PrivateObjectVersion(
+                            artifact_id=artifact_id,
+                            object_version=version,
+                            is_delete_marker=is_delete_marker,
+                            last_modified=last_modified,
+                        ))
+                        if len(inventory) >= limit:
+                            break
+                    if len(inventory) >= limit:
+                        break
+                if page.get("IsTruncated") is not True or len(inventory) >= limit:
+                    break
+                next_key = page.get("NextKeyMarker")
+                next_version = page.get("NextVersionIdMarker")
+                marker = (next_key, next_version)
+                if (
+                    not isinstance(next_key, str) or not next_key.startswith(prefix)
+                    or not isinstance(next_version, str) or not next_version
+                    or marker in seen_markers
+                ):
+                    raise StorageIntegrityError("S3 version inventory pagination is invalid")
+                seen_markers.add(marker)
+                key_marker, version_marker = marker
+        except (StorageIntegrityError, ValueError):
+            raise
+        except Exception:
+            raise ObjectStorageError("S3 private version inventory failed") from None
+        return tuple(inventory)
 
 
 def build_red_team_evidence_storage(settings):
