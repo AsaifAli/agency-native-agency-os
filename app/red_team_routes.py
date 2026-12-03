@@ -37,6 +37,7 @@ from app.red_team_models import (
     RedTeamAssessment, RedTeamFinding, RedTeamScenarioAttempt,
     RedTeamFindingRemediation, RedTeamFindingVerification,
     RedTeamFindingRiskAcceptance, RedTeamReleaseDecision, RedTeamEvidenceObject,
+    RedTeamReportArtifact,
 )
 from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
 from app.red_team_reporting import build_red_team_report, sign_red_team_report
@@ -1306,21 +1307,34 @@ def get_red_team_assessment_report(
     _authorize_read(
         org_id, workspace_id, principal, db, include_artifacts=True,
     )
-    if (
-        not settings.red_team_report_signing_key_id
-        or not settings.red_team_report_signing_private_key_b64
-    ):
-        raise HTTPException(503, "Red Team report signing is not configured")
-
+    # Serialize first-time report creation per assessment in PostgreSQL. The
+    # signed envelope is immutable once persisted; repeat GETs return the same
+    # snapshot instead of generating a new signature and duplicate audit row.
     assessment = db.query(RedTeamAssessment).filter_by(
         id=assessment_id, org_id=org_id, workspace_id=workspace_id,
-    ).first()
+    ).with_for_update().first()
     if assessment is None:
         raise HTTPException(404, "Red Team assessment not found")
     if assessment.status not in {"completed", "incomplete", "failed", "cancelled"}:
         raise HTTPException(409, "A report is available only after assessment termination")
     if assessment.finished_at is None:
         raise HTTPException(409, "Assessment termination timestamp is missing")
+
+    persisted = db.query(RedTeamReportArtifact).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+        assessment_id=assessment_id, report_type=report_type,
+    ).order_by(
+        RedTeamReportArtifact.created_at.desc(),
+        RedTeamReportArtifact.id.desc(),
+    ).first()
+    if persisted is not None:
+        return persisted.signed_envelope
+
+    if (
+        not settings.red_team_report_signing_key_id
+        or not settings.red_team_report_signing_private_key_b64
+    ):
+        raise HTTPException(503, "Red Team report signing is not configured")
 
     attempts = db.query(RedTeamScenarioAttempt).filter_by(
         org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
@@ -1409,10 +1423,22 @@ def get_red_team_assessment_report(
     except (TypeError, ValueError):
         raise HTTPException(503, "Red Team report signing configuration is invalid") from None
 
+    artifact = RedTeamReportArtifact(
+        org_id=org_id,
+        workspace_id=workspace_id,
+        assessment_id=assessment.id,
+        report_type=report_type,
+        sha256=signed["sha256"],
+        signer_id=signed["key_id"],
+        signed_envelope=signed,
+        created_by_user_id=principal.user.id,
+    )
+    db.add(artifact)
     record_event(
         db, org_id, principal.user.id, "red_team.report.generated",
-        "red_team_assessment", assessment.id, workspace_id,
+        "red_team_report_artifact", artifact.id, workspace_id,
         {
+            "assessment_id": assessment.id,
             "report_type": report_type,
             "report_sha256": signed["sha256"],
             "signer_id": signed["key_id"],
