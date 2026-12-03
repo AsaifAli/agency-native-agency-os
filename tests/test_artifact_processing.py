@@ -97,6 +97,8 @@ def test_scan_verifies_exact_stored_bytes_before_persisting_clean_evidence():
     {"object_version": "different-version"},
     {"sha256": "b" * 64},
     {"byte_size": 999},
+    {"status": ["clean"]},
+    {"scanner": "scanner\\nspoofed"},
 ])
 def test_scan_rejects_scanner_evidence_not_bound_to_exact_object(override):
     storage, context, content, digest = _stored()
