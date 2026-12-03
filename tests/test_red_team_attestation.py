@@ -245,6 +245,13 @@ def test_runner_signing_configuration_requires_complete_matching_trust_material(
             trusted_runner_keys_json=trusted,
             runner_image_digest="sha256:1111111111111111111111111111111111111111111111111111111111111111", toolchain_digest="sha256:2222222222222222222222222222222222222222222222222222222222222222",
         )
+    with pytest.raises(ValueError, match="digest does not match"):
+        validate_runner_signing_configuration(
+            runner_id="runner-a", key_id="key-a", private_key_b64=private_b64,
+            trusted_runner_keys_json=trusted,
+            runner_image_digest="sha256:" + "3" * 64,
+            toolchain_digest="sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        )
 
 
 
