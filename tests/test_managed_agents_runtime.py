@@ -877,6 +877,8 @@ def test_ambiguous_managed_agent_session_create_requires_manual_reconciliation()
             # A gateway error does not prove that the provider failed to create
             # the session; retrying could create a second billable session.
             return httpx.Response(503, json={"error": "upstream timeout"})
+        if req.method == "GET" and req.url.path == "/v1/sessions":
+            return httpx.Response(200, json={"data": [], "next_page": None})
         return httpx.Response(404)
 
     runtime = ManagedAgentsRuntime(
@@ -895,8 +897,100 @@ def test_ambiguous_managed_agent_session_create_requires_manual_reconciliation()
         ("GET", "/v1/agents/agent_test"),
         ("GET", "/v1/environments/env_test"),
         ("POST", "/v1/sessions"),
+        ("GET", "/v1/sessions"),
     ]
 
+
+def test_ambiguous_managed_agent_session_create_recovers_one_exact_execution_match():
+    calls, persisted = [], []
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={"id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(503, json={"error": "upstream timeout"})
+        if req.method == "GET" and req.url.path == "/v1/sessions":
+            assert req.url.params["agent_id"] == "agent_test"
+            assert "created_at[gte]" in req.url.params
+            return httpx.Response(200, json={"data": [{
+                "id": "sesn_reconciled",
+                "agent": {"id": "agent_test", "version": 1},
+                "environment_id": "env_test",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "metadata": {
+                    "agency_os_org_id": "org-test",
+                    "agency_os_workspace_id": "ws-test",
+                    "agency_os_task_id": "task-test",
+                    "agency_os_agent_id": "agent-local",
+                    "agency_os_execution_id": "exec-test",
+                },
+            }], "next_page": None})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_reconciled":
+            return httpx.Response(200, json={"id": "sesn_reconciled", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_reconciled/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Recovered session completed."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    result = runtime.start(request(persist_external_run_id=persisted.append))
+
+    assert result.external_run_id == "sesn_reconciled"
+    assert result.status == "succeeded"
+    assert persisted == ["sesn_reconciled"]
+    assert calls.count(("POST", "/v1/sessions")) == 1
+    assert calls.count(("GET", "/v1/sessions")) == 1
+
+
+def test_ambiguous_managed_agent_session_create_rejects_duplicate_execution_matches():
+    persisted = []
+
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={"id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            return httpx.Response(503, json={"error": "upstream timeout"})
+        if req.method == "GET" and req.url.path == "/v1/sessions":
+            matches = []
+            for session_id in ("sesn_duplicate_a", "sesn_duplicate_b"):
+                matches.append({
+                    "id": session_id,
+                    "agent": {"id": "agent_test", "version": 1},
+                    "environment_id": "env_test",
+                    "metadata": {
+                        "agency_os_org_id": "org-test",
+                        "agency_os_workspace_id": "ws-test",
+                        "agency_os_task_id": "task-test",
+                        "agency_os_agent_id": "agent-local",
+                        "agency_os_execution_id": "exec-test",
+                    },
+                })
+            return httpx.Response(200, json={"data": matches, "next_page": None})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    with pytest.raises(RuntimeManualReviewRequired, match="unique session"):
+        runtime.start(request(persist_external_run_id=persisted.append))
+    assert persisted == []
 
 
 @pytest.mark.parametrize(
@@ -935,11 +1029,14 @@ def test_session_create_releases_only_on_definitive_provider_rejection(
         ))
 
     assert released == expected_release
-    assert calls == [
+    expected_calls = [
         ("GET", "/v1/agents/agent_test"),
         ("GET", "/v1/environments/env_test"),
         ("POST", "/v1/sessions"),
     ]
+    if status_code not in {400, 401, 403, 404, 413}:
+        expected_calls.append(("GET", "/v1/sessions"))
+    assert calls == expected_calls
 
 def test_managed_agent_created_session_must_be_persisted_before_polling():
     calls = []

@@ -13,7 +13,7 @@ import json
 import math
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 from urllib.parse import urlparse
 
@@ -117,6 +117,103 @@ class ManagedAgentsRuntime(AgentRuntime):
             raise RuntimeExecutionError(
                 "Claude Managed Agents returned an invalid response."
             ) from exc
+
+    def _reconcile_ambiguous_session_create(
+        self,
+        client: httpx.Client,
+        request: ExecutionRequest,
+        *,
+        provider_agent_id: str,
+        created_after: datetime,
+    ) -> str | None:
+        """Recover one exact session after an ambiguous create response.
+
+        The provider does not document an idempotency key for session creation.
+        Its list API does expose agent/time filters and session metadata, so the
+        OS execution ID can be used as an exact reconciliation key. A missing,
+        duplicate, malformed or incompletely paginated match remains manual
+        review; this method never chooses the newest candidate heuristically.
+        """
+        if (
+            not isinstance(request.execution_id, str)
+            or not request.execution_id.strip()
+            or created_after.tzinfo is None
+            or created_after.utcoffset() is None
+        ):
+            return None
+
+        expected_metadata = {
+            "agency_os_org_id": request.org_id[:512],
+            "agency_os_workspace_id": request.workspace_id[:512],
+            "agency_os_task_id": request.task_id[:512],
+            "agency_os_agent_id": request.agent_id[:512],
+            "agency_os_execution_id": request.execution_id[:512],
+        }
+        params = {
+            "agent_id": provider_agent_id,
+            "created_at[gte]": created_after.isoformat(),
+            "limit": 100,
+            "order": "asc",
+        }
+        seen_pages: set[str] = set()
+        matches: dict[str, dict] = {}
+        expected_version = (request.runtime_config or {}).get("provider_agent_version")
+
+        for _page_number in range(5):
+            try:
+                page = self._request(
+                    client, "GET", "/v1/sessions", params=params,
+                )
+            except RuntimeExecutionError:
+                return None
+            if not isinstance(page, dict) or not isinstance(page.get("data"), list):
+                return None
+
+            for session in page["data"]:
+                if not isinstance(session, dict):
+                    return None
+                session_id = session.get("id")
+                agent = session.get("agent")
+                metadata = session.get("metadata")
+                if (
+                    not isinstance(session_id, str)
+                    or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None
+                    or session.get("environment_id") != self.config.claude_managed_environment_id
+                    or not isinstance(agent, dict)
+                    or agent.get("id") != provider_agent_id
+                    or (
+                        expected_version is not None
+                        and agent.get("version") != expected_version
+                    )
+                    or not isinstance(metadata, dict)
+                    or any(metadata.get(key) != value for key, value in expected_metadata.items())
+                ):
+                    continue
+                matches[session_id] = session
+                if len(matches) > 1:
+                    return None
+
+            next_page = page.get("next_page")
+            if next_page is None:
+                return next(iter(matches), None) if len(matches) == 1 else None
+            if (
+                not isinstance(next_page, str)
+                or not next_page
+                or next_page in seen_pages
+            ):
+                return None
+            seen_pages.add(next_page)
+            params = {
+                "agent_id": provider_agent_id,
+                "created_at[gte]": created_after.isoformat(),
+                "limit": 100,
+                "order": "asc",
+                "page": next_page,
+            }
+
+        # Do not accept a candidate while the provider says more pages exist:
+        # another session with the same execution metadata may be on a later page.
+        return None
 
     def _validate_provider_environment(
         self, client: httpx.Client, request: ExecutionRequest | None = None
@@ -1709,6 +1806,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                     if mcp_state is not None:
                         cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
                     raise
+                create_started_at = datetime.now(timezone.utc) - timedelta(seconds=5)
                 try:
                     self._assert_request_live(
                         request, check_control=False, check_lease=False,
@@ -1717,8 +1815,6 @@ class ManagedAgentsRuntime(AgentRuntime):
                 except RuntimeNotConfiguredError as exc:
                     # Only these explicit 4xx responses establish that the
                     # create request was rejected before a session was created.
-                    # Conflicts and all ambiguous/transport/server outcomes keep
-                    # the reservation held for manual reconciliation.
                     definitive_rejections = {400, 401, 403, 404, 413}
                     if exc.status_code in definitive_rejections:
                         if not callable(request.release_provider_session):
@@ -1746,39 +1842,56 @@ class ManagedAgentsRuntime(AgentRuntime):
                                     "Claude rejected session creation, but the OS "
                                     "reservation could not be released; manual review is required."
                                 ) from None
-                    else:
+                        if mcp_state is not None:
+                            cleanup_mcp("MCP_SESSION_CREATE_REJECTED")
+                        raise
+
+                    reconciled_session_id = self._reconcile_ambiguous_session_create(
+                        client, request,
+                        provider_agent_id=self._provider_agent_id(request, self.config),
+                        created_after=create_started_at,
+                    )
+                    if reconciled_session_id is None:
                         if mcp_state is not None:
                             cleanup_mcp("MCP_SESSION_CREATE_UNCERTAIN")
                         raise RuntimeManualReviewRequired(
                             "Claude session creation was rejected without a definitive "
-                            "no-session guarantee; the spend reservation remains held."
+                            "no-session guarantee; exact provider reconciliation found no "
+                            "unique matching session, so the spend reservation remains held."
                         ) from exc
-                    if mcp_state is not None:
-                        cleanup_mcp("MCP_SESSION_CREATE_REJECTED")
-                    raise
-                except (RuntimeTransientError, RuntimeExecutionError) as exc:
-                    if mcp_state is not None:
-                        cleanup_mcp("MCP_SESSION_CREATE_AMBIGUOUS")
-                    raise RuntimeManualReviewRequired(
-                        "Claude Managed Agents session creation outcome is ambiguous; "
-                        "reconcile the provider session before retrying."
-                    ) from exc
+                    created = {"id": reconciled_session_id}
+                except RuntimeExecutionError as exc:
+                    reconciled_session_id = self._reconcile_ambiguous_session_create(
+                        client, request,
+                        provider_agent_id=self._provider_agent_id(request, self.config),
+                        created_after=create_started_at,
+                    )
+                    if reconciled_session_id is None:
+                        if mcp_state is not None:
+                            cleanup_mcp("MCP_SESSION_CREATE_AMBIGUOUS")
+                        raise RuntimeManualReviewRequired(
+                            "Claude Managed Agents session creation outcome is ambiguous; "
+                            "exact provider reconciliation did not find one unique session."
+                        ) from exc
+                    created = {"id": reconciled_session_id}
 
                 if not isinstance(created, dict):
-                    if mcp_state is not None:
-                        cleanup_mcp("MCP_SESSION_CREATE_MALFORMED")
-                    raise RuntimeManualReviewRequired(
-                        "Claude Managed Agents returned a malformed session creation "
-                        "response; provider reconciliation is required."
-                    )
+                    created = {}
                 session_id = created.get("id")
-                if not isinstance(session_id, str) or not session_id.strip():
-                    if mcp_state is not None:
-                        cleanup_mcp("MCP_SESSION_CREATE_MALFORMED")
-                    raise RuntimeManualReviewRequired(
-                        "Claude Managed Agents may have created a session without "
-                        "returning a usable ID; provider reconciliation is required."
+                if not isinstance(session_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", session_id) is None:
+                    session_id = self._reconcile_ambiguous_session_create(
+                        client, request,
+                        provider_agent_id=self._provider_agent_id(request, self.config),
+                        created_after=create_started_at,
                     )
+                    if session_id is None:
+                        if mcp_state is not None:
+                            cleanup_mcp("MCP_SESSION_CREATE_MALFORMED")
+                        raise RuntimeManualReviewRequired(
+                            "Claude Managed Agents may have created a session without "
+                            "returning a usable ID; exact provider reconciliation did not "
+                            "find one unique session."
+                        )
                 if request.persist_external_run_id is None:
                     if mcp_state is not None:
                         cleanup_mcp("MCP_SESSION_ID_PERSIST_FAILED")
