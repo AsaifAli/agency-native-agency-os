@@ -695,7 +695,10 @@ class ManagedAgentsRuntime(AgentRuntime):
         """Predefined child agents are read-only specialists with no OS tools or delegation."""
         provider_id = child.get("provider_agent_id")
         provider_version = child.get("provider_agent_version")
-        runtime_config = validate_runtime_config("claude_managed_agents", child.get("runtime_config") or {})
+        try:
+            runtime_config = validate_runtime_config("claude_managed_agents", child.get("runtime_config") or {})
+        except ValueError as exc:
+            raise RuntimeNotConfiguredError("Predefined specialist runtime configuration is invalid.") from exc
         agent = self._request(client, "GET", f"/v1/agents/{provider_id}")
         if (
             not isinstance(agent, dict)
@@ -1273,7 +1276,9 @@ class ManagedAgentsRuntime(AgentRuntime):
                 not isinstance(outcome, dict)
                 or set(outcome) != {"description", "rubric", "max_iterations"}
                 or not isinstance(outcome.get("description"), str)
+                or not 10 <= len(outcome.get("description", "")) <= 3000
                 or not isinstance(outcome.get("rubric"), str)
+                or not 20 <= len(outcome.get("rubric", "")) <= 8000
                 or isinstance(outcome.get("max_iterations"), bool)
                 or not isinstance(outcome.get("max_iterations"), int)
                 or not 1 <= outcome["max_iterations"] <= 3
