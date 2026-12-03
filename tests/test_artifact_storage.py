@@ -1,6 +1,7 @@
 import pytest
 
 from app.artifact_storage import (
+    InMemoryPrivateObjectStorage,
     PrivateObjectReceipt,
     StorageIntegrityError,
     validate_private_object_receipt,
@@ -77,4 +78,60 @@ def test_validate_private_object_receipt_rejects_invalid_expected_evidence():
             expected_object_key=EXPECTED_KEY,
             expected_sha256="not-a-digest",
             expected_byte_size=128,
+        )
+
+
+
+def test_in_memory_inventory_pages_expose_and_resume_truncation():
+    import hashlib
+
+    storage = InMemoryPrivateObjectStorage()
+    for content in (b"first version", b"second version"):
+        storage.put_private(
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            artifact_id="00000000-0000-0000-0000-000000000003",
+            content=content,
+            sha256=hashlib.sha256(content).hexdigest(),
+            byte_size=len(content),
+        )
+
+    first = storage.list_private_versions_page(
+        org_id="00000000-0000-0000-0000-000000000001",
+        workspace_id="00000000-0000-0000-0000-000000000002",
+        limit=1,
+    )
+    assert first.is_complete is False
+    assert len(first.versions) == 1
+    assert first.next_offset == 1
+
+    second = storage.list_private_versions_page(
+        org_id="00000000-0000-0000-0000-000000000001",
+        workspace_id="00000000-0000-0000-0000-000000000002",
+        limit=1,
+        offset=first.next_offset,
+    )
+    assert second.is_complete is True
+    assert len(second.versions) == 1
+    assert second.next_offset is None
+
+
+def test_in_memory_legacy_inventory_refuses_incomplete_results():
+    import hashlib
+
+    storage = InMemoryPrivateObjectStorage()
+    for content in (b"first", b"second"):
+        storage.put_private(
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            artifact_id="00000000-0000-0000-0000-000000000003",
+            content=content,
+            sha256=hashlib.sha256(content).hexdigest(),
+            byte_size=len(content),
+        )
+    with pytest.raises(StorageIntegrityError, match="incomplete"):
+        storage.list_private_versions(
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            limit=1,
         )
