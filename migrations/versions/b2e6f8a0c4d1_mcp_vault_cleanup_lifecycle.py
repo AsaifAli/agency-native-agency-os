@@ -204,7 +204,11 @@ def upgrade() -> None:
                OR p_credential_id IS NULL OR length(p_credential_id) <> 36
                OR p_provider_credential_id IS NULL
                OR p_worker_id IS NULL OR length(p_worker_id) NOT BETWEEN 1 AND 160
-               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}
+               OR p_error_code IS NULL OR p_error_code !~ '^[A-Z0-9_]{1,80}$'
+               OR v_org IS NULL OR v_workspace IS NULL
+               OR NOT agency_os_private.worker_has_workspace_context(v_org, v_workspace) THEN
+                RETURN false;
+            END IF;
             UPDATE public.machine_session_credentials AS cred
                SET provider_cleanup_last_error_code = p_error_code,
                    provider_cleanup_manual_review_at = CASE
