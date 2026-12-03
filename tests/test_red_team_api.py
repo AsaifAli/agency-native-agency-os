@@ -1611,7 +1611,8 @@ def test_red_team_signed_technical_report_is_sanitized_and_audited(red_team_clie
     envelope = response.json()
     assert envelope["key_id"] == "test-report-key"
     assert verify_signed_red_team_report(
-        envelope, trusted_public_key_b64=public_key_b64,
+        envelope, trusted_key_id="test-report-key",
+        trusted_public_key_b64=public_key_b64,
     ) is True
     assert "alice@example.com" not in str(envelope["report"])
     assert "[REDACTED_EMAIL]" in str(envelope["report"])
