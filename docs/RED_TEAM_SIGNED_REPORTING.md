@@ -18,14 +18,14 @@ Configure these API-process secrets through the approved secret manager:
   private seed. This key is separate from every runner-attestation key.
 
 The private key is never returned. The response contains the report, SHA-256
-digest, key ID and detached Ed25519 signature. Verifiers MUST obtain the
-corresponding public key from an independently trusted/pinned configuration;
-never trust a public key supplied by the report itself.
+digest, key ID and detached Ed25519 signature. Verifiers MUST pin both the
+expected key ID and corresponding public key from an independently trusted
+configuration; never trust a public key supplied by the report itself.
 
-A verifier can reconstruct canonical bytes using UTF-8 JSON with sorted keys,
-compact separators and no NaN/Infinity values, then verify the SHA-256 digest
-and Ed25519 signature. The API's verification helper accepts the pinned
-public key explicitly.
+A verifier reconstructs canonical bytes using UTF-8 JSON with sorted keys,
+compact separators and no NaN/Infinity values, then verifies the SHA-256 digest
+and Ed25519 signature. The verification helper requires both the pinned key ID
+and pinned public key explicitly.
 
 ## Evidence and privacy
 
