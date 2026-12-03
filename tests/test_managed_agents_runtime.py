@@ -2752,3 +2752,39 @@ def test_workflow_stop_message_refuses_if_os_persistence_callback_is_missing():
     runtime = ManagedAgentsRuntime(config())
     with pytest.raises(RuntimeManualReviewRequired, match="callback"):
         runtime._ensure_workflow_runs_stop(None, "sesn_test", request_obj, [], "running")
+
+
+def test_provider_orchestration_snapshots_capture_advisor_and_thread_messages_without_content():
+    events = [
+        {
+            "id": "sevt_advisor_msg",
+            "type": "agent.thread_message_received",
+            "from_session_thread_id": "sthr_advisor",
+            "from_agent_name": "anthropic.advisor",
+            "content": [{"type": "text", "text": "Private advisor reasoning must not be persisted."}],
+            "processed_at": "2026-12-03T10:00:00Z",
+        },
+        {
+            "id": "sevt_child_msg",
+            "type": "agent.thread_message_received",
+            "from_session_thread_id": "sthr_research",
+            "from_agent_name": "Market Research",
+            "content": [{"type": "text", "text": "Private research details must not be persisted."}],
+            "processed_at": "2026-12-03T10:01:00Z",
+        },
+        {
+            "id": "sevt_parent_msg",
+            "type": "agent.thread_message_sent",
+            "to_session_thread_id": "sthr_research",
+            "to_agent_name": "Market Research",
+            "content": [{"type": "text", "text": "Private instructions must not be persisted."}],
+            "processed_at": "2026-12-03T10:02:00Z",
+        },
+    ]
+    roster = {"research": {"agent_id": "os-agent-research", "version_id": "version-research", "name": "Market Research"}}
+    snapshots = ManagedAgentsRuntime._provider_orchestration_snapshots(events, "sesn_messages", roster)
+    assert [item["status"] for item in snapshots] == ["message_received", "message_received", "message_sent"]
+    assert snapshots[0]["agent_name"] == "anthropic.advisor"
+    assert snapshots[1]["os_agent_id"] == "os-agent-research"
+    assert snapshots[2]["session_thread_id"] == "sthr_research"
+    assert all("content" not in item for item in snapshots)

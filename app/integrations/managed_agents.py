@@ -943,6 +943,8 @@ class ManagedAgentsRuntime(AgentRuntime):
             "session.thread_status_idle": "idle",
             "session.thread_status_rescheduled": "rescheduled",
             "session.thread_status_terminated": "terminated",
+            "agent.thread_message_received": "message_received",
+            "agent.thread_message_sent": "message_sent",
             "workflow_run.created": "created",
             "workflow_run.status_running": "running",
             "workflow_run.status_idle": "idle",
@@ -969,10 +971,13 @@ class ManagedAgentsRuntime(AgentRuntime):
             if not isinstance(event_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", event_id) is None:
                 raise RuntimeManualReviewRequired("Claude returned an orchestration event without a valid event ID.")
             thread_id = event.get("session_thread_id")
-            if event_type.startswith("session.thread_") and (
-                not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None
-            ):
-                raise RuntimeManualReviewRequired("Claude returned a child-thread event without a valid thread ID.")
+            if event_type == "agent.thread_message_received":
+                thread_id = event.get("from_session_thread_id")
+            elif event_type == "agent.thread_message_sent":
+                thread_id = event.get("to_session_thread_id")
+            if event_type.startswith("session.thread_") or event_type.startswith("agent.thread_message_"):
+                if not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None:
+                    raise RuntimeManualReviewRequired("Claude returned a thread lifecycle/message event without a valid thread ID.")
             workflow_id = event.get("workflow_run_id")
             if workflow_id is not None and (
                 not isinstance(workflow_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", workflow_id) is None
@@ -983,7 +988,11 @@ class ManagedAgentsRuntime(AgentRuntime):
                 not isinstance(phase_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
             ):
                 phase_id = None
-            agent_name = event.get("agent_name")
+            agent_name = (
+                event.get("agent_name")
+                or event.get("from_agent_name")
+                or event.get("to_agent_name")
+            )
             if isinstance(agent_name, str):
                 agent_name = "".join(char for char in agent_name if char.isprintable())[:120] or None
             else:
