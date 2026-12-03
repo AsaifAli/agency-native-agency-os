@@ -908,6 +908,15 @@ class ManagedAgentsRuntime(AgentRuntime):
         raise RuntimeExecutionError("Claude Managed Agents event history exceeded the pagination limit.")
 
     @staticmethod
+    def _latest_outcome_result(events: list[dict]) -> str | None:
+        results = [
+            event.get("result") for event in events
+            if event.get("type") == "span.outcome_evaluation_end"
+            and isinstance(event.get("result"), str)
+        ]
+        return results[-1] if results else None
+
+    @staticmethod
     def _open_workflow_runs(events: list[dict]) -> set[str]:
         open_runs: set[str] = set()
         for event in events:
@@ -992,7 +1001,9 @@ class ManagedAgentsRuntime(AgentRuntime):
             ):
                 outcome_iteration = None
             outcome_result = event.get("result")
-            if outcome_result not in {"satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted"}:
+            if not isinstance(outcome_result, str) or outcome_result not in {
+                "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
+            }:
                 outcome_result = None
             snapshots.append({
                 "provider_event_id": event_id,
@@ -1254,8 +1265,20 @@ class ManagedAgentsRuntime(AgentRuntime):
             self._native_research_toolset(request)
         if (request.provider_multiagent is not None or request.provider_outcome is not None) and not callable(request.persist_provider_event):
             raise RuntimeManualReviewRequired(
-                "OS provider-event persistence is required before enabling Claude subagents or workflows."
+                "OS provider-event persistence is required before enabling Claude orchestration or Outcomes."
             )
+        if request.provider_outcome is not None:
+            outcome = request.provider_outcome
+            if (
+                not isinstance(outcome, dict)
+                or set(outcome) != {"description", "rubric", "max_iterations"}
+                or not isinstance(outcome.get("description"), str)
+                or not isinstance(outcome.get("rubric"), str)
+                or isinstance(outcome.get("max_iterations"), bool)
+                or not isinstance(outcome.get("max_iterations"), int)
+                or not 1 <= outcome["max_iterations"] <= 3
+            ):
+                raise RuntimeNotConfiguredError("The OS provider outcome contract is invalid.")
 
         with self.client_factory() as client:
             # Validate the provider Agent on every attempt, including recovery of a
@@ -1434,14 +1457,22 @@ class ManagedAgentsRuntime(AgentRuntime):
                             if request.execution_id else {}
                         ),
                     },
-                    "initial_events": [
-                        {
+                    "initial_events": (
+                        [{
+                            "type": "user.define_outcome",
+                            "description": (
+                                "Target outcome: " + request.provider_outcome["description"]
+                                + "\\n\\nTask and role context:\\n" + self._task_prompt(request)
+                            ),
+                            "rubric": {"type": "text", "content": request.provider_outcome["rubric"]},
+                            "max_iterations": request.provider_outcome["max_iterations"],
+                        }]
+                        if request.provider_outcome is not None
+                        else [{
                             "type": "user.message",
-                            "content": [
-                                {"type": "text", "text": self._task_prompt(request)}
-                            ],
-                        }
-                    ],
+                            "content": [{"type": "text", "text": self._task_prompt(request)}],
+                        }]
+                    ),
                 }
                 # Reserve the configured per-session maximum before any billable
                 # provider create request. The callback must commit its OS-owned
@@ -1746,6 +1777,16 @@ class ManagedAgentsRuntime(AgentRuntime):
                     stop_reason = idle_events[-1].get("stop_reason", {}) if idle_events else {}
                     stop_type = stop_reason.get("type") if isinstance(stop_reason, dict) else None
                     if stop_type == "end_turn":
+                        if request.provider_outcome is not None:
+                            outcome_result = self._latest_outcome_result(events)
+                            if outcome_result != "satisfied":
+                                if outcome_result in {"max_iterations_reached", "failed", "interrupted"}:
+                                    cleanup_mcp("MCP_OUTCOME_NOT_SATISFIED")
+                                    raise RuntimeManualReviewRequired(
+                                        "Claude's native outcome evaluation did not reach a satisfied verdict."
+                                    )
+                                self.sleep(self.config.claude_managed_poll_interval_seconds)
+                                continue
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))
                         finally:
@@ -1758,6 +1799,11 @@ class ManagedAgentsRuntime(AgentRuntime):
                         self.sleep(self.config.claude_managed_poll_interval_seconds)
                         continue
                     if stop_type in {"requires_action", "budget_reached", "refusal", "retries_exhausted"}:
+                        if request.provider_outcome is not None and self._latest_outcome_result(events) != "satisfied":
+                            cleanup_mcp("MCP_OUTCOME_INCOMPLETE")
+                            raise RuntimeManualReviewRequired(
+                                "Claude's native outcome did not reach a satisfied verdict before the session stopped."
+                            )
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))
                         finally:

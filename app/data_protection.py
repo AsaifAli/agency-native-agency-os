@@ -535,7 +535,8 @@ def protect_execution_request(
         allowed = {
             "provider_event_id", "provider_session_id", "provider_event_type",
             "status", "session_thread_id", "workflow_run_id", "agent_name",
-            "phase_id", "workflow_result_type", "processed_at", "os_agent_id", "os_agent_version_id",
+            "phase_id", "workflow_result_type", "outcome_id", "outcome_result",
+            "outcome_iteration", "processed_at", "os_agent_id", "os_agent_version_id",
         }
         if not isinstance(snapshot, dict) or set(snapshot) != allowed:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
@@ -545,10 +546,26 @@ def protect_execution_request(
         for key in ("session_thread_id", "workflow_run_id", "phase_id"):
             if safe[key] is not None:
                 safe[key] = _validate_runtime_identifier(safe[key])
+        if safe["outcome_id"] is not None:
+            safe["outcome_id"] = _validate_runtime_identifier(safe["outcome_id"])
+        if safe["outcome_result"] is not None and (
+            not isinstance(safe["outcome_result"], str)
+            or safe["outcome_result"] not in {"satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted"}
+        ):
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
+        if safe["outcome_iteration"] is not None and (
+            isinstance(safe["outcome_iteration"], bool)
+            or not isinstance(safe["outcome_iteration"], int)
+            or not 0 <= safe["outcome_iteration"] <= 20
+        ):
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         for key in ("os_agent_id", "os_agent_version_id"):
             if safe[key] is not None:
                 safe[key] = _validate_runtime_identifier(safe[key], internal_scope_id=True)
-        if safe["workflow_result_type"] is not None and safe["workflow_result_type"] not in {"completed", "error", "stopped"}:
+        if safe["workflow_result_type"] is not None and (
+            not isinstance(safe["workflow_result_type"], str)
+            or safe["workflow_result_type"] not in {"completed", "error", "stopped"}
+        ):
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         if not isinstance(safe["provider_event_type"], str) or safe["provider_event_type"] not in {
             "session.thread_created", "session.thread_status_running",
@@ -557,12 +574,15 @@ def protect_execution_request(
             "workflow_run.created", "workflow_run.status_running",
             "workflow_run.status_idle", "workflow_run.status_ended",
             "workflow_run.error", "workflow_run.phase_started",
-            "workflow_run.phase_ended",
+            "workflow_run.phase_ended", "user.define_outcome",
+            "span.outcome_evaluation_start", "span.outcome_evaluation_ongoing",
+            "span.outcome_evaluation_end",
         }:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         if not isinstance(safe["status"], str) or safe["status"] not in {
             "created", "running", "idle", "terminated", "ended",
             "error", "phase_started", "phase_ended", "rescheduled",
+            "defined", "evaluating",
         }:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
         for key, limit in (("agent_name", 120), ("processed_at", 64)):
