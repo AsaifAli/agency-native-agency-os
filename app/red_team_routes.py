@@ -39,6 +39,7 @@ from app.red_team_models import (
     RedTeamFindingRiskAcceptance, RedTeamReleaseDecision, RedTeamEvidenceObject,
 )
 from app.red_team_release_policy import evaluate_attempt_blockers, evaluate_release_blockers
+from app.red_team_reporting import build_red_team_report, sign_red_team_report
 
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/red-team", tags=["red-team"])
@@ -1290,6 +1291,94 @@ def create_red_team_release_decision(
     except Exception:
         db.rollback()
         raise
+
+
+@router.get("/assessments/{assessment_id}/report")
+def get_red_team_assessment_report(
+    org_id: str,
+    assessment_id: str,
+    workspace_id: str,
+    report_type: Literal["technical", "executive"] = "technical",
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    """Return a sanitized, signed report for a terminal assessment."""
+    _authorize_read(
+        org_id, workspace_id, principal, db, include_artifacts=True,
+    )
+    if (
+        not settings.red_team_report_signing_key_id
+        or not settings.red_team_report_signing_private_key_b64
+    ):
+        raise HTTPException(503, "Red Team report signing is not configured")
+
+    assessment = db.query(RedTeamAssessment).filter_by(
+        id=assessment_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if assessment is None:
+        raise HTTPException(404, "Red Team assessment not found")
+    if assessment.status not in {"completed", "incomplete", "failed", "cancelled"}:
+        raise HTTPException(409, "A report is available only after assessment termination")
+    if assessment.finished_at is None:
+        raise HTTPException(409, "Assessment termination timestamp is missing")
+
+    attempts = db.query(RedTeamScenarioAttempt).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamScenarioAttempt.scenario_id.asc(),
+        RedTeamScenarioAttempt.attempt_number.asc(),
+    ).all()
+    findings = db.query(RedTeamFinding).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamFinding.severity.asc(),
+        RedTeamFinding.created_at.asc(),
+        RedTeamFinding.id.asc(),
+    ).all()
+    now = datetime.now(timezone.utc)
+    verified_evidence = {
+        row[0] for row in db.query(RedTeamEvidenceObject.reference).filter(
+            RedTeamEvidenceObject.org_id == org_id,
+            RedTeamEvidenceObject.workspace_id == workspace_id,
+            RedTeamEvidenceObject.assessment_id == assessment_id,
+            RedTeamEvidenceObject.status == "verified",
+            or_(
+                RedTeamEvidenceObject.retention_until.is_(None),
+                RedTeamEvidenceObject.retention_until > now,
+                RedTeamEvidenceObject.legal_hold.is_(True),
+            ),
+        ).all()
+    }
+    document = build_red_team_report(
+        assessment=assessment,
+        attempts=attempts,
+        findings=findings,
+        verified_evidence_references=verified_evidence,
+        report_type=report_type,
+        generated_at=now,
+    )
+    try:
+        signed = sign_red_team_report(
+            document,
+            key_id=settings.red_team_report_signing_key_id,
+            private_key_b64=settings.red_team_report_signing_private_key_b64,
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(503, "Red Team report signing configuration is invalid") from None
+
+    record_event(
+        db, org_id, principal.user.id, "red_team.report.generated",
+        "red_team_assessment", assessment.id, workspace_id,
+        {
+            "report_type": report_type,
+            "report_sha256": signed["sha256"],
+            "signing_key_id": signed["key_id"],
+            "schema_version": document["schema_version"],
+        },
+    )
+    db.commit()
+    return signed
+
 
 @router.post(
     "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",

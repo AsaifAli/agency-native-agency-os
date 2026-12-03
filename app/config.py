@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     red_team_runner_private_key_b64: str | None = None
     red_team_trusted_runner_keys_json: str = "{}"
 
+    # Separate Ed25519 key for signed Red Team reports; never reuse runner keys.
+    red_team_report_signing_key_id: str = ""
+    red_team_report_signing_private_key_b64: str | None = None
+
     outbox_lease_seconds: int = Field(default=120, ge=15, le=3600)
     outbox_base_retry_seconds: int = Field(default=15, ge=1, le=3600)
     outbox_max_retry_seconds: int = Field(default=3600, ge=1, le=86400)
