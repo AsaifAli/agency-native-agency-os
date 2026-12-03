@@ -1371,6 +1371,9 @@ def test_postgres_outbox_heartbeat_renews_lease_during_long_handler():
                 status="pending",
                 attempts=0,
                 max_attempts=5,
+                # Make readiness explicit: this test exercises lease renewal,
+                # not the model's client-side available_at default.
+                available_at=datetime(2000, 1, 1, tzinfo=timezone.utc),
             )
             setup.add(event)
             setup.flush()
