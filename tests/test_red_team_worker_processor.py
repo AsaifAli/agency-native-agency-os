@@ -679,3 +679,31 @@ def test_non_sqlite_worker_sessions_use_capability_scope_rpc(monkeypatch):
     assert scope.assessment_id == capability.assessment_id
     assert scope.asset_id == capability.target_asset_ref
     assert scope.data_class == "synthetic"
+
+def test_database_clock_timestamp_uses_postgres_clock():
+    expected = datetime(2026, 12, 3, 16, 0, 0, tzinfo=timezone.utc)
+
+    class ScalarResult:
+        def scalar_one(self):
+            return expected
+
+    class PostgresClockSession:
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+        def execute(self, statement):
+            assert str(statement).strip() == "SELECT clock_timestamp()"
+            return ScalarResult()
+
+    assert red_team_processor._database_clock_timestamp(
+        PostgresClockSession()
+    ) == expected
+
+
+def test_database_clock_timestamp_uses_aware_fallback_for_sqlite():
+    timestamp = red_team_processor._database_clock_timestamp(
+        FakeSession(_assessment())
+    )
+
+    assert timestamp.tzinfo is not None
+    assert timestamp.utcoffset() is not None
