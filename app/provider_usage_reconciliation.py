@@ -227,8 +227,13 @@ def reconcile_abandoned_managed_agent_usage(
     runtime,
     limit: int = 10,
     now: datetime | None = None,
+    execution_id: str | None = None,
 ) -> dict[str, int]:
-    """Reconcile a bounded batch of abandoned sessions without holding DB locks over HTTP."""
+    """Reconcile a bounded batch, optionally scoped to one OS execution."""
+    if execution_id is not None and (
+        not isinstance(execution_id, str) or not execution_id.strip()
+    ):
+        raise ValueError("execution_id must be a non-empty string when provided")
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_RECONCILIATION_BATCH:
         raise ValueError(f"limit must be between 1 and {MAX_RECONCILIATION_BATCH}")
     if not callable(getattr(runtime, "fetch_idle_session_usage", None)):
@@ -284,6 +289,10 @@ def reconcile_abandoned_managed_agent_usage(
                         ExecutionAttemptStatus.failed,
                     )),
                     ExecutionAttempt.external_run_id.is_not(None),
+                    *(
+                        [ExecutionAttempt.execution_id == execution_id]
+                        if execution_id is not None else []
+                    ),
                     ~newer_terminal_attempt,
                 )
             )
