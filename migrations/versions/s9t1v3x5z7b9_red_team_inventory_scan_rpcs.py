@@ -3,8 +3,8 @@
 from alembic import op
 
 
-revision = "s9t1v3x5z7b9"
-down_revision = "q8s0u2w4y6a8"
+revision = "s9t1v3x5z7c0"
+down_revision = "s9t1v3x5z7b9"
 branch_labels = None
 depends_on = None
 
