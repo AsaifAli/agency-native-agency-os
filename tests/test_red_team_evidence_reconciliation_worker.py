@@ -379,6 +379,8 @@ def test_orphan_inventory_reconciliation_resumes_provider_cursor_and_commits_pag
     import app.red_team_evidence_orphan_worker as worker
 
     cursor = {
+        "org_id": "00000000-0000-0000-0000-000000000001",
+        "workspace_id": "00000000-0000-0000-0000-000000000002",
         "key_marker": "private/key-1", "version_marker": "version-1",
         "offset": 0, "status": "scanning",
     }
@@ -391,7 +393,9 @@ def test_orphan_inventory_reconciliation_resumes_provider_cursor_and_commits_pag
     storage.list_private_versions_page = Mock(return_value=page)
     load = Mock(return_value=cursor)
     record = Mock(return_value={"observed": 0, "recorded": 0})
+    renew = Mock()
     monkeypatch.setattr(worker, "load_orphan_inventory_cursor", load)
+    monkeypatch.setattr(worker, "_renew_orphan_inventory_lease", renew)
     monkeypatch.setattr(worker, "record_orphan_inventory_page", record)
 
     result = worker.reconcile_orphan_inventory_page(
@@ -411,6 +415,7 @@ def test_orphan_inventory_reconciliation_resumes_provider_cursor_and_commits_pag
         limit=50, key_marker="private/key-1",
         version_marker="version-1", offset=0,
     )
+    renew.assert_called_once_with(_Session)
     record.assert_called_once_with(
         scoped_session_factory=_Session,
         org_id="00000000-0000-0000-0000-000000000001",
@@ -434,6 +439,8 @@ def test_orphan_inventory_reconciliation_skips_provider_when_scan_is_complete(mo
         side_effect=AssertionError("completed scans must not list provider objects")
     ))
     monkeypatch.setattr(worker, "load_orphan_inventory_cursor", lambda **_kwargs: {
+        "org_id": "00000000-0000-0000-0000-000000000001",
+        "workspace_id": "00000000-0000-0000-0000-000000000002",
         "key_marker": None, "version_marker": None, "offset": 0,
         "status": "complete", "page_count": 3, "version_count": 12,
         "completed_at": None,
@@ -449,4 +456,26 @@ def test_orphan_inventory_reconciliation_skips_provider_when_scan_is_complete(mo
     assert result == {
         "observed": 0, "recorded": 0, "complete": True, "status": "complete",
     }
+    storage.list_private_versions_page.assert_not_called()
+
+def test_orphan_inventory_reconciliation_rejects_cursor_for_another_workspace(monkeypatch):
+    import app.red_team_evidence_orphan_worker as worker
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(worker, "load_orphan_inventory_cursor", lambda **_kwargs: {
+        "org_id": "00000000-0000-0000-0000-000000000099",
+        "workspace_id": "00000000-0000-0000-0000-000000000098",
+        "key_marker": None, "version_marker": None, "offset": 0,
+        "status": "ready", "page_count": 0, "version_count": 0,
+        "completed_at": None,
+    })
+    storage = SimpleNamespace(list_private_versions_page=Mock())
+
+    with pytest.raises(RuntimeError, match="workspace capability mismatch"):
+        worker.reconcile_orphan_inventory_page(
+            scoped_session_factory=_Session,
+            storage=storage,
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+        )
     storage.list_private_versions_page.assert_not_called()
