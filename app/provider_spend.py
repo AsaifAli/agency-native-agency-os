@@ -35,6 +35,55 @@ class ProviderSpendDispatchDisabled(ProviderSpendReservationError):
     """Founder emergency stop prevents creation of new Claude sessions."""
 
 
+_PROVIDER_SPEND_BIGINT_MAX = 9_223_372_036_854_775_807
+_PROVIDER_SPEND_VERSION_MAX = 2_147_483_647
+
+
+def _ensure_provider_spend_account_capacity(
+    account,
+    *,
+    reserved_minor: int = 0,
+    settled_minor: int = 0,
+    unknown_minor: int = 0,
+) -> None:
+    """Fail before an account mutation can overflow a PostgreSQL integer column.
+
+    SQLAlchemy's SQLite tests may accept values that PostgreSQL rejects, so
+    enforce the production column bounds in application logic as well.
+    """
+    increments = {
+        "reserved_minor": reserved_minor,
+        "settled_minor": settled_minor,
+        "unknown_minor": unknown_minor,
+    }
+    for field, increment in increments.items():
+        current = getattr(account, field)
+        if (
+            isinstance(current, bool)
+            or not isinstance(current, int)
+            or current < 0
+            or current > _PROVIDER_SPEND_BIGINT_MAX
+            or isinstance(increment, bool)
+            or not isinstance(increment, int)
+            or increment < 0
+            or current > _PROVIDER_SPEND_BIGINT_MAX - increment
+        ):
+            raise ProviderSpendReservationError(
+                f"Provider spend account {field} would exceed PostgreSQL BIGINT capacity"
+            )
+
+    version = account.version
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version < 1
+        or version >= _PROVIDER_SPEND_VERSION_MAX
+    ):
+        raise ProviderSpendReservationError(
+            "Provider spend account version cannot be incremented safely"
+        )
+
+
 def lock_provider_spend_policy_scope(db, *, org_id: str, workspace_id: str, provider: str) -> None:
     """Serialize founder policy changes with worker dispatch authorization.
 
@@ -260,6 +309,10 @@ def reserve_claude_provider_session(
                 "Claude provider monthly USD spend limit would be exceeded"
             )
 
+    _ensure_provider_spend_account_capacity(
+        account, reserved_minor=amount_minor,
+    )
+
     reservation = ProviderSpendReservation(
         org_id=execution.org_id, workspace_id=execution.workspace_id,
         execution_id=execution.id, attempt_id=attempt.id, provider=provider,
@@ -374,6 +427,9 @@ def settle_claude_provider_session_from_usage(
         raise ProviderSpendReservationError("Settlement time must be timezone-aware")
 
     prior_status = reservation.status
+    _ensure_provider_spend_account_capacity(
+        account, settled_minor=amount_minor,
+    )
     setattr(account, hold_bucket, getattr(account, hold_bucket) - reservation.amount_minor)
     account.settled_minor += amount_minor
     account.version += 1
@@ -469,6 +525,9 @@ def mark_claude_provider_session_unknown(
             "The reservation's monthly account bucket is missing or inconsistent"
         )
 
+    _ensure_provider_spend_account_capacity(
+        account, unknown_minor=reservation.amount_minor,
+    )
     account.reserved_minor -= reservation.amount_minor
     account.unknown_minor += reservation.amount_minor
     account.version += 1
@@ -601,6 +660,7 @@ def release_claude_provider_session_reservation(
         )
 
     released_at = transition_time.astimezone(timezone.utc)
+    _ensure_provider_spend_account_capacity(account)
     account.reserved_minor -= reservation.amount_minor
     account.version += 1
     account.updated_at = released_at
