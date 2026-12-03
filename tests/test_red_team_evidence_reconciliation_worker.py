@@ -388,9 +388,8 @@ def test_orphan_inventory_reconciliation_resumes_provider_cursor_and_commits_pag
         versions=(), is_complete=False,
         next_key_marker="private/key-2", next_version_marker="version-2",
     )
-    storage = SimpleNamespace(list_private_versions_page=pytest.Mock() if hasattr(pytest, "Mock") else None)
     from unittest.mock import Mock
-    storage.list_private_versions_page = Mock(return_value=page)
+    storage = SimpleNamespace(list_private_versions_page=Mock(return_value=page))
     load = Mock(return_value=cursor)
     record = Mock(return_value={"observed": 0, "recorded": 0})
     renew = Mock()
