@@ -142,6 +142,24 @@ def test_processor_returns_false_when_no_attempt_is_queued(monkeypatch):
     complete.assert_not_called()
 
 
+def test_processor_fails_closed_for_non_synthetic_runner_in_production(monkeypatch):
+    monkeypatch.setattr(red_team_processor.settings, "app_env", "production")
+    monkeypatch.setattr(
+        red_team_processor,
+        "claim_red_team_attempt",
+        lambda *args, **kwargs: pytest.fail("production must not claim an unsandboxed runner"),
+    )
+
+    processed = red_team_processor.process_one_red_team_attempt(
+        session_factory=lambda: pytest.fail("production must not open a DB session"),
+        worker_id="production-unsandboxed-runner",
+        scenario_runners=_runner_registry(),
+        evidence_storage=InMemoryPrivateObjectStorage(),
+        synthetic_only=False,
+    )
+    assert processed is False
+
+
 def test_processor_rejects_assessment_scope_mismatch(monkeypatch):
     monkeypatch.setattr(
         red_team_processor, "SCENARIO_RUNNERS",
