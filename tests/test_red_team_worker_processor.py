@@ -621,3 +621,34 @@ def test_processor_does_not_claim_when_runner_signing_is_unconfigured(monkeypatc
         evidence_storage=InMemoryPrivateObjectStorage(),
     ) is False
     claim.assert_not_called()
+
+def test_non_sqlite_worker_sessions_use_capability_scope_rpc(monkeypatch):
+    capability = _capability()
+    rpc_scope = SimpleNamespace(
+        assessment_id=capability.assessment_id,
+        org_id=capability.org_id,
+        workspace_id=capability.workspace_id,
+        target_asset_ref=capability.target_asset_ref,
+        environment=capability.environment,
+        commit_sha=capability.commit_sha,
+        authorization_ref="approval:synthetic",
+        authorized_by_user_id="founder-1",
+        authorized_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        data_class=capability.data_class,
+        scenario_id=capability.scenario_id,
+    )
+    class PostgresAliasSession(FakeSession):
+        def get_bind(self):
+            return SimpleNamespace(dialect=SimpleNamespace(name="postgres"))
+
+    session = PostgresAliasSession(_assessment())
+    rpc = Mock(return_value=rpc_scope)
+    monkeypatch.setattr(red_team_processor, "get_red_team_assessment_scope", rpc)
+
+    scope = red_team_processor._load_authorized_scope(session, capability)
+
+    rpc.assert_called_once_with(session, capability)
+    assert scope.assessment_id == capability.assessment_id
+    assert scope.asset_id == capability.target_asset_ref
+    assert scope.data_class == "synthetic"
