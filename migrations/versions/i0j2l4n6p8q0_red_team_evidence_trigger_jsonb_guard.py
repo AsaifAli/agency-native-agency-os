@@ -36,8 +36,7 @@ def upgrade() -> None:
             END IF;
 
             IF TG_OP = 'UPDATE' THEN
-                IF OLD.evidence_references::jsonb
-                   IS NOT DISTINCT FROM NEW.evidence_references::jsonb THEN
+                IF OLD.evidence_references::jsonb IS NOT DISTINCT FROM NEW.evidence_references::jsonb THEN
                     RETURN NEW;
                 END IF;
             END IF;
