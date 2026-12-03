@@ -545,7 +545,7 @@ def protect_execution_request(
         for key in ("os_agent_id", "os_agent_version_id"):
             if safe[key] is not None:
                 safe[key] = _validate_runtime_identifier(safe[key], internal_scope_id=True)
-        if safe["provider_event_type"] not in {
+        if not isinstance(safe["provider_event_type"], str) or safe["provider_event_type"] not in {
             "session.thread_created", "session.thread_status_running",
             "session.thread_status_idle", "session.thread_status_terminated",
             "workflow_run.created", "workflow_run.status_running",
@@ -554,7 +554,7 @@ def protect_execution_request(
             "workflow_run.phase_ended",
         }:
             raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
-        if safe["status"] not in {
+        if not isinstance(safe["status"], str) or safe["status"] not in {
             "created", "running", "idle", "terminated", "ended",
             "error", "phase_started", "phase_ended",
         }:

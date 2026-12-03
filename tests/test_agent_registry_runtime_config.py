@@ -258,3 +258,10 @@ def test_multiagent_resolver_maps_only_current_same_workspace_specialists():
     }
     assert provider_config["workflows"] == {"type": "disabled"}
     assert roster["agent_research"]["agent_id"] == agent_id
+
+
+
+def test_runtime_config_accepts_pinned_provider_agent_version():
+    assert validate_runtime_config("claude_managed_agents", {
+        "provider_agent_id": "agent_specialist", "provider_agent_version": 3,
+    }) == {"provider_agent_id": "agent_specialist", "provider_agent_version": 3}

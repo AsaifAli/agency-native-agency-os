@@ -673,3 +673,17 @@ def test_protect_execution_request_wraps_provider_event_persistence_with_allowli
     unsafe = dict(snapshot, provider_event_type="agent.message", content="private transcript")
     with pytest.raises(DataProtectionBlocked):
         protected.persist_provider_event(unsafe)
+
+
+
+def test_protect_execution_request_rejects_non_string_provider_event_type():
+    snapshot = {
+        "provider_event_id": "sevt_123", "provider_session_id": "sesn_123",
+        "provider_event_type": ["not", "a", "string"], "status": "created",
+        "session_thread_id": "sthr_123", "workflow_run_id": None,
+        "agent_name": "Research Specialist", "phase_id": None, "processed_at": None,
+        "os_agent_id": None, "os_agent_version_id": None,
+    }
+    protected, _ = protect_execution_request(_request(persist_provider_event=lambda _: None))
+    with pytest.raises(DataProtectionBlocked):
+        protected.persist_provider_event(snapshot)

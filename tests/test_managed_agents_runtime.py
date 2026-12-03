@@ -2401,3 +2401,49 @@ def test_multiagent_thread_event_requires_valid_child_thread_id():
         ManagedAgentsRuntime._provider_orchestration_snapshots(
             [{"id": "sevt_child", "type": "session.thread_created"}], "sesn_parent", {},
         )
+
+
+
+def test_managed_agents_pins_provider_version_in_session_request():
+    posted = []
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_specialist":
+            return httpx.Response(200, json={
+                "id": "agent_specialist", "version": 7, "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None,
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions":
+            posted.append(json.loads(req.content))
+            return httpx.Response(200, json={"id": "sesn_pinned"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_pinned":
+            return httpx.Response(200, json={"id": "sesn_pinned", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_pinned/events":
+            return httpx.Response(200, json={"data": [
+                {"type": "agent.message", "content": [{"type": "text", "text": "Pinned."}]},
+                {"type": "session.status_idle", "stop_reason": {"type": "end_turn"}},
+            ]})
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)),
+        sleep=lambda _seconds: None,
+    )
+    result = runtime.start(request(runtime_config={
+        "provider_agent_id": "agent_specialist", "provider_agent_version": 7,
+    }))
+    assert result.status == "succeeded"
+    assert posted[0]["agent"] == {"type": "agent", "id": "agent_specialist", "version": 7}
+
+
+def test_multiagent_execution_requires_durable_provider_event_callback():
+    runtime = ManagedAgentsRuntime(config())
+    with pytest.raises(RuntimeManualReviewRequired, match="event persistence"):
+        runtime.start(request(
+            runtime_config={"provider_agent_id": "agent_chief", "provider_agent_version": 1},
+            provider_multiagent={
+                "type": "multiagent_20261001",
+                "subagents": {"type": "disabled"},
+                "workflows": {"type": "disabled"},
+                "advisor": {"type": "enabled", "model": "claude-opus-5-5"},
+            },
+        ))
