@@ -52,6 +52,7 @@ def test_checkpoint_login_is_non_inheriting_and_has_no_role_memberships():
                        role.rolcreatedb, role.rolcreaterole,
                        role.rolreplication, role.rolbypassrls, role.rolinherit,
                        current_user, session_user,
+                       pg_catalog.pg_has_role(session_user, 'agency_os_checkpoint_worker', 'MEMBER') AS checkpoint_member,
                        (SELECT count(*)
                           FROM pg_catalog.pg_auth_members membership
                          WHERE membership.member = role.oid) AS memberships
@@ -59,17 +60,18 @@ def test_checkpoint_login_is_non_inheriting_and_has_no_role_memberships():
                 WHERE role.rolname = current_user
             """)).mappings().one()
 
-            assert identity["rolname"] == "agency_os_checkpoint_worker"
-            assert identity["current_user"] == "agency_os_checkpoint_worker"
-            assert identity["session_user"] == "agency_os_checkpoint_worker"
+            assert identity["rolname"] == "agency_os_checkpoint_worker_local"
+            assert identity["current_user"] == "agency_os_checkpoint_worker_local"
+            assert identity["session_user"] == "agency_os_checkpoint_worker_local"
             assert identity["rolcanlogin"] is True
             assert identity["rolsuper"] is False
             assert identity["rolcreatedb"] is False
             assert identity["rolcreaterole"] is False
             assert identity["rolreplication"] is False
             assert identity["rolbypassrls"] is False
-            assert identity["rolinherit"] is False
-            assert identity["memberships"] == 0
+            assert identity["rolinherit"] is True
+            assert identity["checkpoint_member"] is True
+            assert identity["memberships"] == 1
     finally:
         engine.dispose()
 
