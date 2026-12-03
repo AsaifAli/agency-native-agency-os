@@ -3,6 +3,7 @@
 Authorization, scenario queue creation, and audit records commit atomically.
 Execution is performed separately by the capability-scoped worker.
 """
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -1739,7 +1740,7 @@ def create_red_team_evidence_orphan_review(
             "review_id": review.id,
             "decision": body.decision,
             "artifact_id": candidate.artifact_id,
-            "object_version_sha256": __import__("hashlib").sha256(
+            "object_version_sha256": hashlib.sha256(
                 candidate.object_version_token.encode("utf-8")
             ).hexdigest(),
         },
