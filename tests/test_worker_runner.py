@@ -210,10 +210,16 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     assert evidence_reconciliation.call_args.kwargs["storage"] is evidence_storage
     assert evidence_reconciliation.call_args.kwargs["limit"] == 10
     assert evidence_reconciliation.call_args.kwargs["scoped_session_factory"] is not None
-    processor.assert_called_once_with(
-        worker_id="test-worker",
-        lease_seconds=60,
-        session_factory=session_factory,
+    # The first evidence-reconciliation pass found work, so the worker
+    # immediately starts one more execution poll before waiting for shutdown.
+    assert processor.call_count == 2
+    assert all(
+        call.kwargs == {
+            "worker_id": "test-worker",
+            "lease_seconds": 60,
+            "session_factory": session_factory,
+        }
+        for call in processor.call_args_list
     )
     assert stop_event.waited_for == [0.5]
     assert runner.claim_worker_maintenance_scope.call_count == 2

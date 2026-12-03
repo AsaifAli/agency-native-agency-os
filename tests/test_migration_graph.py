@@ -526,6 +526,6 @@ def test_red_team_evidence_reconciliation_follows_trigger_hardening():
     script = ScriptDirectory.from_config(config)
 
     revision = script.get_revision("k3l5m7n9p1r3")
-    assert revision.down_revision == "i0j2l4n6p8q0"
-    assert _is_ancestor(script, "i0j2l4n6p8q0", "k3l5m7n9p1r3")
+    assert revision.down_revision == "j2k4m6n8p0q2"
+    assert _is_ancestor(script, "j2k4m6n8p0q2", "k3l5m7n9p1r3")
     assert script.get_heads() == ["k3l5m7n9p1r3"]

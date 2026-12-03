@@ -647,7 +647,9 @@ def test_red_team_finding_creates_audited_workspace_qa_issue_and_links_atomicall
         ).all()
         assert finding.qa_issue_id == issue.id
         assert issue.project_id == red_team_client.project_id
-        assert issue.evidence_references == ["evidence://synthetic/prompt-injection"]
+        assert issue.evidence_references == finding.evidence_references
+        assert len(issue.evidence_references) == 1
+        assert issue.evidence_references[0].startswith("evidence://")
         assert {event.event_type for event in events} >= {
             "red_team.finding.linked_to_qa_issue",
             "qa_issue.created_from_red_team_finding",
