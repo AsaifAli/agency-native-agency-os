@@ -1013,13 +1013,20 @@ class ManagedAgentsRuntime(AgentRuntime):
                 # Reserve the configured per-session maximum before any billable
                 # provider create request. The callback must commit its OS-owned
                 # reservation before returning; failures fail closed at dispatch.
-                if request.reserve_provider_session is None:
-                    raise RuntimeManualReviewRequired(
-                        "Agency OS spend reservation is required before creating a Claude Managed Agents session."
-                    )
-                # Fail closed: every new billable session must have a committed
-                # OS-owned reservation before the provider create request.
-                request.reserve_provider_session()
+                try:
+                    if request.reserve_provider_session is None:
+                        raise RuntimeManualReviewRequired(
+                            "Agency OS spend reservation is required before creating a Claude Managed Agents session."
+                        )
+                    # Fail closed: every new billable session must have a committed
+                    # OS-owned reservation before the provider create request.
+                    request.reserve_provider_session()
+                except Exception:
+                    # MCP credentials are provisioned before the spend hold so a
+                    # denial must revoke/archive them before leaving this attempt.
+                    if mcp_state is not None:
+                        cleanup_mcp("MCP_PROVIDER_SPEND_RESERVATION_FAILED")
+                    raise
                 try:
                     created = self._request(client, "POST", "/v1/sessions", json=body)
                 except RuntimeNotConfiguredError as exc:
