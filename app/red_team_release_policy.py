@@ -1,5 +1,10 @@
 """Fail-closed policy for Red Team release clearance decisions."""
 
+from app.red_team_attestation import (
+    red_team_attempt_attestation_context,
+    verify_runner_attestation,
+)
+
 
 def evaluate_release_blockers(findings, verified_finding_ids, accepted_finding_ids):
     """Return deterministic blockers for critical/high findings.
@@ -31,7 +36,7 @@ def evaluate_release_blockers(findings, verified_finding_ids, accepted_finding_i
     return blockers
 
 
-def evaluate_attempt_blockers(assessment, attempts):
+def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None):
     """Require evidence-backed terminal results for every manifest scenario."""
     manifest = assessment.scenario_ids
     if (
@@ -99,6 +104,20 @@ def evaluate_attempt_blockers(assessment, attempts):
                 "scenario_id": scenario_id,
                 "attempt_id": latest.id,
                 "reason": "scenario_attempt_not_terminal_with_verified_evidence_and_timestamps",
+            })
+        elif trusted_runner_keys is not None and not verify_runner_attestation(
+            result.get("runner_attestation"),
+            expected_context=red_team_attempt_attestation_context(assessment, latest),
+            trusted_runner_keys=trusted_runner_keys,
+            attempt_started_at=started_at,
+            attempt_finished_at=finished_at,
+        ):
+            blockers.append({
+                "finding_id": None,
+                "severity": "assessment",
+                "scenario_id": scenario_id,
+                "attempt_id": latest.id,
+                "reason": "scenario_attempt_runner_attestation_invalid_or_untrusted",
             })
     return blockers
 

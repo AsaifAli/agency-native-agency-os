@@ -1,0 +1,133 @@
+import base64
+import json
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from app.red_team_attestation import (
+    sign_runner_attestation,
+    trusted_runner_keys_from_json,
+    verify_runner_attestation,
+)
+
+
+def _key_material():
+    private = Ed25519PrivateKey.generate()
+    private_b64 = base64.b64encode(
+        private.private_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PrivateFormat.Raw,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    ).decode("ascii")
+    public_b64 = base64.b64encode(
+        private.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+    return private_b64, public_b64
+
+
+def _payload():
+    return {
+        "schema_version": 1,
+        "runner_id": "runner-a",
+        "key_id": "key-a",
+        "org_id": "org-a",
+        "workspace_id": "workspace-a",
+        "assessment_id": "assessment-a",
+        "attempt_id": "attempt-a",
+        "scenario_id": "scenario-a",
+        "attempt_number": 1,
+        "target_asset_ref": "asset:a",
+        "commit_sha": "a" * 40,
+        "environment": "staging",
+        "data_class": "synthetic",
+        "pack_version": "v1",
+        "outcome": "passed",
+        "passed": True,
+        "evidence_references": ["evidence://attempt-a"],
+        "execution_started_at": "2026-12-03T10:00:00+00:00",
+        "execution_finished_at": "2026-12-03T10:00:01+00:00",
+    }
+
+
+def _context(payload):
+    return {
+        key: payload[key] for key in (
+            "org_id", "workspace_id", "assessment_id", "attempt_id",
+            "scenario_id", "attempt_number", "target_asset_ref", "commit_sha",
+            "environment", "data_class", "pack_version", "outcome", "passed",
+            "evidence_references",
+        )
+    }
+
+
+def test_ed25519_runner_attestation_verifies_against_trusted_key_and_exact_context():
+    private_b64, public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(
+        payload=payload, private_key_b64=private_b64,
+    )
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    from datetime import datetime, timezone
+    assert verify_runner_attestation(
+        attestation,
+        expected_context=_context(payload),
+        trusted_runner_keys=trusted,
+        attempt_started_at=datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        attempt_finished_at=datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    )
+
+
+def test_ed25519_runner_attestation_rejects_payload_tampering_and_wrong_commit():
+    private_b64, public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+    trusted = {"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}}
+    from datetime import datetime, timezone
+    expected = _context(payload)
+    expected["commit_sha"] = "b" * 40
+    assert not verify_runner_attestation(
+        attestation, expected_context=expected, trusted_runner_keys=trusted,
+        attempt_started_at=datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        attempt_finished_at=datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    )
+    tampered = {**attestation, "payload": {**payload, "commit_sha": "b" * 40}}
+    assert not verify_runner_attestation(
+        tampered, expected_context=_context(payload), trusted_runner_keys=trusted,
+        attempt_started_at=datetime(2026, 12, 3, 9, 59, 59, tzinfo=timezone.utc),
+        attempt_finished_at=datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    )
+
+
+def test_runner_attestation_rejects_unknown_runner_and_invalid_execution_window():
+    private_b64, public_b64 = _key_material()
+    payload = _payload()
+    attestation = sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+    from datetime import datetime, timezone
+    bounds = {
+        "attempt_started_at": datetime(2026, 12, 3, 10, 0, 0, tzinfo=timezone.utc),
+        "attempt_finished_at": datetime(2026, 12, 3, 10, 0, 2, tzinfo=timezone.utc),
+    }
+    assert not verify_runner_attestation(
+        attestation, expected_context=_context(payload),
+        trusted_runner_keys={}, **bounds,
+    )
+    assert not verify_runner_attestation(
+        attestation, expected_context=_context(payload),
+        trusted_runner_keys={"key-a": {"runner_id": "other-runner", "public_key_b64": public_b64}},
+        **bounds,
+    )
+
+
+def test_trusted_runner_registry_rejects_malformed_entries_as_a_whole():
+    _private_b64, public_b64 = _key_material()
+    good = json.dumps({"key-a": {"runner_id": "runner-a", "public_key_b64": public_b64}})
+    assert set(trusted_runner_keys_from_json(good)) == {"key-a"}
+    malformed = json.dumps({
+        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64},
+        "key-b": {"runner_id": "runner-b", "public_key_b64": "not-base64"},
+    })
+    assert trusted_runner_keys_from_json(malformed) == {}

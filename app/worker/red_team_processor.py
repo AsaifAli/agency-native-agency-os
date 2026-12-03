@@ -6,6 +6,7 @@ without both, the worker leaves queued attempts untouched.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from threading import Event, Thread
 from types import MappingProxyType
 from typing import Callable, Mapping
@@ -13,6 +14,8 @@ from typing import Callable, Mapping
 from sqlalchemy.orm import Session
 
 from app.artifact_storage import PrivateObjectStorage
+from app.config import settings
+from app.red_team_attestation import sign_runner_attestation
 from app.red_team_engine import AssessmentScope, Runner, execute_assessment, get_scenario, list_scenarios
 from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.red_team_models import RedTeamAssessment
@@ -186,6 +189,7 @@ def process_one_red_team_attempt(
     evidence_receipt = None
     try:
         try:
+            execution_started_at = datetime.now(timezone.utc)
             assessment_result = execute_assessment(scope, runners=trusted_runners)
             heartbeat.raise_if_failed()
             scenario_result = assessment_result.results[0]
@@ -237,6 +241,40 @@ def process_one_red_team_attempt(
         finally:
             heartbeat.stop()
         heartbeat.raise_if_failed()
+        execution_finished_at = datetime.now(timezone.utc)
+        signing_values = (
+            settings.red_team_runner_id,
+            settings.red_team_runner_key_id,
+            settings.red_team_runner_private_key_b64,
+        )
+        if any(signing_values):
+            if not all(signing_values):
+                raise RuntimeError("Red Team runner signing configuration is incomplete")
+            attestation_payload = {
+                "schema_version": 1,
+                "runner_id": settings.red_team_runner_id,
+                "key_id": settings.red_team_runner_key_id,
+                "org_id": capability.org_id,
+                "workspace_id": capability.workspace_id,
+                "assessment_id": capability.assessment_id,
+                "attempt_id": capability.attempt_id,
+                "scenario_id": capability.scenario_id,
+                "attempt_number": capability.attempt_number,
+                "target_asset_ref": capability.target_asset_ref,
+                "commit_sha": capability.commit_sha,
+                "environment": capability.environment,
+                "data_class": capability.data_class,
+                "pack_version": capability.pack_version,
+                "outcome": result["outcome"],
+                "passed": result["passed"],
+                "evidence_references": evidence_references,
+                "execution_started_at": execution_started_at.isoformat(),
+                "execution_finished_at": execution_finished_at.isoformat(),
+            }
+            result["runner_attestation"] = sign_runner_attestation(
+                payload=attestation_payload,
+                private_key_b64=settings.red_team_runner_private_key_b64,
+            )
     except Exception:
         if evidence_receipt is not None:
             _discard_uncommitted_evidence(evidence_storage, capability, evidence_receipt)

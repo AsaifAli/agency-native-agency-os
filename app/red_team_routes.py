@@ -20,6 +20,12 @@ from app.auth import (
     require_workspace_access_from_context,
 )
 from app.audit import record_event
+from app.config import settings
+from app.red_team_attestation import (
+    red_team_attempt_attestation_context,
+    trusted_runner_keys_from_json,
+    verify_runner_attestation,
+)
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.domain_models import Milestone, Project, QAIssue
@@ -787,6 +793,20 @@ def verify_red_team_finding_remediation(
     ):
         raise HTTPException(409, "Retest must be completed and include persisted evidence")
 
+    if not verify_runner_attestation(
+        (attempt.result or {}).get("runner_attestation")
+        if isinstance(attempt.result, dict) else None,
+        expected_context=red_team_attempt_attestation_context(
+            retest_assessment, attempt,
+        ),
+        trusted_runner_keys=trusted_runner_keys_from_json(
+            settings.red_team_trusted_runner_keys_json,
+        ),
+        attempt_started_at=attempt.started_at,
+        attempt_finished_at=attempt.finished_at,
+    ):
+        raise HTTPException(409, "Retest runner attestation is missing, invalid, or untrusted")
+
     existing = db.query(RedTeamFindingVerification).filter_by(
         org_id=org_id,
         workspace_id=body.workspace_id,
@@ -1146,7 +1166,12 @@ def create_red_team_release_decision(
         RedTeamScenarioAttempt.scenario_id.asc(),
         RedTeamScenarioAttempt.attempt_number.asc(),
     ).all()
-    blockers = evaluate_attempt_blockers(assessment, scenario_attempts)
+    blockers = evaluate_attempt_blockers(
+        assessment, scenario_attempts,
+        trusted_runner_keys=trusted_runner_keys_from_json(
+            settings.red_team_trusted_runner_keys_json,
+        ),
+    )
     findings_by_attempt = {finding.scenario_attempt_id for finding in findings}
     for attempt in scenario_attempts:
         if attempt.status == "failed" and attempt.id not in findings_by_attempt:

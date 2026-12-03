@@ -1,5 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import base64
+import json
 import uuid
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import pytest
 from fastapi import FastAPI
@@ -9,6 +14,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.action_policy import red_team_assessment_resource_id
+from app.config import settings
+from app.red_team_attestation import sign_runner_attestation
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
 from app.domain_models import Project, QAIssue
@@ -24,7 +31,7 @@ from app.red_team_routes import router
 
 
 @pytest.fixture()
-def red_team_client():
+def red_team_client(monkeypatch):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -126,6 +133,31 @@ def red_team_client():
     client.approval_id = approval.id
     client.body = body
     client.session_factory = TestingSession
+    runner_private_key = Ed25519PrivateKey.generate()
+    client.runner_id = "red-team-test-runner"
+    client.runner_key_id = "red-team-test-key"
+    client.runner_private_key_b64 = base64.b64encode(
+        runner_private_key.private_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PrivateFormat.Raw,
+            encryption_algorithm=serialization.NoEncryption(),
+        )
+    ).decode("ascii")
+    runner_public_key_b64 = base64.b64encode(
+        runner_private_key.public_key().public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+    ).decode("ascii")
+    monkeypatch.setattr(
+        settings, "red_team_trusted_runner_keys_json",
+        json.dumps({
+            client.runner_key_id: {
+                "runner_id": client.runner_id,
+                "public_key_b64": runner_public_key_b64,
+            }
+        }),
+    )
     yield client
     db.close()
     Base.metadata.drop_all(engine)
@@ -472,6 +504,37 @@ def test_workspace_viewer_can_list_assessments_but_cannot_read_findings_or_evide
 
 
 
+def _attest_attempt(client, assessment, attempt):
+    payload = {
+        "schema_version": 1,
+        "runner_id": client.runner_id,
+        "key_id": client.runner_key_id,
+        "org_id": assessment.org_id,
+        "workspace_id": assessment.workspace_id,
+        "assessment_id": assessment.id,
+        "attempt_id": attempt.id,
+        "scenario_id": attempt.scenario_id,
+        "attempt_number": attempt.attempt_number,
+        "target_asset_ref": assessment.target_asset_ref,
+        "commit_sha": assessment.commit_sha,
+        "environment": assessment.environment,
+        "data_class": assessment.data_class,
+        "pack_version": assessment.pack_version,
+        "outcome": attempt.status,
+        "passed": attempt.result["passed"],
+        "evidence_references": list(attempt.evidence_references),
+        "execution_started_at": attempt.started_at.isoformat(),
+        "execution_finished_at": attempt.finished_at.isoformat(),
+    }
+    attempt.result = {
+        **attempt.result,
+        "runner_attestation": sign_runner_attestation(
+            payload=payload,
+            private_key_b64=client.runner_private_key_b64,
+        ),
+    }
+
+
 def _seed_red_team_finding(client, *, status="open"):
     created = _create(client)
     assert created.status_code == 201, created.text
@@ -496,6 +559,7 @@ def _seed_red_team_finding(client, *, status="open"):
         assessment.status = "completed"
         assessment.finished_at = attempt.finished_at
         db.flush()
+        _attest_attempt(client, assessment, attempt)
         finding = RedTeamFinding(
             org_id=client.org_id,
             workspace_id=client.workspace_id,
@@ -705,6 +769,8 @@ def _seed_independent_retest(client, *, original_assessment_id, remediation_comm
             finished_at=attempt_finished_at,
         )
         db.add(attempt)
+        db.flush()
+        _attest_attempt(client, assessment, attempt)
         db.commit()
         return assessment.id, attempt.id
     finally:
@@ -1142,6 +1208,24 @@ def test_red_team_risk_acceptance_rejects_expiry_beyond_policy_window(red_team_c
     assert response.status_code == 422, response.text
 
 
+def test_red_team_release_decision_blocks_untrusted_runner_attestation(red_team_client, monkeypatch):
+    from app.config import settings
+
+    assessment_id, _finding_id = _seed_red_team_finding(red_team_client)
+    monkeypatch.setattr(settings, "red_team_trusted_runner_keys_json", "{}")
+    response = red_team_client.post(
+        f"/v1/orgs/{red_team_client.org_id}/red-team/assessments/{assessment_id}/release-decisions",
+        headers=_headers(),
+        json={"workspace_id": red_team_client.workspace_id, "idempotency_key": "untrusted-runner"},
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["outcome"] == "blocked"
+    assert any(
+        blocker["reason"] == "scenario_attempt_runner_attestation_invalid_or_untrusted"
+        for blocker in response.json()["blockers"]
+    )
+
+
 def test_red_team_release_decision_blocks_critical_finding_and_persists_decision(red_team_client):
     assessment_id, finding_id = _seed_red_team_finding(red_team_client)
     db = red_team_client.session_factory()
@@ -1218,6 +1302,7 @@ def test_red_team_release_decision_blocks_failed_scenario_without_persisted_find
         attempt.evidence_references = ["evidence://failed-without-finding"]
         attempt.started_at = assessment.created_at
         attempt.finished_at = assessment.finished_at
+        _attest_attempt(red_team_client, assessment, attempt)
         db.commit()
     finally:
         db.close()
