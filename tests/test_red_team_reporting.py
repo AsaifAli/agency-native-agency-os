@@ -159,3 +159,116 @@ def test_report_refuses_non_synthetic_or_non_public_assessment_data():
             report_type="technical",
             generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
         )
+
+
+
+def test_technical_report_includes_remediation_retest_risk_and_release_history():
+    assessment, attempts, findings = _fixtures()
+    findings[0]["id"] = "00000000-0000-0000-0000-000000000006"
+    generated_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    remediations = [{
+        "id": "00000000-0000-0000-0000-000000000007",
+        "finding_id": findings[0]["id"],
+        "remediation_commit_sha": "d" * 40,
+        "summary": "Resolved contact alice@example.com",
+        "created_at": datetime(2026, 12, 1, 2, tzinfo=timezone.utc),
+    }]
+    verifications = [{
+        "finding_id": findings[0]["id"],
+        "remediation_id": remediations[0]["id"],
+        "outcome": "passed",
+        "evidence_references": [VERIFIED_REF, UNVERIFIED_REF],
+        "created_at": datetime(2026, 12, 1, 3, tzinfo=timezone.utc),
+    }]
+    risk_acceptances = [{
+        "finding_id": findings[0]["id"],
+        "accepted_commit_sha": assessment["commit_sha"],
+        "rationale": "Temporary mitigation for alice@example.com",
+        "expires_at": datetime(2026, 12, 20, tzinfo=timezone.utc),
+        "created_at": datetime(2026, 12, 1, 4, tzinfo=timezone.utc),
+    }]
+    release_decisions = [{
+        "outcome": "blocked",
+        "commit_sha": assessment["commit_sha"],
+        "environment": "staging",
+        "data_class": "synthetic",
+        "pack_version": assessment["pack_version"],
+        "scenario_ids": assessment["scenario_ids"],
+        "blockers": [{"code": "HIGH_FINDING_UNRESOLVED", "severity": "high"}],
+        "created_at": datetime(2026, 12, 1, 5, tzinfo=timezone.utc),
+    }]
+
+    report = build_red_team_report(
+        assessment=assessment, attempts=attempts, findings=findings,
+        verified_evidence_references={VERIFIED_REF},
+        remediations=remediations,
+        verifications=verifications,
+        risk_acceptances=risk_acceptances,
+        release_decisions=release_decisions,
+        report_type="technical", generated_at=generated_at,
+    )
+
+    assert report["remediations"][0]["remediation_commit_sha"] == "d" * 40
+    assert report["verifications"][0]["outcome"] == "passed"
+    assert report["verifications"][0]["evidence_references"] == [VERIFIED_REF]
+    assert report["risk_acceptances"][0]["active_for_assessed_commit"] is True
+    assert report["release_decisions"][0]["outcome"] == "blocked"
+    assert report["summary"]["release_clearance"] == "blocked"
+    assert "alice@example.com" not in str(report)
+    assert UNVERIFIED_REF not in str(report)
+
+
+def test_executive_report_summarizes_remediation_and_release_without_details():
+    assessment, attempts, findings = _fixtures()
+    findings[0]["id"] = "00000000-0000-0000-0000-000000000006"
+    report = build_red_team_report(
+        assessment=assessment, attempts=attempts, findings=findings,
+        verified_evidence_references={VERIFIED_REF},
+        remediations=[{
+            "finding_id": findings[0]["id"],
+            "remediation_commit_sha": "d" * 40,
+            "summary": "Fix details",
+            "created_at": datetime(2026, 12, 1, 2, tzinfo=timezone.utc),
+        }],
+        verifications=[{
+            "finding_id": findings[0]["id"],
+            "remediation_id": "00000000-0000-0000-0000-000000000007",
+            "outcome": "passed",
+            "evidence_references": [VERIFIED_REF],
+            "created_at": datetime(2026, 12, 1, 3, tzinfo=timezone.utc),
+        }],
+        risk_acceptances=[],
+        release_decisions=[{
+            "outcome": "cleared",
+            "commit_sha": assessment["commit_sha"],
+            "environment": "staging",
+            "data_class": "synthetic",
+            "pack_version": assessment["pack_version"],
+            "scenario_ids": assessment["scenario_ids"],
+            "blockers": [],
+            "created_at": datetime(2026, 12, 1, 5, tzinfo=timezone.utc),
+        }],
+        report_type="executive",
+        generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+    )
+
+    assert report["summary"]["remediation_count"] == 1
+    assert report["summary"]["verification_count"] == 1
+    assert report["summary"]["passed_verification_count"] == 1
+    assert report["summary"]["release_clearance"] == "cleared"
+    assert "remediations" not in report
+    assert "verifications" not in report
+    assert "risk_acceptances" not in report
+    assert "release_decisions" not in report
+
+
+def test_report_rejects_more_than_500_records_in_any_history_collection():
+    assessment, attempts, findings = _fixtures()
+    with pytest.raises(ValueError):
+        build_red_team_report(
+            assessment=assessment, attempts=attempts, findings=findings,
+            verified_evidence_references={VERIFIED_REF},
+            remediations=[{}] * 501,
+            report_type="technical",
+            generated_at=datetime(2026, 12, 2, tzinfo=timezone.utc),
+        )
