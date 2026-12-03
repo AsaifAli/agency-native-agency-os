@@ -28,4 +28,4 @@ def test_approval_founder_verifier_migration_follows_current_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("c3d5e7a9b1f2")
     assert revision.down_revision == "ab2d4f6a8c0e"
-    assert script.get_heads() == ["j2k4m6n8p0q2"]
+    assert script.get_heads() == ["k3l5m7n9p1r3"]
