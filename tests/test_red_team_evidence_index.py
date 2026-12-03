@@ -228,3 +228,17 @@ def test_orphan_and_inventory_records_restrict_workspace_deletion():
             if item.name and item.name.endswith("workspace_scope")
         )
         assert constraint.ondelete == "RESTRICT"
+
+def test_orphan_candidate_workspace_foreign_key_is_applied_after_inventory_schema():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "q8s0u2w4y6a8_red_team_orphan_candidate_capability_rpc.py"
+    ).read_text()
+    assert 'down_revision = "r8s0t2v4x6z8"' in migration
+    assert "fk_red_team_evidence_orphan_workspace_scope" in migration
+    assert '"org_id", "workspace_id"' in migration
+    assert '"org_id", "id"' in migration
+    assert 'ondelete="RESTRICT"' in migration
