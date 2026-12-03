@@ -346,7 +346,10 @@ def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
     """Build a digest-pinned SEP-2640 entry from one reviewed local skill folder."""
     reviewed = get_reviewed_skill(name)
     root = SKILLS_ROOT.resolve()
-    directory = (root / name).resolve()
+    directory_candidate = root / name
+    if directory_candidate.is_symlink():
+        raise ValueError("Reviewed skill directory may not be a symbolic link")
+    directory = directory_candidate.resolve()
     try:
         directory.relative_to(root)
     except ValueError as exc:
@@ -383,7 +386,7 @@ def _mcp_skill_snapshot(name: str) -> tuple[MCPSkill, dict[str, bytes]]:
     if skill_uri not in file_bytes:
         raise ValueError("Reviewed skill SKILL.md is unavailable")
     content = file_bytes[skill_uri].decode("utf-8")
-    frontmatter_match = re.match(r"^---\\s*\\n(?P<header>.*?)\\n---\\s*\\n", content, re.DOTALL)
+    frontmatter_match = re.match(r"^---\s*\n(?P<header>.*?)\n---\s*\n", content, re.DOTALL)
     if frontmatter_match is None:
         raise ValueError("Reviewed skill frontmatter is invalid")
     frontmatter = yaml.safe_load(frontmatter_match.group("header"))
