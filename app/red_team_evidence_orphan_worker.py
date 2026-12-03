@@ -254,3 +254,78 @@ def scan_red_team_evidence_inventory_in_scoped_workspace(
         **result,
         "complete": page.is_complete,
     }
+
+
+
+def load_orphan_inventory_cursor(
+    *, scoped_session_factory: SessionFactory,
+) -> dict:
+    """Load or initialize the current workspace's durable inventory cursor."""
+    with scoped_session_factory() as db:
+        rows = db.execute(text(
+            "SELECT * FROM agency_os_private.load_red_team_evidence_inventory_scan()"
+        )).mappings().all()
+        if len(rows) != 1:
+            db.rollback()
+            raise RuntimeError("workspace inventory scan state is unavailable")
+        row = rows[0]
+        result = {
+            "key_marker": row["key_marker"],
+            "version_marker": row["version_marker"],
+            "offset": row["offset_value"],
+            "status": row["status"],
+            "page_count": row["page_count"],
+            "version_count": row["version_count"],
+            "completed_at": row["completed_at"],
+        }
+        db.commit()
+        return result
+
+
+def reconcile_orphan_inventory_page(
+    *,
+    scoped_session_factory: SessionFactory,
+    storage,
+    org_id: str,
+    workspace_id: str,
+    limit: int = 100,
+) -> dict[str, int | bool | str]:
+    """Fetch one provider page and atomically persist candidates plus cursor."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be between 1 and 1000")
+    cursor = load_orphan_inventory_cursor(
+        scoped_session_factory=scoped_session_factory,
+    )
+    if cursor["status"] == "complete":
+        return {
+            "observed": 0, "recorded": 0, "complete": True,
+            "status": "complete",
+        }
+    expected = {
+        "key_marker": cursor["key_marker"],
+        "version_marker": cursor["version_marker"],
+        "offset": cursor["offset"],
+    }
+    page = storage.list_private_versions_page(
+        org_id=org_id,
+        workspace_id=workspace_id,
+        limit=limit,
+        key_marker=expected["key_marker"],
+        version_marker=expected["version_marker"],
+        offset=expected["offset"],
+    )
+    next_cursor = {
+        "key_marker": page.next_key_marker,
+        "version_marker": page.next_version_marker,
+        "offset": page.next_offset or 0,
+    }
+    result = record_orphan_inventory_page(
+        scoped_session_factory=scoped_session_factory,
+        org_id=org_id,
+        workspace_id=workspace_id,
+        versions=page.versions,
+        expected_cursor=expected,
+        next_cursor=next_cursor,
+        is_complete=page.is_complete,
+    )
+    return {**result, "complete": page.is_complete, "status": "complete" if page.is_complete else "scanning"}
