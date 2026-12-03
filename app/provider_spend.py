@@ -399,8 +399,52 @@ def settle_claude_provider_session_from_usage(
         .with_for_update()
         .one_or_none()
     )
-    if reservation is None or reservation.status not in {"reserved", "unknown"}:
+    if reservation is None or reservation.status not in {"reserved", "unknown", "settled"}:
         return reservation
+
+    latest_settlement = None
+    if reservation.status == "settled":
+        latest_settlement = (
+            db.query(ProviderSpendLedgerEntry, ProviderUsageObservation.observed_at)
+            .join(
+                ProviderUsageObservation,
+                ProviderUsageObservation.id == ProviderSpendLedgerEntry.observation_id,
+            )
+            .filter(
+                ProviderSpendLedgerEntry.reservation_id == reservation.id,
+                ProviderSpendLedgerEntry.event_type == "settled",
+            )
+            .order_by(
+                ProviderUsageObservation.observed_at.desc(),
+                ProviderUsageObservation.id.desc(),
+            )
+            .first()
+        )
+        if latest_settlement is None:
+            raise ProviderSpendReservationError(
+                "A settled reservation is missing its authoritative usage evidence"
+            )
+        latest_entry, latest_observed_at = latest_settlement
+
+        def _as_utc(value: datetime) -> datetime:
+            if value.tzinfo is None or value.utcoffset() is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+
+        current_observation_key = (
+            _as_utc(observation.observed_at),
+            observation.id,
+        )
+        latest_observation_key = (
+            _as_utc(latest_observed_at),
+            latest_entry.observation_id or "",
+        )
+        # Provider snapshots are cumulative. Only a strictly newer
+        # authoritative observation may replace the amount already booked.
+        # This also makes retries of the same observation and late-arriving
+        # older observations harmless.
+        if current_observation_key <= latest_observation_key:
+            return reservation
 
     account = (
         db.query(ProviderSpendAccount)
@@ -414,12 +458,9 @@ def settle_claude_provider_session_from_usage(
         .with_for_update()
         .one_or_none()
     )
-    hold_bucket = (
-        "reserved_minor" if reservation.status == "reserved" else "unknown_minor"
-    )
-    if account is None or getattr(account, hold_bucket) < reservation.amount_minor:
+    if account is None:
         raise ProviderSpendReservationError(
-            "The reservation's monthly account bucket is missing or inconsistent"
+            "The reservation's monthly account is missing"
         )
 
     settled_at = now or datetime.now(timezone.utc)
@@ -427,14 +468,41 @@ def settle_claude_provider_session_from_usage(
         raise ProviderSpendReservationError("Settlement time must be timezone-aware")
 
     prior_status = reservation.status
-    _ensure_provider_spend_account_capacity(
-        account, settled_minor=amount_minor,
-    )
-    setattr(account, hold_bucket, getattr(account, hold_bucket) - reservation.amount_minor)
-    account.settled_minor += amount_minor
+    previous_settled_amount = 0
+    if reservation.status == "settled":
+        previous_settled_amount = latest_entry.amount_minor
+        if (
+            isinstance(previous_settled_amount, bool)
+            or not isinstance(previous_settled_amount, int)
+            or previous_settled_amount < 0
+            or account.settled_minor < previous_settled_amount
+        ):
+            raise ProviderSpendReservationError(
+                "The monthly settled bucket is inconsistent with prior session evidence"
+            )
+        adjustment_minor = amount_minor - previous_settled_amount
+        _ensure_provider_spend_account_capacity(
+            account,
+            settled_minor=max(adjustment_minor, 0),
+        )
+        account.settled_minor += adjustment_minor
+    else:
+        hold_bucket = (
+            "reserved_minor" if reservation.status == "reserved" else "unknown_minor"
+        )
+        if getattr(account, hold_bucket) < reservation.amount_minor:
+            raise ProviderSpendReservationError(
+                "The reservation's monthly account bucket is missing or inconsistent"
+            )
+        _ensure_provider_spend_account_capacity(
+            account, settled_minor=amount_minor,
+        )
+        setattr(account, hold_bucket, getattr(account, hold_bucket) - reservation.amount_minor)
+        account.settled_minor += amount_minor
+        reservation.status = "settled"
+
     account.version += 1
     account.updated_at = settled_at.astimezone(timezone.utc)
-    reservation.status = "settled"
     reservation.updated_at = settled_at.astimezone(timezone.utc)
 
     db.add(ProviderSpendLedgerEntry(
@@ -443,9 +511,9 @@ def settle_claude_provider_session_from_usage(
         reservation_id=reservation.id,
         event_type="settled",
         amount_minor=amount_minor,
-        idempotency_key=f"provider-spend:settled:{reservation.id}",
+        idempotency_key=f"provider-spend:settled:{reservation.id}:{observation.id}",
         observation_id=observation.id,
-        reason="Settled from persisted provider-reported USD usage snapshot",
+        reason="Reconciled cumulative provider-reported USD session cost from authoritative usage snapshot",
         source="provider_reconciliation",
     ))
     record_event(
@@ -463,7 +531,9 @@ def settle_claude_provider_session_from_usage(
             "observation_id": observation.id,
             "provider_session_id": reservation.provider_session_id,
             "reserved_amount_minor": reservation.amount_minor,
+            "previous_settled_amount_minor": previous_settled_amount,
             "amount_minor": amount_minor,
+            "adjustment_minor": amount_minor - previous_settled_amount,
             "variance_minor": amount_minor - reservation.amount_minor,
             "currency": reservation.currency,
             "source": "provider_reconciliation",

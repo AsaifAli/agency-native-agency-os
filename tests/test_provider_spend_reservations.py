@@ -1357,3 +1357,125 @@ def test_provider_spend_account_rejects_version_increment_past_integer_limit():
 
     with pytest.raises(ProviderSpendReservationError, match="version"):
         _ensure_provider_spend_account_capacity(account, reserved_minor=1)
+
+
+def test_later_authoritative_cumulative_snapshot_replaces_prior_settlement(spend_context):
+    ctx = spend_context
+    execution, attempt = _running_attempt(ctx)
+    reservation = reserve_claude_provider_session(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", amount_minor=250,
+        now=datetime(2026, 11, 30, 12, tzinfo=timezone.utc),
+    )
+    ctx["db"].commit()
+    attach_external_run_id(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        worker_id="spend-worker", external_run_id="claude-session-cumulative",
+    )
+    ctx["db"].commit()
+
+    first_usage = {
+        "input_tokens": 5000, "output_tokens": 2000,
+        "list_cost_minor": 400, "currency": "USD",
+    }
+    second_usage = {
+        "input_tokens": 7000, "output_tokens": 3000,
+        "list_cost_minor": 525, "currency": "USD",
+    }
+    corrected_usage = {
+        "input_tokens": 6800, "output_tokens": 2900,
+        "list_cost_minor": 500, "currency": "USD",
+    }
+    older_usage = {
+        "input_tokens": 4000, "output_tokens": 1500,
+        "list_cost_minor": 300, "currency": "USD",
+    }
+
+    def add_observation(usage, observed_at):
+        observation = ProviderUsageObservation(
+            org_id=execution.org_id,
+            workspace_id=execution.workspace_id,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            provider="claude_managed_agents",
+            provider_session_id="claude-session-cumulative",
+            source="provider_session_reconciliation",
+            snapshot_sha256=_provider_usage_snapshot_sha256(usage),
+            usage=usage,
+            observed_at=observed_at,
+        )
+        ctx["db"].add(observation)
+        ctx["db"].flush()
+        return observation
+
+    first_at = datetime(2026, 11, 30, 12, 1, tzinfo=timezone.utc)
+    second_at = datetime(2026, 11, 30, 12, 10, tzinfo=timezone.utc)
+    corrected_at = datetime(2026, 11, 30, 12, 20, tzinfo=timezone.utc)
+    older_at = datetime(2026, 11, 30, 11, 55, tzinfo=timezone.utc)
+    first_observation = add_observation(first_usage, first_at)
+    settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        usage=first_usage, now=first_at,
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert account.settled_minor == 400
+    assert reservation.status == "settled"
+
+    second_observation = add_observation(second_usage, second_at)
+    settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        usage=second_usage, now=second_at,
+    )
+    ctx["db"].commit()
+
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    entries = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).order_by(ProviderSpendLedgerEntry.created_at.asc()).all()
+    assert account.settled_minor == 525
+    assert account.reserved_minor == account.unknown_minor == 0
+    assert {entry.amount_minor for entry in entries} == {400, 525}
+    assert {entry.observation_id for entry in entries} == {
+        first_observation.id, second_observation.id,
+    }
+    assert len({entry.idempotency_key for entry in entries}) == 2
+
+    # A later authoritative correction can also reduce the booked cumulative
+    # amount without treating the new snapshot as an additive charge.
+    corrected_observation = add_observation(corrected_usage, corrected_at)
+    settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        usage=corrected_usage, now=corrected_at,
+    )
+    ctx["db"].commit()
+    account = ctx["db"].query(ProviderSpendAccount).one()
+    assert account.settled_minor == 500
+    corrected_entry = ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, observation_id=corrected_observation.id,
+    ).one()
+    assert corrected_entry.amount_minor == 500
+
+    # A duplicate latest observation is idempotent.
+    settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        usage=corrected_usage, now=corrected_at + timedelta(minutes=1),
+    )
+    ctx["db"].commit()
+    assert ctx["db"].query(ProviderSpendAccount).one().settled_minor == 500
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 3
+
+    # An older observation arriving late cannot overwrite the latest snapshot.
+    add_observation(older_usage, older_at)
+    settle_claude_provider_session_from_usage(
+        ctx["db"], execution_id=execution.id, attempt_id=attempt.id,
+        usage=older_usage, now=older_at,
+    )
+    ctx["db"].commit()
+    assert ctx["db"].query(ProviderSpendAccount).one().settled_minor == 500
+    assert ctx["db"].query(ProviderSpendLedgerEntry).filter_by(
+        reservation_id=reservation.id, event_type="settled",
+    ).count() == 3

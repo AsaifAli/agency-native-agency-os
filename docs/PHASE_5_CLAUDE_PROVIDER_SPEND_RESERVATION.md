@@ -1,7 +1,7 @@
 # Phase 5 — Claude provider spend reservation contract
 
-**Status:** Design contract for implementation; no runtime behavior changed.  
-**Owner:** Founder retains policy and activation authority.  
+**Status:** Implemented on main; focused unit verification passed. PostgreSQL CI and frontend verification for the latest cumulative-settlement correction remain pending.
+**Owner:** Founder retains policy and activation authority.
 **Scope:** Claude Managed Agents provider spend only.
 
 ## 1. Purpose
@@ -127,20 +127,30 @@ When no monthly cap is enabled, persist usage/reservation evidence according to 
 - Verify provider adapter contract using synthetic/stubbed responses first.
 - Do not enable a workspace monthly cap, activate live provider spend, deploy, or claim production readiness without separate founder authorization and staging evidence.
 
-## 10. Current verified boundary
+## 10. Implementation status and verified boundary
 
-Existing source provides:
-- provider-enforced per-session Claude cap;
-- normalized provider usage with USD-cent list-cost fields;
-- append-only workspace-scoped provider usage observations;
-- cumulative Managed Agents session aggregation and bounded reconciliation.
+The Phase 5 runtime implementation is present on main:
 
-It does **not** yet provide:
-- workspace monthly spend policy/account;
-- reservation before dispatch;
-- atomic concurrent-spend enforcement;
-- idempotent settlement/release ledger;
-- spend emergency disable;
-- founder budget controls or dashboard.
+- Tenant-scoped USD-cent policy, period account, reservation and append-only ledger models/migrations.
+- Founder-authorized, version-checked policy mutation and audit; the monthly cap is disabled by default and no amount is invented.
+- A separate founder-controlled dispatch stop for new Claude sessions.
+- Worker-owned reservation committed before the Managed Agents create call; provider calls are not made when reservation or policy authorization fails.
+- Attempt/session correlation, resume reuse, idempotent reservation and definitive-rejection release.
+- Settlement from validated provider-reported list cost; ambiguous outcomes remain reserved/unknown until authoritative reconciliation.
+- Bounded provider-session reconciliation, with provider reads outside database transactions and state revalidation before persistence.
+- Founder Console budget page and workspace-scoped policy/summary APIs.
+- PostgreSQL RLS inventory, scoped foreign keys, least-privilege worker grants, founder-only policy writes, and append-only ledger protection.
 
-This document defines the implementation contract only. It is not evidence that any missing capability is implemented.
+### Cumulative settlement semantics
+
+Provider usage snapshots are cumulative for a session. A settled ledger row records the cumulative amount represented by that observation, not an incremental charge to be summed with earlier settled rows. The monthly account's settled_minor bucket reflects the latest authoritative observation for each session. A later observation replaces that session's prior booked amount by applying only the difference to the account bucket. Every observation remains independently recorded in the append-only ledger and audit stream. Duplicate or older observations do not change the account.
+
+### Verification evidence and remaining gates
+
+- Local focused implementation/integration slice: **184 passed** across provider-spend reservations/schema/migration, Managed Agents runtime, worker service and worker runner tests, including the new cumulative-snapshot replacement regression.
+- PostgreSQL concurrency, RLS, role-grant and full migration-upgrade tests are present in the repository but require the disposable PostgreSQL 16 CI environment; they have not been run in this ephemeral workspace.
+- The latest GitHub Actions push run observed before this correction was pending on its parent commit. The correction must be pushed to main and its own CI run inspected.
+- Frontend lint, typecheck and production build for the exact corrected commit remain to be verified.
+- Live Anthropic/Claude provider compatibility, staging isolation, deployment, backup restore and production readiness are not verified.
+
+The monthly cap remains disabled by default. Do not enable a workspace monthly cap, activate live provider spend, deploy, or claim production readiness without separate founder authorization and staging evidence.
