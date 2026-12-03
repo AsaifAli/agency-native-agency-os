@@ -220,3 +220,10 @@ Founder-reported test results on the exact PR head after fast-forwarding to `41f
 
 - A second-pass review found that the generic `protect_untrusted_payload` API still exposed a caller-selected `resume_token` trusted-identifier exemption. This was narrower than arbitrary-key trust but still violated the intended rule that resume tokens are trusted only inside the validated execution `control_request`. The generic allowlist is now limited to `draft_id`, `lead_id` and `research_record_id`, with a regression test asserting that callers cannot request the resume-token exemption. This regression is included in the consolidated candidate; the current 579-test CI run passed.
 - Tool Gateway review confirmed that the successful-call ceiling is checked under the locked AgentSession row and persisted invocation rows retain the session ID. The 100-call ceiling remains a global interim cap, not a persisted per-session budget grant.
+
+
+## Phase 3.1 — Requirement traceability
+
+- **Implemented in code:** workspace-scoped requirement create/list/detail APIs; append-only revision API; task, QA issue and evaluation-reference edge APIs; traceability summary; data-protection sanitization; transactional audit events; database-enforced composite scope constraints and RLS inventory.
+- **Verification:** pending focused API tests, full backend suite, disposable PostgreSQL migration/RLS checks, and GitHub Actions on the exact integration commit. Do not treat this phase as accepted until those checks pass.
+- **Trust boundary:** evaluation links are references only. The API always reports `verified: false`; trusted runner attestation and release gates remain out of scope.

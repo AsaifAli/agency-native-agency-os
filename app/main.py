@@ -1282,3 +1282,8 @@ app.include_router(operational_alert_router)
 # Founder-governed Claude provider spend controls and monthly accounting summary.
 from app.provider_spend_routes import router as provider_spend_router
 app.include_router(provider_spend_router)
+
+
+# Workspace-scoped append-only Delivery requirement traceability.
+from app.requirement_routes import router as requirement_router
+app.include_router(requirement_router)

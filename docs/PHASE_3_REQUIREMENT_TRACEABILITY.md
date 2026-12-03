@@ -1,6 +1,6 @@
 # Phase 3.1 — Requirement Traceability Design
 
-**Status:** schema/model layer committed to main; local migration and PostgreSQL validation pending; API layer not implemented  
+**Status:** schema/model and API layers implemented on main; verification pending on the current integration commit  
 **Scope:** internal Delivery Engine only  
 **Authority:** workspace-scoped project records; founder retains release authority
 
@@ -13,7 +13,7 @@
 - Existing route helpers enforce membership, workspace access, and writer roles.
 - PostgreSQL RLS and composite-scope constraints are established patterns.
 
-There is no requirement registry in `app/domain_models.py` at this baseline.
+The requirement registry, append-only revision history and three workspace-scoped traceability edge models are present in `app/domain_models.py`.
 
 ## Design decision
 
@@ -143,4 +143,14 @@ A requirement revision invalidates any verification claim associated with an ear
 - `EvaluationRun.evidence_trust` currently defaults to `self_reported`; the migration `x4c8d1e6f902` explicitly documents that ordinary API runs are not trusted runner attestations. P3.1 must preserve that boundary.
 - The current main branch has a dedicated artifact-evidence migration whose downgrade intentionally refuses to discard integrity metadata. Requirement revision history should follow the same fail-safe posture rather than silently discarding history.
 
-Schema/model implementation now exists on main in `app/models.py`, `app/domain_models.py`, `app/db.py`, and migration `p3a1b2c3d4e5`. The migration adds composite project/task/evaluation keys, FORCE RLS policies, and an append-only revision trigger. This remains unverified until local focused tests and PostgreSQL 16 migration/RLS tests pass. No P3.1 API routes or service behavior are implemented yet.
+Schema/model implementation now exists on main in `app/models.py`, `app/domain_models.py`, `app/db.py`, and migration `p3a1b2c3d4e5`. The migration adds composite project/task/evaluation keys, FORCE RLS policies, and an append-only revision trigger. This remains unverified until local focused tests and PostgreSQL 16 migration/RLS tests pass. The API routes now support requirement create/list/detail, append-only revisions, task and QA issue links, evaluation reference links, and a traceability summary. Evaluation links remain references only and never set verification status.
+
+
+## API implementation notes
+
+- Route module: `app/requirement_routes.py`, mounted by `app/main.py`.
+- All reads require membership and exact workspace access; all mutations additionally require an existing Delivery writer role.
+- Requirement content and acceptance criteria pass through `sanitize_text`; rejected secret-bearing content returns 422.
+- Revision allocation locks the parent requirement row, increments `current_revision`, resets status to `draft`, and writes the revision plus audit event in one transaction. Waived requirements cannot be revised.
+- Task links require a task milestone in the same project. QA issue links require the same project. Evaluation links require an already-linked task and are explicitly reference-only.
+- Task unlink is blocked by the database foreign key when an evaluation link still depends on that task edge.
