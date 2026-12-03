@@ -184,6 +184,10 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         runner, "reconcile_red_team_evidence_in_scoped_workspace",
         evidence_reconciliation,
     )
+    orphan_inventory = Mock(return_value={
+        "observed": 0, "recorded": 0, "complete": False, "status": "scanning",
+    })
+    monkeypatch.setattr(runner, "reconcile_orphan_inventory_page", orphan_inventory)
 
     stop_event = StopAfterWait()
     processor = Mock(return_value=None)
@@ -211,6 +215,15 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     }
     assert red_team_processed.call_args.args[0] is not None
     evidence_reconciliation.assert_called_once()
+    orphan_inventory.assert_called_once_with(
+        scoped_session_factory=runner.scoped_worker_workspace_session_factory(
+            capability, session_factory=session_factory,
+        ),
+        storage=evidence_storage,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        limit=10,
+    )
     assert evidence_reconciliation.call_args.kwargs["storage"] is evidence_storage
     assert evidence_reconciliation.call_args.kwargs["limit"] == 10
     assert evidence_reconciliation.call_args.kwargs["scoped_session_factory"] is not None
