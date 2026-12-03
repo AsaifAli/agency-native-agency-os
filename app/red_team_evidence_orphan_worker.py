@@ -210,6 +210,7 @@ def scan_red_team_evidence_inventory_in_scoped_workspace(
         if renewed is not True:
             raise RuntimeError("inventory scan workspace capability expired")
 
+    _renew_orphan_inventory_lease(scoped_session_factory)
     page = storage.list_private_versions_page(
         org_id=org_id,
         workspace_id=workspace_id,
@@ -270,6 +271,8 @@ def load_orphan_inventory_cursor(
             raise RuntimeError("workspace inventory scan state is unavailable")
         row = rows[0]
         result = {
+            "org_id": row["org_id"],
+            "workspace_id": row["workspace_id"],
             "key_marker": row["key_marker"],
             "version_marker": row["version_marker"],
             "offset": row["offset_value"],
@@ -280,6 +283,19 @@ def load_orphan_inventory_cursor(
         }
         db.commit()
         return result
+
+
+def _renew_orphan_inventory_lease(
+    scoped_session_factory: SessionFactory,
+) -> None:
+    """Renew the active workspace capability immediately before provider I/O."""
+    with scoped_session_factory() as db:
+        renewed = db.execute(text(
+            "SELECT agency_os_private.renew_worker_maintenance_scope(300)"
+        )).scalar_one()
+        db.commit()
+        if renewed is not True:
+            raise RuntimeError("inventory scan workspace capability expired")
 
 
 def reconcile_orphan_inventory_page(
@@ -293,9 +309,13 @@ def reconcile_orphan_inventory_page(
     """Fetch one provider page and atomically persist candidates plus cursor."""
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
+    org_id = _validate_scope_id(org_id, "org_id")
+    workspace_id = _validate_scope_id(workspace_id, "workspace_id")
     cursor = load_orphan_inventory_cursor(
         scoped_session_factory=scoped_session_factory,
     )
+    if cursor.get("org_id") != org_id or cursor.get("workspace_id") != workspace_id:
+        raise RuntimeError("inventory cursor workspace capability mismatch")
     if cursor["status"] == "complete":
         return {
             "observed": 0, "recorded": 0, "complete": True,
@@ -314,11 +334,24 @@ def reconcile_orphan_inventory_page(
         version_marker=expected["version_marker"],
         offset=expected["offset"],
     )
-    next_cursor = {
-        "key_marker": page.next_key_marker,
-        "version_marker": page.next_version_marker,
-        "offset": page.next_offset or 0,
-    }
+    if not isinstance(page.is_complete, bool):
+        raise RuntimeError("provider inventory page has no completeness result")
+    if not isinstance(page.versions, (list, tuple)) or len(page.versions) > _MAX_PAGE_SIZE:
+        raise RuntimeError("provider inventory page exceeds its bounded contract")
+    if page.is_complete:
+        next_cursor = {"key_marker": None, "version_marker": None, "offset": 0}
+    elif page.next_offset is not None:
+        next_cursor = _validate_cursor({
+            "key_marker": None, "version_marker": None, "offset": page.next_offset,
+        }, name="next_cursor")
+    else:
+        next_cursor = _validate_cursor({
+            "key_marker": page.next_key_marker,
+            "version_marker": page.next_version_marker,
+            "offset": 0,
+        }, name="next_cursor")
+    if not page.is_complete and next_cursor == expected:
+        raise RuntimeError("provider inventory page did not advance its cursor")
     result = record_orphan_inventory_page(
         scoped_session_factory=scoped_session_factory,
         org_id=org_id,
