@@ -9,7 +9,7 @@ import app.audit_checkpoint_main as main_module
 
 
 class FakeDatabase:
-    pass
+    worker_id = "agency_os_checkpoint_worker_local"
 
 
 class FakeFactory:
@@ -53,13 +53,12 @@ def test_main_composes_dedicated_database_and_explicit_provider_factory(monkeypa
         "run_checkpoint_process",
         lambda **kwargs: captured.update(kwargs),
     )
-    monkeypatch.setattr(main_module.socket, "gethostname", lambda: "host-test")
 
     main_module.main()
 
     assert factory.calls == 1
     assert captured["database"] is database
-    assert captured["worker_id"].startswith("host-test:")
+    assert captured["worker_id"] == database.worker_id
     assert isinstance(captured["stop_event"], Event)
     assert captured["signing_key_id"] == "key-1"
     assert captured["signature_algorithm"] == "test-ed25519"
