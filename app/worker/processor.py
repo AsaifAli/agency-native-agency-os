@@ -328,6 +328,10 @@ def process_one_execution(
             except Exception:
                 return False
 
+        execution_deadline_at = execution.deadline_at
+        if execution_deadline_at is not None and execution_deadline_at.tzinfo is None:
+            execution_deadline_at = execution_deadline_at.replace(tzinfo=timezone.utc)
+
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
@@ -417,9 +421,6 @@ def process_one_execution(
         execution_org_id = execution.org_id
         execution_workspace_id = execution.workspace_id
         execution_data_class = execution.data_class
-        execution_deadline_at = execution.deadline_at
-        if execution_deadline_at is not None and execution_deadline_at.tzinfo is None:
-            execution_deadline_at = execution_deadline_at.replace(tzinfo=timezone.utc)
         db.commit()
 
     try:
