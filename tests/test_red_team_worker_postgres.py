@@ -216,10 +216,13 @@ def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monk
         "postgres-acceptance-key": {
             "runner_id": "postgres-acceptance-runner",
             "public_key_b64": base64.b64encode(public_bytes).decode("ascii"),
+            "runner_image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "toolchain_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
         },
     }
     monkeypatch.setattr(settings, "red_team_runner_id", "postgres-acceptance-runner")
     monkeypatch.setattr(settings, "red_team_runner_key_id", "postgres-acceptance-key")
+    monkeypatch.setattr(settings, "red_team_runner_image_digest", "sha256:1111111111111111111111111111111111111111111111111111111111111111")
+    monkeypatch.setattr(settings, "red_team_toolchain_digest", "sha256:2222222222222222222222222222222222222222222222222222222222222222")
     monkeypatch.setattr(
         settings, "red_team_runner_private_key_b64",
         base64.b64encode(private_bytes).decode("ascii"),
