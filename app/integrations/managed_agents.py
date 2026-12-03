@@ -1096,12 +1096,18 @@ class ManagedAgentsRuntime(AgentRuntime):
                 try:
                     request.persist_external_run_id(session_id)
                 except Exception:
-                    if mcp_state is not None:
-                        cleanup_mcp("MCP_SESSION_ID_PERSIST_FAILED")
-                    raise RuntimeManualReviewRequired(
-                        "The provider session was created but its ID could not be "
-                        "persisted by Agency OS; reconcile before retrying."
-                    ) from None
+                    # The provider create is not repeated. Replaying the same
+                    # session ID through the OS callback is safe and recovers a
+                    # lost commit acknowledgement because linking is idempotent.
+                    try:
+                        request.persist_external_run_id(session_id)
+                    except Exception:
+                        if mcp_state is not None:
+                            cleanup_mcp("MCP_SESSION_ID_PERSIST_FAILED")
+                        raise RuntimeManualReviewRequired(
+                            "The provider session was created but its ID could not be "
+                            "persisted by Agency OS; reconcile before retrying."
+                        ) from None
 
             resume_request = (request.request_metadata or {}).get("control_request") or {}
             if resume_request.get("action") == "resume" and resuming_existing_session:
