@@ -942,6 +942,37 @@ def start_execution(
 
     now = datetime.now(timezone.utc)
 
+    if execution.deadline_at is not None and _as_utc(execution.deadline_at) <= now:
+        status_at_expiry = execution.status.value
+        error_code = "EXECUTION_DEADLINE_EXCEEDED"
+        error_message = "The OS-owned execution deadline elapsed before the attempt could start."
+        execution.status = ExecutionStatus.failed
+        execution.finished_at = now
+        execution.next_retry_at = None
+        execution.error_code = error_code
+        execution.error_message = error_message
+        attempt.status = ExecutionAttemptStatus.failed
+        attempt.finished_at = now
+        attempt.lease_expires_at = None
+        attempt.heartbeat_at = now
+        attempt.error_code = error_code
+        attempt.error_message = error_message
+        _sync_task_delegation(db, execution, "failed", error_code)
+        _sync_plan_draft_execution(db, execution, "failed", error_code)
+        record_event(
+            db, execution.org_id, None, "execution.deadline_exceeded",
+            "execution", execution.id, execution.workspace_id,
+            {
+                "deadline_at": _as_utc(execution.deadline_at).isoformat(),
+                "status_at_expiry": status_at_expiry,
+                "attempt_id": attempt.id,
+                "worker_id": worker_id,
+            },
+        )
+        db.flush()
+        invalidate_worker_execution_capability(db)
+        return execution, attempt
+
     execution.status = ExecutionStatus.running
     _sync_task_delegation(db, execution, "running")
 
@@ -1108,6 +1139,8 @@ def heartbeat_execution(
         raise InvalidExecutionState("Attempt is not active")
 
     now = datetime.now(timezone.utc)
+    if execution.deadline_at is not None and _as_utc(execution.deadline_at) <= now:
+        raise ExecutionDeadlineExceeded("Execution deadline elapsed; worker lease cannot be renewed.")
 
     attempt.heartbeat_at = now
     attempt.lease_expires_at = now + timedelta(seconds=lease_seconds)

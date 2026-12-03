@@ -516,6 +516,55 @@ def test_expired_lease_after_execution_deadline_is_not_retried(worker_context):
     assert attempt.status == ExecutionAttemptStatus.abandoned
 
 
+def test_start_execution_fails_claimed_execution_after_deadline(worker_context):
+    ctx = worker_context
+    db = ctx["db"]
+    execution, attempt = claim_for_lifecycle_test(ctx)
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db.commit()
+
+    started_execution, started_attempt = start_execution(
+        db,
+        execution_id=execution.id,
+        attempt_id=attempt.id,
+        worker_id="worker-lifecycle-1",
+    )
+    db.commit()
+    db.refresh(started_execution)
+    db.refresh(started_attempt)
+
+    assert started_execution.status == ExecutionStatus.failed
+    assert started_execution.error_code == "EXECUTION_DEADLINE_EXCEEDED"
+    assert started_execution.finished_at is not None
+    assert started_attempt.status == ExecutionAttemptStatus.failed
+    assert started_attempt.lease_expires_at is None
+    assert db.query(AuditEvent).filter_by(
+        resource_id=execution.id,
+        event_type="execution.deadline_exceeded",
+    ).count() == 1
+
+
+def test_worker_cannot_heartbeat_execution_after_deadline(worker_context):
+    ctx = worker_context
+    db = ctx["db"]
+    execution, attempt, worker_id = start_running_attempt(ctx)
+    execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    original_lease_expiry = attempt.lease_expires_at
+    db.commit()
+
+    with pytest.raises(ExecutionDeadlineExceeded):
+        heartbeat_execution(
+            db,
+            execution_id=execution.id,
+            attempt_id=attempt.id,
+            worker_id=worker_id,
+        )
+
+    db.rollback()
+    db.refresh(attempt)
+    assert attempt.lease_expires_at == original_lease_expiry
+
+
 def test_worker_cannot_start_another_workers_attempt(worker_context):
     ctx = worker_context
     execution, attempt = claim_for_lifecycle_test(ctx)

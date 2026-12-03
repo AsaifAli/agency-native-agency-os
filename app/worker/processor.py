@@ -238,6 +238,9 @@ def process_one_execution(
             db, execution_id=execution_id, attempt_id=attempt_id,
             worker_id=worker_id, lease_seconds=lease_seconds,
         )
+        if execution.status.value != "running":
+            db.commit()
+            return execution_id
         from app.models import Agent, AgentVersion, ExecutionAttempt, Task
         agent = db.query(Agent).filter_by(
             id=execution.agent_id, org_id=execution.org_id,
@@ -676,7 +679,18 @@ def process_one_execution(
         )
         return execution_id
 
-    heartbeat.assert_healthy()
+    deadline_elapsed_after_runtime = (
+        execution_deadline_at is not None
+        and execution_deadline_at <= datetime.now(timezone.utc)
+    )
+    if deadline_elapsed_after_runtime:
+        runtime_error = (
+            "EXECUTION_DEADLINE_EXCEEDED",
+            "The OS-owned execution deadline elapsed; late provider output was discarded.",
+            False,
+        )
+    else:
+        heartbeat.assert_healthy()
     if pause_requested:
         from app.execution_controls import acknowledge_execution_pause
         with session_factory() as pause_db:
