@@ -51,10 +51,13 @@ def test_run_maintenance_commits_separate_transactions(monkeypatch):
         sessions.append(session)
         return session
 
+    expire_queued = Mock(return_value=1)
     promote = Mock(return_value=2)
     recover = Mock(return_value=3)
     queue = Mock(return_value=4)
 
+    monkeypatch.setattr(runner, "expire_due_queued_executions", expire_queued)
+    monkeypatch.setattr(runner, "expire_due_queued_executions", expire_queued)
     monkeypatch.setattr(runner, "promote_due_retries", promote)
     monkeypatch.setattr(
         runner,
@@ -70,6 +73,7 @@ def test_run_maintenance_commits_separate_transactions(monkeypatch):
 
     assert (promoted, recovered, queued) == (2, 3, 4)
     assert len(sessions) == 2
+    expire_queued.assert_called_once_with(sessions[0], limit=25)
     assert all(session.committed for session in sessions)
     assert all(session.closed for session in sessions)
     promote.assert_called_once_with(sessions[0], limit=25)
@@ -105,6 +109,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         sessions.append(session)
         return session
 
+    expire_queued = Mock(return_value=0)
     promote = Mock(return_value=0)
     recover = Mock(return_value=0)
     queue = Mock(return_value=0)
@@ -205,6 +210,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         red_team_evidence_storage=evidence_storage,
     )
 
+    expire_queued.assert_called_once_with(sessions[0], limit=10)
     promote.assert_called_once()
     recover.assert_called_once()
     red_team_recovery.assert_called_once()
