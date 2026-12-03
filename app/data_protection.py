@@ -508,6 +508,7 @@ def protect_execution_request(
     original_persist_callback = request.persist_external_run_id
     original_persist_resume_event = request.persist_resume_event
     original_persist_control_event = request.persist_control_event
+    original_persist_provider_event = request.persist_provider_event
 
     def persist_protected_external_run_id(external_run_id: str) -> None:
         safe_external_run_id = _validate_runtime_identifier(external_run_id)
@@ -526,6 +527,44 @@ def protect_execution_request(
         safe_provider_event_id = _validate_runtime_identifier(provider_event_id)
         if original_persist_control_event is not None:
             original_persist_control_event(action, safe_provider_event_id)
+
+    def persist_protected_provider_event(snapshot: dict) -> None:
+        allowed = {
+            "provider_event_id", "provider_session_id", "provider_event_type",
+            "status", "session_thread_id", "workflow_run_id", "agent_name",
+            "phase_id", "processed_at", "os_agent_id", "os_agent_version_id",
+        }
+        if not isinstance(snapshot, dict) or set(snapshot) != allowed:
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
+        safe = dict(snapshot)
+        for key in ("provider_event_id", "provider_session_id"):
+            safe[key] = _validate_runtime_identifier(safe[key])
+        for key in ("session_thread_id", "workflow_run_id", "phase_id"):
+            if safe[key] is not None:
+                safe[key] = _validate_runtime_identifier(safe[key])
+        for key in ("os_agent_id", "os_agent_version_id"):
+            if safe[key] is not None:
+                safe[key] = _validate_runtime_identifier(safe[key], internal_scope_id=True)
+        if safe["provider_event_type"] not in {
+            "session.thread_created", "session.thread_status_running",
+            "session.thread_status_idle", "session.thread_status_terminated",
+            "workflow_run.created", "workflow_run.status_running",
+            "workflow_run.status_idle", "workflow_run.status_ended",
+            "workflow_run.error", "workflow_run.phase_started",
+            "workflow_run.phase_ended",
+        }:
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
+        if safe["status"] not in {
+            "created", "running", "idle", "terminated", "ended",
+            "error", "phase_started", "phase_ended",
+        }:
+            raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
+        for key, limit in (("agent_name", 120), ("processed_at", 64)):
+            value = safe[key]
+            if value is not None and (not isinstance(value, str) or len(value) > limit or any(not ch.isprintable() for ch in value)):
+                raise DataProtectionBlocked("INVALID_PROVIDER_EVENT")
+        if original_persist_provider_event is not None:
+            original_persist_provider_event(safe)
 
     protected = replace(
         request,
@@ -547,6 +586,10 @@ def protect_execution_request(
         persist_control_event=(
             persist_protected_control_event
             if original_persist_control_event is not None else None
+        ),
+        persist_provider_event=(
+            persist_protected_provider_event
+            if original_persist_provider_event is not None else None
         ),
     )
     return protected, DataProtectionReport(redaction_counts=dict(counts))

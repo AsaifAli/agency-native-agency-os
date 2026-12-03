@@ -429,6 +429,44 @@ def process_one_execution(
                 )
                 callback_db.commit()
 
+        def persist_provider_event(snapshot: dict) -> None:
+            from app.models import AuditEvent, ExecutionAttempt
+            required = {
+                "provider_event_id", "provider_session_id", "provider_event_type",
+                "status", "session_thread_id", "workflow_run_id", "agent_name",
+                "phase_id", "processed_at", "os_agent_id", "os_agent_version_id",
+            }
+            if not isinstance(snapshot, dict) or set(snapshot) != required:
+                raise RuntimeError("Provider orchestration event snapshot is invalid.")
+            with session_factory() as callback_db:
+                attempt = callback_db.query(ExecutionAttempt).filter_by(
+                    id=attempt_id, execution_id=execution_id, worker_id=worker_id,
+                ).with_for_update().one_or_none()
+                if (
+                    attempt is None or getattr(attempt.status, "value", attempt.status) != "running"
+                    or attempt.lease_expires_at is None
+                    or attempt.lease_expires_at <= datetime.now(timezone.utc)
+                    or attempt.external_run_id != snapshot["provider_session_id"]
+                ):
+                    raise RuntimeError("Provider orchestration event lost its execution lease or session binding.")
+                existing = callback_db.query(AuditEvent.payload).filter_by(
+                    org_id=execution_org_id, workspace_id=execution_workspace_id,
+                    event_type="execution.provider_orchestration_event",
+                    resource_type="execution", resource_id=execution_id,
+                ).all()
+                for row in existing:
+                    payload = row[0]
+                    if isinstance(payload, dict) and payload.get("provider_event_id") == snapshot["provider_event_id"]:
+                        if payload != snapshot:
+                            raise RuntimeError("Provider event ID was replayed with different metadata.")
+                        return
+                record_event(
+                    callback_db, execution_org_id, None,
+                    "execution.provider_orchestration_event", "execution", execution_id,
+                    execution_workspace_id, snapshot,
+                )
+                callback_db.commit()
+
         def check_execution_control() -> str | None:
             with session_factory() as control_db:
                 return get_execution_control_request(
@@ -441,6 +479,8 @@ def process_one_execution(
         request.control_check = check_execution_control
         request.persist_resume_event = persist_resume_event
         request.persist_control_event = persist_control_event
+        if provider_multiagent is not None:
+            request.persist_provider_event = persist_provider_event
         runtime_name = execution.runtime
         execution_org_id = execution.org_id
         execution_workspace_id = execution.workspace_id

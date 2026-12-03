@@ -863,6 +863,95 @@ class ManagedAgentsRuntime(AgentRuntime):
         return open_runs
 
     @staticmethod
+    def _provider_orchestration_snapshots(
+        events: list[dict], session_id: str, roster: dict,
+    ) -> list[dict]:
+        event_status = {
+            "session.thread_created": "created",
+            "session.thread_status_running": "running",
+            "session.thread_status_idle": "idle",
+            "session.thread_status_terminated": "terminated",
+            "workflow_run.created": "created",
+            "workflow_run.status_running": "running",
+            "workflow_run.status_idle": "idle",
+            "workflow_run.status_ended": "ended",
+            "workflow_run.error": "error",
+            "workflow_run.phase_started": "phase_started",
+            "workflow_run.phase_ended": "phase_ended",
+        }
+        name_matches: dict[str, list[dict]] = {}
+        for child in (roster or {}).values():
+            name = child.get("name")
+            if isinstance(name, str):
+                name_matches.setdefault(name, []).append(child)
+        snapshots = []
+        for event in events:
+            event_type = event.get("type")
+            if event_type not in event_status:
+                continue
+            event_id = event.get("id")
+            if not isinstance(event_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", event_id) is None:
+                raise RuntimeManualReviewRequired("Claude returned an orchestration event without a valid event ID.")
+            thread_id = event.get("session_thread_id")
+            if event_type.startswith("session.thread_") and (
+                not isinstance(thread_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", thread_id) is None
+            ):
+                raise RuntimeManualReviewRequired("Claude returned a child-thread event without a valid thread ID.")
+            workflow_id = event.get("workflow_run_id")
+            if workflow_id is not None and (
+                not isinstance(workflow_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,200}", workflow_id) is None
+            ):
+                raise RuntimeManualReviewRequired("Claude returned an invalid workflow-run ID.")
+            phase_id = event.get("phase_id")
+            if phase_id is not None and (
+                not isinstance(phase_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", phase_id) is None
+            ):
+                phase_id = None
+            agent_name = event.get("agent_name")
+            if isinstance(agent_name, str):
+                agent_name = "".join(char for char in agent_name if char.isprintable())[:120] or None
+            else:
+                agent_name = None
+            matched = name_matches.get(agent_name, []) if agent_name else []
+            child = matched[0] if len(matched) == 1 else None
+            processed_at = event.get("processed_at")
+            if not isinstance(processed_at, str) or len(processed_at) > 64 or any(not ch.isprintable() for ch in processed_at):
+                processed_at = None
+            snapshots.append({
+                "provider_event_id": event_id,
+                "provider_session_id": session_id,
+                "provider_event_type": event_type,
+                "status": event_status[event_type],
+                "session_thread_id": thread_id,
+                "workflow_run_id": workflow_id,
+                "agent_name": agent_name,
+                "phase_id": phase_id,
+                "processed_at": processed_at,
+                "os_agent_id": child.get("agent_id") if child else None,
+                "os_agent_version_id": child.get("agent_version_id") if child else None,
+            })
+        return snapshots
+
+    def _persist_provider_orchestration_events(
+        self, request: ExecutionRequest, session_id: str, events: list[dict],
+    ) -> None:
+        if request.provider_multiagent is None:
+            return
+        if not callable(request.persist_provider_event):
+            raise RuntimeManualReviewRequired("Provider orchestration audit persistence is unavailable.")
+        for snapshot in self._provider_orchestration_snapshots(
+            events, session_id, request.provider_agent_roster or {},
+        ):
+            try:
+                request.persist_provider_event(snapshot)
+            except (RuntimeManualReviewRequired, RuntimeLeaseLost):
+                raise
+            except Exception as exc:
+                raise RuntimeTransientError(
+                    "Claude child/workflow events could not be persisted to the Agency OS audit log."
+                ) from exc
+
+    @staticmethod
     def _normalize_usage(usage: object) -> dict | None:
         """Keep only bounded, numeric usage fields from the provider session."""
         if usage is None:
@@ -1516,6 +1605,8 @@ class ManagedAgentsRuntime(AgentRuntime):
                 except RuntimeNotConfiguredError:
                     cleanup_mcp("MCP_PROVIDER_EVENTS_UNAVAILABLE")
                     raise
+                if request.provider_multiagent is not None:
+                    self._persist_provider_orchestration_events(request, session_id, events)
                 if interrupt_sent:
                     interrupt_processed = any(
                         event.get("type") == "user.interrupt"
