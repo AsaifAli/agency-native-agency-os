@@ -611,7 +611,10 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
             json={"jsonrpc": "2.0", "id": 6, "method": "skills/list", "params": {"_meta": meta}},
         )
         assert skill_listed.status_code == 200
-        skill_entry = skill_listed.json()["result"]["skills"][0]
+        skill_entry = next(
+            item for item in skill_listed.json()["result"]["skills"]
+            if item["uri"] == "skill://agency-os/claude-runtime-engineering/SKILL.md"
+        )
         assert skill_entry["uri"] == "skill://agency-os/claude-runtime-engineering/SKILL.md"
         assert skill_entry["frontmatter"]["name"] == "claude-runtime-engineering"
         assert skill_entry["resources"][0]["digest"].startswith("sha256:")
