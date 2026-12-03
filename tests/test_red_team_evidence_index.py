@@ -175,3 +175,22 @@ def test_orphan_candidate_rpc_is_worker_capability_scoped_and_compares_exact_ver
     assert "TO agency_os_worker" in migration
     assert "GRANT INSERT" not in migration
     assert "GRANT DELETE" not in migration
+
+
+def test_inventory_scan_model_persists_workspace_scoped_continuation_and_completion():
+    from app.red_team_models import RedTeamEvidenceInventoryScan
+
+    table = RedTeamEvidenceInventoryScan.__table__
+    assert table.name == "red_team_evidence_inventory_scans"
+    assert {"org_id", "workspace_id", "key_marker", "version_marker", "offset"} <= set(table.columns.keys())
+    assert {"status", "page_count", "version_count", "completed_at"} <= set(table.columns.keys())
+    assert any(
+        constraint.name == "uq_red_team_evidence_inventory_scan_workspace"
+        for constraint in table.constraints
+    )
+    status_check = next(
+        constraint for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint)
+        and constraint.name == "ck_red_team_evidence_inventory_scan_status"
+    )
+    assert "complete" in str(status_check.sqltext)
