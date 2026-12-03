@@ -638,7 +638,7 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
                 "uri": skill_entry["uri"], "_meta": meta,
             }},
         )
-        assert skill_content.status_code == 200
+        assert skill_content.status_code == 200, skill_content.text
         assert "Claude" in skill_content.json()["result"]["contents"][0]["text"]
 
         mismatched_method = client.post(
