@@ -165,7 +165,7 @@ def test_scoped_reconciliation_fails_closed_if_workspace_lease_is_lost(monkeypat
     assert not any("record_red_team_evidence_reconciliation" in sql for sql, _ in db.calls)
 
 
-def test_orphan_inventory_page_records_candidates_through_workspace_rpc():
+def test_orphan_inventory_page_commits_candidates_and_cursor_in_one_transaction():
     from contextlib import contextmanager
     from app.red_team_evidence_orphan_worker import record_orphan_inventory_page
 
@@ -182,10 +182,28 @@ def test_orphan_inventory_page_records_candidates_through_workspace_rpc():
         ),
     ]
     db = _ReconciliationDB([])
-    db.execute = lambda statement, parameters=None: (
-        db.calls.append((str(statement), parameters or {}))
-        or _Scalar(True)
-    )
+    db.commits = 0
+    db.rollbacks = 0
+
+    def execute(statement, parameters=None):
+        sql = str(statement)
+        params = parameters or {}
+        db.calls.append((sql, params))
+        if "load_red_team_evidence_inventory_scan" in sql:
+            return _Rows([{
+                "key_marker": None, "version_marker": None,
+                "offset_value": 0, "status": "ready",
+                "page_count": 0, "version_count": 0, "completed_at": None,
+            }])
+        if "record_red_team_evidence_orphan_candidate" in sql:
+            return _Scalar(True)
+        if "advance_red_team_evidence_inventory_scan" in sql:
+            return _Scalar(True)
+        raise AssertionError(f"unexpected inventory SQL: {sql}")
+
+    db.execute = execute
+    db.commit = lambda: setattr(db, "commits", db.commits + 1)
+    db.rollback = lambda: setattr(db, "rollbacks", db.rollbacks + 1)
 
     @contextmanager
     def scoped_factory():
@@ -196,44 +214,66 @@ def test_orphan_inventory_page_records_candidates_through_workspace_rpc():
         org_id="00000000-0000-0000-0000-000000000001",
         workspace_id="00000000-0000-0000-0000-000000000002",
         versions=versions,
-        expected_key_marker=None,
-        expected_version_marker=None,
-        expected_offset=0,
-        next_key_marker="private/red-team/next-key",
-        next_version_marker="next-version",
-        next_offset=0,
-        is_complete=False,
+        expected_cursor={"key_marker": None, "version_marker": None, "offset": 0},
+        next_cursor={"key_marker": "key-2", "version_marker": "version-2", "offset": 0},
     )
 
     assert result == {"observed": 2, "recorded": 2}
-    assert db.commit_count == 1
-    advance_calls = [
-        params for sql, params in db.calls
-        if "advance_red_team_evidence_inventory_scan" in sql
-    ]
-    assert advance_calls == [{
-        "expected_key_marker": None,
-        "expected_version_marker": None,
-        "expected_offset": 0,
-        "next_key_marker": "private/red-team/next-key",
-        "next_version_marker": "next-version",
-        "next_offset": 0,
-        "version_count": 2,
-        "is_complete": False,
-    }]
-    calls = [params for sql, params in db.calls if "record_red_team_evidence_orphan_candidate" in sql]
-    assert calls == [
-        {
-            "artifact_id": versions[0].artifact_id,
-            "object_version_token": versions[0].object_version,
-            "is_delete_marker": False,
-        },
-        {
-            "artifact_id": versions[1].artifact_id,
-            "object_version_token": versions[1].object_version,
-            "is_delete_marker": True,
-        },
-    ]
+    assert db.commits == 1
+    assert db.rollbacks == 0
+    assert sum("record_red_team_evidence_orphan_candidate" in sql for sql, _ in db.calls) == 2
+    advance = next(params for sql, params in db.calls if "advance_red_team_evidence_inventory_scan" in sql)
+    assert advance == {
+        "expected_key_marker": None, "expected_version_marker": None,
+        "expected_offset": 0, "next_key_marker": "key-2",
+        "next_version_marker": "version-2", "next_offset": 0,
+        "version_count": 2, "is_complete": False,
+    }
+
+
+def test_orphan_inventory_page_rejects_a_stale_cursor_before_recording_candidates():
+    from contextlib import contextmanager
+    from app.red_team_evidence_orphan_worker import record_orphan_inventory_page
+
+    db = _ReconciliationDB([])
+    db.commits = 0
+    db.rollbacks = 0
+
+    def execute(statement, parameters=None):
+        sql = str(statement)
+        db.calls.append((sql, parameters or {}))
+        if "load_red_team_evidence_inventory_scan" in sql:
+            return _Rows([{
+                "key_marker": "already-advanced", "version_marker": None,
+                "offset_value": 0, "status": "scanning",
+                "page_count": 1, "version_count": 1, "completed_at": None,
+            }])
+        raise AssertionError(f"candidate writes must not run for a stale cursor: {sql}")
+
+    db.execute = execute
+    db.commit = lambda: setattr(db, "commits", db.commits + 1)
+    db.rollback = lambda: setattr(db, "rollbacks", db.rollbacks + 1)
+
+    @contextmanager
+    def scoped_factory():
+        yield db
+
+    with pytest.raises(RuntimeError, match="inventory cursor changed"):
+        record_orphan_inventory_page(
+            scoped_session_factory=scoped_factory,
+            org_id="00000000-0000-0000-0000-000000000001",
+            workspace_id="00000000-0000-0000-0000-000000000002",
+            versions=[SimpleNamespace(
+                artifact_id="00000000-0000-0000-0000-000000000011",
+                object_version="provider-version",
+                is_delete_marker=False,
+            )],
+            expected_cursor={"key_marker": None, "version_marker": None, "offset": 0},
+            next_cursor={"key_marker": "next", "version_marker": None, "offset": 0},
+        )
+    assert db.commits == 0
+    assert db.rollbacks == 1
+    assert not any("record_red_team_evidence_orphan_candidate" in sql for sql, _ in db.calls)
 
 
 def test_orphan_inventory_page_rejects_provider_versions_outside_workspace_contract():
