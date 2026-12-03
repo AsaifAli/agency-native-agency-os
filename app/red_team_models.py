@@ -449,3 +449,48 @@ class RedTeamEvidenceObject(Base):
     last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class RedTeamEvidenceOrphanCandidate(Base):
+    """Non-destructive record of an exact provider version absent from the evidence index.
+
+    Candidate status is intentionally limited to discovery and manual review.
+    It is not a deletion queue and cannot authorize provider-side mutation.
+    """
+
+    __tablename__ = "red_team_evidence_orphan_candidates"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "workspace_id", "artifact_id", "object_version_token",
+            name="uq_red_team_evidence_orphan_exact_version",
+        ),
+        CheckConstraint(
+            "status IN ('discovered','manual_review','resolved')",
+            name="ck_red_team_evidence_orphan_candidate_status",
+        ),
+        CheckConstraint("length(artifact_id) = 36", name="ck_red_team_evidence_orphan_artifact_id_length"),
+        CheckConstraint(
+            "length(object_version_token) BETWEEN 1 AND 256",
+            name="ck_red_team_evidence_orphan_version_token_length",
+        ),
+        CheckConstraint("observation_count BETWEEN 1 AND 1000000", name="ck_red_team_evidence_orphan_observations"),
+        Index(
+            "ix_red_team_evidence_orphan_scope_status_seen",
+            "org_id", "workspace_id", "status", "last_seen_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    artifact_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    object_version_token: Mapped[str] = mapped_column(String(256), nullable=False)
+    is_delete_marker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="discovered")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
