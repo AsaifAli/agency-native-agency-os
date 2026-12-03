@@ -104,6 +104,112 @@ def upgrade() -> None:
             REVOKE INSERT, UPDATE, DELETE, TRUNCATE
             ON TABLE public.red_team_evidence_objects FROM agency_os_app
         """)
+        # Backfill only canonical references previously persisted by the
+        # evidence writer. Non-canonical historical values remain unindexed and
+        # therefore block release clearance rather than being trusted.
+        op.execute("""
+            INSERT INTO public.red_team_evidence_objects (
+                id, org_id, workspace_id, assessment_id, attempt_id,
+                artifact_id, object_version_token, sha256, byte_size,
+                reference, status, legal_hold, last_verified_at,
+                last_reconciled_at, last_error_code, created_at, updated_at
+            )
+            SELECT
+                gen_random_uuid()::text,
+                attempt.org_id, attempt.workspace_id, attempt.assessment_id, attempt.id,
+                parsed.parts[1], parsed.parts[2], parsed.parts[3],
+                parsed.parts[4]::integer, evidence_ref.value, 'verified', false,
+                COALESCE(attempt.finished_at, clock_timestamp()),
+                NULL, NULL,
+                COALESCE(attempt.finished_at, clock_timestamp()),
+                COALESCE(attempt.finished_at, clock_timestamp())
+            FROM public.red_team_scenario_attempts AS attempt
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+                attempt.evidence_references::jsonb
+            ) AS evidence_ref(value)
+            CROSS JOIN LATERAL (
+                SELECT regexp_match(
+                    evidence_ref.value,
+                    '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})            RETURNS trigger
+            LANGUAGE plpgsql
+            SECURITY DEFINER
+            SET search_path = pg_catalog, public, agency_os_private
+            SET row_security = off
+            AS $function$
+            DECLARE
+                evidence_reference text;
+                parts text[];
+            BEGIN
+                IF NEW.status NOT IN ('passed', 'failed')
+                   OR NEW.evidence_references IS NULL
+                   OR jsonb_typeof(NEW.evidence_references::jsonb) <> 'array' THEN
+                    RETURN NEW;
+                END IF;
+
+                IF TG_OP = 'UPDATE'
+                   AND OLD.evidence_references IS NOT DISTINCT FROM NEW.evidence_references THEN
+                    RETURN NEW;
+                END IF;
+
+                FOR evidence_reference IN
+                    SELECT jsonb_array_elements_text(NEW.evidence_references::jsonb)
+                LOOP
+                    parts := regexp_match(
+                        evidence_reference,
+                        '^evidence://([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([A-Za-z0-9_-]{1,342})/([a-f0-9]{64})/([1-9][0-9]{0,4})$'
+                    );
+                    IF parts IS NULL OR parts[4]::integer > 65536 THEN
+                        RAISE EXCEPTION 'invalid exact Red Team evidence reference'
+                            USING ERRCODE = '22023';
+                    END IF;
+
+                    INSERT INTO public.red_team_evidence_objects (
+                        id, org_id, workspace_id, assessment_id, attempt_id,
+                        artifact_id, object_version_token, sha256, byte_size,
+                        reference, status, legal_hold, last_verified_at,
+                        last_reconciled_at, last_error_code, created_at, updated_at
+                    ) VALUES (
+                        gen_random_uuid()::text,
+                        NEW.org_id, NEW.workspace_id, NEW.assessment_id, NEW.id,
+                        parts[1], parts[2], parts[3], parts[4]::integer,
+                        evidence_reference, 'verified', false, clock_timestamp(),
+                        NULL, NULL, clock_timestamp(), clock_timestamp()
+                    );
+                END LOOP;
+                RETURN NEW;
+            END
+            $function$
+        """)
+        op.execute("""
+            ALTER FUNCTION agency_os_private.index_red_team_evidence_objects()
+            OWNER TO agency_os_migrator
+        """)
+        op.execute("""
+            REVOKE ALL ON FUNCTION agency_os_private.index_red_team_evidence_objects()
+            FROM PUBLIC, agency_os_app, agency_os_worker
+        """)
+        op.execute("""
+            CREATE TRIGGER red_team_evidence_object_index
+            AFTER INSERT OR UPDATE OF evidence_references, status
+            ON public.red_team_scenario_attempts
+            FOR EACH ROW
+            EXECUTE FUNCTION agency_os_private.index_red_team_evidence_objects()
+        """)
+
+
+def downgrade() -> None:
+    raise RuntimeError(
+        "Unsafe downgrade refused: Red Team evidence indexes are retention and "
+        "integrity records; remove only through a reviewed data migration."
+    )
+
+                ) AS parts
+            ) AS parsed
+            WHERE attempt.status IN ('passed', 'failed')
+              AND parsed.parts IS NOT NULL
+              AND parsed.parts[4]::integer <= 65536
+            ON CONFLICT (org_id, workspace_id, reference) DO NOTHING
+        """)
         op.execute("""
             CREATE OR REPLACE FUNCTION agency_os_private.index_red_team_evidence_objects()
             RETURNS trigger
