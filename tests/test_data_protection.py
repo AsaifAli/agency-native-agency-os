@@ -653,3 +653,23 @@ def test_resume_event_callback_accepts_os_generated_numeric_continuation_token()
     protected.persist_resume_event(resume_token, "evt_resume_worker_1")
 
     assert persisted == [(resume_token, "evt_resume_worker_1")]
+
+
+
+def test_protect_execution_request_wraps_provider_event_persistence_with_allowlist():
+    persisted = []
+    snapshot = {
+        "provider_event_id": "sevt_123", "provider_session_id": "sesn_123",
+        "provider_event_type": "session.thread_created", "status": "created",
+        "session_thread_id": "sthr_123", "workflow_run_id": None,
+        "agent_name": "Research Specialist", "phase_id": None, "processed_at": None,
+        "os_agent_id": "12345678-1234-1234-1234-123456789abc",
+        "os_agent_version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab",
+    }
+    protected, _ = protect_execution_request(_request(persist_provider_event=persisted.append))
+    protected.persist_provider_event(snapshot)
+    assert persisted == [snapshot]
+
+    unsafe = dict(snapshot, provider_event_type="agent.message", content="private transcript")
+    with pytest.raises(DataProtectionBlocked):
+        protected.persist_provider_event(unsafe)

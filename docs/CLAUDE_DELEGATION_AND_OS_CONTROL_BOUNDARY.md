@@ -2,7 +2,7 @@
 
 **Decision:** Delegate reasoning, specialist analysis and bounded execution to Claude Managed Agents wherever it materially improves throughput. Keep durable agency state, authority and side-effect control in Agency OS.
 
-**Status:** Architecture decision; implementation and live-provider validation pending. Managed Agents is beta and is not ZDR- or HIPAA-eligible. Do not send confidential, regulated or client-restricted data unless the applicable policy explicitly authorizes the runtime and the data-handling review is complete.
+**Status:** The codebase now supports version-pinned per-Agent provider bindings, reviewed Skills, bounded public workspace knowledge, a same-workspace predefined specialist roster, exact provider configuration checks and parent-execution audit snapshots for provider child/workflow events. The live-provider path, child-execution records, cancellation/reconciliation drills and production acceptance remain unverified. Managed Agents is beta and is not ZDR- or HIPAA-eligible. Do not send confidential, regulated or client-restricted data unless the applicable policy explicitly authorizes the runtime and the data-handling review is complete.
 
 ## 1. Responsibility split
 
@@ -80,11 +80,11 @@ Keep the current worker-mediated custom-tool path. Enable tool-free planning and
 
 ### Phase B — read-only multiagent pilot
 
-Add versioned Managed Agents agent definitions for research, analysis, architecture, QA/security review and documentation. Allow predefined agents and bounded dynamic workflows for synthetic/public data only. Disable inline agents initially. Persist provider session/thread/run correlation and reconcile completion. No write-capable MCP or OS mutation tools.
+The code now accepts a version-pinned roster of same-workspace OS Agents, resolves only active AgentVersions, disables inline agents, validates the provider coordinator's exact roster and requires child provider agents to have no tools, MCP servers or nested delegation. Child thread and workflow lifecycle metadata is appended to the parent execution audit with event-ID deduplication. This is attribution for a read-only pilot, not a full child-execution record. Keep the feature off until provider schema compatibility and cancellation/recovery are tested.
 
 ### Phase C — OS-correlated child executions
 
-Add child execution records and provider event adapters. Prove every subagent/workflow child maps to a parent OS execution, budget reservation, data classification, cancellation and audit. Test duplicate/out-of-order events, missing child completion, lease expiry, partial failure and budget exhaustion.
+Still required: create durable child task/execution records before provider child work begins; map provider thread IDs to those records; enforce child-level timeouts and budget attribution; interrupt/reconcile children; and prove duplicate/out-of-order events, missing child completion, lease expiry, partial failure and budget exhaustion. Until then, child agents remain tool-free and cannot perform OS side effects.
 
 ### Phase D — narrowly scoped tools
 

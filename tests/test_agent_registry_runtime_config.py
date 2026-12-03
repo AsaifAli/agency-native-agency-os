@@ -193,3 +193,68 @@ def test_multiagent_config_rejects_unbounded_or_empty_roster():
         validate_multiagent_config({"subagents": [entry] * 21})
     with pytest.raises(ValueError, match="at least one"):
         validate_multiagent_config({"subagents": [], "workflows": []})
+
+
+
+def test_multiagent_requires_pinned_provider_agent_version():
+    with pytest.raises(ValueError, match="pinned provider_agent_id"):
+        validate_runtime_config("claude_managed_agents", {
+            "multiagent": {"subagents": [{
+                "agent_id": "12345678-1234-1234-1234-123456789abc",
+                "version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab",
+            }]},
+        })
+
+
+def test_multiagent_rejects_commercial_agent_data_class():
+    from app.agent_registry_schemas import AgentVersionCreate
+
+    with pytest.raises(ValueError, match="public or synthetic"):
+        AgentVersionCreate(
+            name="Chief of Staff", department="Operations",
+            runtime="claude_managed_agents", data_class="commercial",
+            runtime_config={
+                "provider_agent_id": "agent_chief",
+                "provider_agent_version": 1,
+                "multiagent": {"advisor_model": "claude-opus-5-5"},
+            },
+            change_reason="Must not run commercial data in this beta runtime",
+        )
+
+
+def test_multiagent_resolver_maps_only_current_same_workspace_specialists():
+    from types import SimpleNamespace
+    from app.managed_agent_orchestration import resolve_provider_multiagent
+    from app.models import DataClass
+
+    agent_id = "12345678-1234-1234-1234-123456789abc"
+    version_id = "abcdefab-cdef-abcd-efab-cdefabcdefab"
+    agent = SimpleNamespace(id=agent_id, current_version_id=version_id)
+    version = SimpleNamespace(
+        id=version_id, name="Research Specialist", runtime="claude_managed_agents",
+        data_class=DataClass.synthetic, version_number=3,
+        runtime_config={"provider_agent_id": "agent_research", "provider_agent_version": 2},
+    )
+    class Query:
+        def __init__(self, model): self.model, self.filters = model, {}
+        def filter_by(self, **kwargs): self.filters = kwargs; return self
+        def one_or_none(self):
+            if self.model.__name__ == "Agent":
+                return agent if self.filters.get("id") == agent_id and self.filters.get("enabled") is True else None
+            return version if self.filters.get("id") == version_id else None
+    class FakeDB:
+        def query(self, model): return Query(model)
+
+    provider_config, roster = resolve_provider_multiagent(
+        FakeDB(), org_id="org-a", workspace_id="ws-a", parent_agent_id="parent-agent",
+        runtime_config={
+            "provider_agent_id": "agent_chief", "provider_agent_version": 4,
+            "multiagent": {"subagents": [{"agent_id": agent_id, "version_id": version_id}]},
+        },
+    )
+    assert provider_config["subagents"] == {
+        "type": "enabled", "predefined_agents": [{"type": "agent", "id": "agent_research", "version": 2}],
+        "inline_agents": {"type": "disabled"},
+    }
+    assert provider_config["workflows"] == {"type": "disabled"}
+    assert roster["agent_research"]["agent_id"] == agent_id

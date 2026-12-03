@@ -82,6 +82,11 @@ def resolve_provider_multiagent(
             existing = provider_roster.get(provider_id)
             if existing and existing["agent_version_id"] != version.id:
                 raise ValueError("one provider Agent ID cannot map to multiple OS Agent versions")
+            if any(
+                value["name"] == version.name and value["agent_version_id"] != version.id
+                for value in provider_roster.values()
+            ):
+                raise ValueError("predefined specialist names must be unique for event attribution")
             provider_roster[provider_id] = {
                 "agent_id": agent.id, "agent_version_id": version.id, "name": version.name,
                 "provider_agent_id": provider_id, "provider_agent_version": provider_version,

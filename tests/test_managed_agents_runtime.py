@@ -2316,3 +2316,88 @@ def test_managed_agents_uses_versioned_per_agent_provider_id():
     result = runtime.start(request(runtime_config={"provider_agent_id": "agent_specialist_01"}))
     assert result.status == "succeeded"
     assert posted[0]["agent"] == "agent_specialist_01"
+
+
+
+def test_multiagent_provider_agent_must_match_exact_pinned_roster():
+    multiagent = {
+        "type": "multiagent_20261001",
+        "subagents": {
+            "type": "enabled",
+            "predefined_agents": [{"type": "agent", "id": "agent_research", "version": 2}],
+            "inline_agents": {"type": "disabled"},
+        },
+        "workflows": {"type": "disabled"},
+        "advisor": {"type": "disabled"},
+    }
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_chief":
+            return httpx.Response(200, json={
+                "id": "agent_chief", "version": 4, "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [], "multiagent": multiagent,
+            })
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(config())
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        assert runtime._validate_provider_agent(client, request(
+            runtime_config={"provider_agent_id": "agent_chief", "provider_agent_version": 4},
+            provider_multiagent=multiagent,
+        )) == {}
+
+
+def test_predefined_provider_child_must_have_no_tools_or_nested_delegation():
+    child = {
+        "name": "Research Specialist", "provider_agent_id": "agent_research",
+        "provider_agent_version": 2, "runtime_config": {},
+    }
+    def handler(req):
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_research":
+            return httpx.Response(200, json={
+                "id": "agent_research", "version": 2, "name": "Research Specialist",
+                "archived_at": None, "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "disabled"},
+            })
+        return httpx.Response(404)
+    runtime = ManagedAgentsRuntime(config())
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        runtime._validate_provider_child_agent(client, child)
+        with pytest.raises(RuntimeNotConfiguredError, match="must not have tools"):
+            child_with_tools = dict(child)
+            def tool_handler(req):
+                return httpx.Response(200, json={
+                    "id": "agent_research", "version": 2, "name": "Research Specialist",
+                    "archived_at": None, "tools": [{"type": "custom", "name": "unsafe"}],
+                    "mcp_servers": [], "skills": [], "multiagent": {"type": "disabled"},
+                })
+            runtime_with_tools = ManagedAgentsRuntime(config(), client_factory=lambda: httpx.Client(
+                base_url="https://api.anthropic.com", transport=httpx.MockTransport(tool_handler)
+            ))
+            with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(tool_handler)) as client2:
+                runtime_with_tools._validate_provider_child_agent(client2, child_with_tools)
+
+
+def test_multiagent_event_snapshots_are_metadata_only_and_map_to_os_specialists():
+    roster = {"agent_research": {
+        "agent_id": "12345678-1234-1234-1234-123456789abc",
+        "agent_version_id": "abcdefab-cdef-abcd-efab-cdefabcdefab",
+        "name": "Research Specialist",
+    }}
+    events = [
+        {"id": "sevt_child", "type": "session.thread_created",
+         "session_thread_id": "sthr_child", "agent_name": "Research Specialist"},
+        {"id": "sevt_run", "type": "workflow_run.created",
+         "workflow_run_id": "wrun_123", "name": "Sensitive plan", "description": "Do not persist this text"},
+    ]
+    snapshots = ManagedAgentsRuntime._provider_orchestration_snapshots(events, "sesn_parent", roster)
+    assert snapshots[0]["os_agent_id"] == roster["agent_research"]["agent_id"]
+    assert snapshots[0]["session_thread_id"] == "sthr_child"
+    assert snapshots[1]["workflow_run_id"] == "wrun_123"
+    assert "description" not in snapshots[1]
+    assert "name" not in snapshots[1]
+
+
+def test_multiagent_thread_event_requires_valid_child_thread_id():
+    with pytest.raises(RuntimeManualReviewRequired, match="thread ID"):
+        ManagedAgentsRuntime._provider_orchestration_snapshots(
+            [{"id": "sevt_child", "type": "session.thread_created"}], "sesn_parent", {},
+        )

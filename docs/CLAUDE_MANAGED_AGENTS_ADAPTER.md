@@ -111,3 +111,12 @@ Use `python -m scripts.sync_claude_skills --skills claude-runtime-engineering,ma
 ## Per-Agent provider binding
 
 Each immutable Agent version may pin its own `runtime_config.provider_agent_id`. The worker uses that provider Agent instead of the legacy deployment-wide default, and the adapter inspects its exact tools, Skills, MCP and multiagent settings before every attempt. This supports separately provisioned Chief of Staff and department specialist configurations without creating provider Agents in the execution hot path. The deployment-wide `CLAUDE_MANAGED_AGENT_ID` remains a compatibility fallback only; new Agent versions should pin their provider ID explicitly. Provider IDs are identifiers, not credentials, and must be provisioned in the configured Anthropic workspace.
+
+
+## Predefined specialist roster and audit
+
+An immutable Agent version may define `runtime_config.multiagent` with OS Agent/version references under `subagents` and `workflows`, plus an optional advisor model. The worker resolves references only within the same organization/workspace and requires each referenced Agent to be enabled with the exact current AgentVersion. Parent and child provider Agent IDs and provider versions are pinned. Inline agents are disabled. The provider coordinator's stored multiagent block must exactly match the resolved roster.
+
+Predefined child Agents are intentionally tool-free: no custom or built-in tools, no MCP servers, no nested multiagent configuration, and no provider web research. Skills remain version-pinned instructions only. The parent execution retains the shared session budget. Provider child-thread and workflow lifecycle events are reduced to bounded metadata and appended to the parent execution audit; provider message content, prompts and workflow descriptions are never persisted through this path. Event IDs are deduplicated under the worker execution lease.
+
+**Limit:** this is parent-attributed read-only delegation, not yet a child OS execution record. Do not enable for tasks requiring child OS tool calls or external side effects. Durable child task/execution records, child-level budget attribution, interrupt/reconciliation and live provider acceptance remain required before production.

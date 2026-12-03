@@ -23,8 +23,8 @@ class AgentVersionCreate(BaseModel):
             raise ValueError("native_research is restricted to public or synthetic Agent data classes")
         if any(item["type"] == "custom" for item in self.runtime_config.get("skills", [])) and self.data_class not in {"public", "synthetic"}:
             raise ValueError("custom Claude Skills are restricted to public or synthetic Agent data classes")
-        if self.runtime_config.get("native_research") is True and self.data_class not in {"public", "synthetic"}:
-            raise ValueError("native_research is restricted to public or synthetic Agent data classes")
+        if self.runtime_config.get("multiagent") is not None and self.data_class not in {"public", "synthetic"}:
+            raise ValueError("Claude multiagent execution is restricted to public or synthetic Agent data classes")
         return self
 
 
