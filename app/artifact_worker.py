@@ -35,6 +35,112 @@ class ArtifactOperationContext:
     classification: str
     legal_hold: bool
     artifact_status: str
+    outbox_event_id: str
+    attempts: int
+
+
+class PostgresArtifactLifecycleRepository:
+    """Commit external artifact effects through exact-lease PostgreSQL RPCs."""
+
+    def __init__(self, session_factory) -> None:
+        if not callable(session_factory):
+            raise ValueError("a scoped artifact worker session factory is required")
+        self._session_factory = session_factory
+
+    @staticmethod
+    def _lease_identity(context) -> tuple[str, int]:
+        event_id = getattr(context, "outbox_event_id", None)
+        attempts = getattr(context, "attempts", None)
+        if (
+            not isinstance(event_id, str) or not event_id
+            or len(event_id) > 36
+            or isinstance(attempts, bool) or not isinstance(attempts, int)
+            or attempts < 1
+        ):
+            raise ArtifactWorkerCapabilityError(
+                "Artifact completion requires its exact outbox lease identity"
+            )
+        return event_id, attempts
+
+    def mark_scan_result(self, context, evidence) -> None:
+        required = {
+            "status", "scanner", "version", "object_version", "sha256", "byte_size",
+        }
+        if not isinstance(evidence, dict) or set(evidence) != required:
+            raise ArtifactWorkerCapabilityError("Invalid artifact scan completion evidence")
+        event_id, attempts = self._lease_identity(context)
+        if (
+            evidence["status"] not in {"clean", "infected"}
+            or not isinstance(evidence["scanner"], str)
+            or not evidence["scanner"].strip()
+            or not isinstance(evidence["version"], str)
+            or not evidence["version"].strip()
+            or evidence["object_version"] != context.object_version
+            or evidence["sha256"] != context.sha256
+            or isinstance(evidence["byte_size"], bool)
+            or not isinstance(evidence["byte_size"], int)
+            or evidence["byte_size"] != context.byte_size
+        ):
+            raise ArtifactWorkerCapabilityError(
+                "Artifact scan completion evidence does not match its leased context"
+            )
+        with self._session_factory() as db:
+            completed = db.execute(
+                text("""
+                    SELECT agency_os_private.complete_artifact_scan(
+                        :event_id, :attempt, :scan_status, :scanner_name,
+                        :scanner_version, :object_version, :sha256, :byte_size
+                    )
+                """),
+                {
+                    "event_id": event_id,
+                    "attempt": attempts,
+                    "scan_status": evidence["status"],
+                    "scanner_name": evidence["scanner"],
+                    "scanner_version": evidence["version"],
+                    "object_version": evidence["object_version"],
+                    "sha256": evidence["sha256"],
+                    "byte_size": evidence["byte_size"],
+                },
+            ).scalar_one()
+            if completed is not True:
+                raise ArtifactWorkerCapabilityError(
+                    "Artifact scan completion lost its outbox lease or version fence"
+                )
+            db.commit()
+
+    def mark_deleted(self, context, object_version: str) -> None:
+        event_id, attempts = self._lease_identity(context)
+        if (
+            object_version != getattr(context, "object_version", None)
+            or not isinstance(getattr(context, "sha256", None), str)
+            or isinstance(getattr(context, "byte_size", None), bool)
+            or not isinstance(getattr(context, "byte_size", None), int)
+            or context.byte_size <= 0
+        ):
+            raise ArtifactWorkerCapabilityError(
+                "Artifact deletion receipt does not match its leased context"
+            )
+        with self._session_factory() as db:
+            completed = db.execute(
+                text("""
+                    SELECT agency_os_private.complete_artifact_delete(
+                        :event_id, :attempt, :object_version, :sha256, :byte_size
+                    )
+                """),
+                {
+                    "event_id": event_id,
+                    "attempt": attempts,
+                    "object_version": object_version,
+                    "sha256": context.sha256,
+                    "byte_size": context.byte_size,
+                },
+            ).scalar_one()
+            if completed is not True:
+                raise ArtifactWorkerCapabilityError(
+                    "Artifact deletion completion lost its outbox lease or version fence"
+                )
+            db.commit()
 
 
 _EVENT_OPERATIONS = {
@@ -175,4 +281,6 @@ def load_artifact_operation_context(
         classification=row["classification"],
         legal_hold=row["legal_hold"],
         artifact_status=row["artifact_status"],
+        outbox_event_id=message.id,
+        attempts=message.attempts,
     )
