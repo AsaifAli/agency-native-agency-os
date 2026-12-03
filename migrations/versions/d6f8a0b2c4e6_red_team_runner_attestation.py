@@ -2,8 +2,8 @@
 from alembic import op
 
 
-revision = "d6f8a0b2c4e6"
-down_revision = "c4e6a8b0d2f4"
+revision = "e0f1a2b3c4d5"
+down_revision = "d6f8a0b2c4e6"
 branch_labels = None
 depends_on = None
 
