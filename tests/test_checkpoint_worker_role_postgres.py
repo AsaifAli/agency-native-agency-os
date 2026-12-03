@@ -280,7 +280,7 @@ def test_legacy_shared_checkpoint_role_cannot_claim_even_if_login_is_enabled():
     try:
         with admin_engine.begin() as connection:
             statement = connection.execute(
-                text("SELECT format('ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L', :password)"),
+                text("SELECT format('ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L', CAST(:password AS text))"),
                 {"password": password},
             ).scalar_one()
             connection.exec_driver_sql(statement)
