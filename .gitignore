@@ -14,3 +14,4 @@ build/
 node_modules/
 .next/
 frontend/.next/
+\n# Local provider skill IDs/versions are workspace-specific and must stay private\n.local/\n
