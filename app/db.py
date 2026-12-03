@@ -128,7 +128,7 @@ REQUIRED_RLS_TABLES = frozenset({
     "requirement_qa_issue_links", "requirement_evaluation_links", "provider_usage_observations", "provider_spend_policies", "provider_spend_accounts", "provider_spend_reservations", "provider_spend_ledger_entries", "qa_issues",
     "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
     "red_team_finding_remediations", "red_team_finding_verifications",
-    "red_team_finding_risk_acceptances", "red_team_release_decisions", "support_cases", "support_case_messages", "retainer_service_periods",
+    "red_team_finding_risk_acceptances", "red_team_release_decisions", "red_team_evidence_objects", "support_cases", "support_case_messages", "retainer_service_periods",
     "scope_change_requests", "service_offerings", "service_playbooks", "tasks",
     "time_entries", "tool_invocations", "workforce_capabilities",
     "workforce_members", "workforce_positions", "workforce_units", "workspaces",
