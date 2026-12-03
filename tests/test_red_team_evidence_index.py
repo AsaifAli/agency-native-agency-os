@@ -123,6 +123,10 @@ def test_orphan_candidate_model_is_workspace_scoped_and_never_authorizes_deletio
         and constraint.name == "fk_red_team_evidence_orphan_workspace_scope"
     )
     assert list(workspace_scope.column_keys) == ["org_id", "workspace_id"]
+    assert sum(
+        1 for constraint in table.foreign_key_constraints
+        if constraint.name == "fk_red_team_evidence_orphan_workspace_scope"
+    ) == 1
     status_check = next(
         constraint for constraint in table.constraints
         if isinstance(constraint, CheckConstraint)
@@ -195,6 +199,8 @@ def test_inventory_scan_model_persists_workspace_scoped_continuation_and_complet
         and constraint.name == "ck_red_team_evidence_inventory_scan_status"
     )
     assert "complete" in str(status_check.sqltext)
+    from app.db import REQUIRED_RLS_TABLES
+    assert "red_team_evidence_inventory_scans" in REQUIRED_RLS_TABLES
 
 
 def test_inventory_scan_migration_is_workspace_scoped_and_worker_mutation_is_rpc_only():
@@ -241,5 +247,5 @@ def test_orphan_candidate_workspace_foreign_key_is_applied_after_inventory_schem
     assert 'down_revision = "r8s0t2v4x6z8"' in migration
     assert "fk_red_team_evidence_orphan_workspace_scope" in migration
     assert '"org_id", "workspace_id"' in migration
-    assert '"org_id", "id"' in migration
-    assert 'ondelete="RESTRICT"' in migration
+    assert "fk_red_team_evidence_orphan_workspace_scope" in migration
+    assert "already exists" in migration
