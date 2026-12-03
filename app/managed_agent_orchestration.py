@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import datetime
 
 from app.models import Agent, AgentVersion, DataClass
 
@@ -67,10 +68,16 @@ def validate_provider_orchestration_snapshot(
         raise ValueError("Provider orchestration thread event is missing its thread identity")
 
     workflow_id = snapshot["workflow_run_id"]
+    workflow_event = event_type.startswith("workflow_run.")
+    if workflow_event and workflow_id is None:
+        raise ValueError("Provider workflow event is missing its workflow identity")
     if workflow_id is not None and (
         not isinstance(workflow_id, str) or _PROVIDER_ID_PATTERN.fullmatch(workflow_id) is None
     ):
         raise ValueError("Provider workflow identity is invalid")
+    phase_event = event_type in {"workflow_run.phase_started", "workflow_run.phase_ended"}
+    if phase_event and snapshot["phase_id"] is None:
+        raise ValueError("Provider workflow phase event is missing its phase identity")
 
     agent_name = snapshot["agent_name"]
     if agent_name is not None and (
@@ -85,8 +92,10 @@ def validate_provider_orchestration_snapshot(
     ):
         raise ValueError("Provider workflow phase identity is invalid")
     workflow_result = snapshot["workflow_result_type"]
+    terminal_workflow_event = event_type in {"workflow_run.status_ended", "workflow_run.error"}
     if workflow_result is not None and (
-        not isinstance(workflow_result, str)
+        not terminal_workflow_event
+        or not isinstance(workflow_result, str)
         or workflow_result not in {"completed", "error", "stopped"}
     ):
         raise ValueError("Provider workflow result is invalid")
@@ -100,7 +109,8 @@ def validate_provider_orchestration_snapshot(
         raise ValueError("Unexpected provider outcome identity")
     outcome_result = snapshot["outcome_result"]
     if outcome_result is not None and (
-        not isinstance(outcome_result, str)
+        not outcome_event
+        or not isinstance(outcome_result, str)
         or outcome_result not in {
             "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
         }
@@ -108,15 +118,20 @@ def validate_provider_orchestration_snapshot(
         raise ValueError("Provider outcome result is invalid")
     iteration = snapshot["outcome_iteration"]
     if iteration is not None and (
-        isinstance(iteration, bool) or not isinstance(iteration, int) or not 0 <= iteration <= 20
+        not outcome_event
+        or isinstance(iteration, bool) or not isinstance(iteration, int) or not 0 <= iteration <= 20
     ):
         raise ValueError("Provider outcome iteration is invalid")
     processed_at = snapshot["processed_at"]
-    if processed_at is not None and (
-        not isinstance(processed_at, str) or len(processed_at) > 64
-        or any(not char.isprintable() for char in processed_at)
-    ):
-        raise ValueError("Provider event processing timestamp is invalid")
+    if processed_at is not None:
+        if not isinstance(processed_at, str) or len(processed_at) > 64:
+            raise ValueError("Provider event processing timestamp is invalid")
+        try:
+            parsed_timestamp = datetime.fromisoformat(processed_at.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Provider event processing timestamp is invalid") from None
+        if parsed_timestamp.tzinfo is None or parsed_timestamp.utcoffset() is None:
+            raise ValueError("Provider event processing timestamp must include a timezone")
 
     agent_id, version_id = snapshot["os_agent_id"], snapshot["os_agent_version_id"]
     if (agent_id is None) != (version_id is None):

@@ -86,3 +86,68 @@ def test_provider_orchestration_snapshot_rejects_unexpected_fields():
         validate_provider_orchestration_snapshot(
             snapshot, expected_session_id="sesn_parent",
         )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("provider_event_type", "workflow_run.created"),
+    ("provider_event_type", "workflow_run.phase_started"),
+])
+def test_provider_orchestration_workflow_events_require_their_identity(field, value):
+    snapshot = valid_snapshot()
+    snapshot.update({
+        field: value,
+        "status": "created" if value.endswith(".created") else "phase_started",
+    })
+    with pytest.raises(ValueError, match="workflow"):
+        validate_provider_orchestration_snapshot(
+            snapshot, expected_session_id="sesn_parent",
+        )
+
+
+def test_provider_orchestration_phase_event_requires_phase_identity():
+    snapshot = valid_snapshot()
+    snapshot.update({
+        "provider_event_type": "workflow_run.phase_started",
+        "status": "phase_started",
+        "workflow_run_id": "wrun_123",
+    })
+    with pytest.raises(ValueError, match="phase"):
+        validate_provider_orchestration_snapshot(
+            snapshot, expected_session_id="sesn_parent",
+        )
+
+
+@pytest.mark.parametrize("field,value", [
+    ("outcome_result", "satisfied"),
+    ("outcome_iteration", 1),
+    ("workflow_result_type", "completed"),
+])
+def test_provider_orchestration_rejects_cross_domain_attribution(field, value):
+    snapshot = valid_snapshot()
+    snapshot[field] = value
+    with pytest.raises(ValueError):
+        validate_provider_orchestration_snapshot(
+            snapshot, expected_session_id="sesn_parent",
+        )
+
+
+@pytest.mark.parametrize("processed_at", [
+    "yesterday",
+    "2026-12-04T10:00:00",
+    "2026-99-99T10:00:00Z",
+])
+def test_provider_orchestration_timestamp_must_be_valid_timezone_aware_iso8601(processed_at):
+    snapshot = valid_snapshot()
+    snapshot["processed_at"] = processed_at
+    with pytest.raises(ValueError, match="timestamp"):
+        validate_provider_orchestration_snapshot(
+            snapshot, expected_session_id="sesn_parent",
+        )
+
+
+def test_provider_orchestration_accepts_timezone_aware_iso8601_timestamp():
+    snapshot = valid_snapshot()
+    snapshot["processed_at"] = "2026-12-04T10:00:00Z"
+    assert validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id="sesn_parent",
+    ) == snapshot
