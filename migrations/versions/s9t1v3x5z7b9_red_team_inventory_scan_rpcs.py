@@ -61,12 +61,12 @@ def upgrade() -> None:
             END IF;
 
             RETURN QUERY
-            SELECT active_scope.org_id, active_scope.workspace_id,
-                   scan.key_marker, scan.version_marker,
-                   COALESCE(scan.next_offset, 0),
-                   COALESCE(scan.status, 'ready'),
-                   COALESCE(scan.page_count, 0),
-                   COALESCE(scan.version_count, 0),
+            SELECT active_scope.org_id::text, active_scope.workspace_id::text,
+                   scan.key_marker::text, scan.version_marker::text,
+                   COALESCE(scan.next_offset, 0)::integer,
+                   COALESCE(scan.status, 'ready')::text,
+                   COALESCE(scan.page_count, 0)::integer,
+                   COALESCE(scan.version_count, 0)::integer,
                    scan.completed_at
             FROM (SELECT 1) AS singleton
             LEFT JOIN public.red_team_evidence_inventory_scans AS scan
