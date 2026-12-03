@@ -51,6 +51,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_evidence_orphan_candidates", None)  # dedicated orphan-candidate RLS migration
     expected.pop("red_team_evidence_inventory_scans", None)  # dedicated inventory-scan RLS migration
     expected.pop("red_team_report_artifacts", None)  # dedicated signed-report RLS migration
+    expected.pop("red_team_report_artifacts", None)  # dedicated signed-report RLS migration
     expected.pop("provider_usage_observations", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
@@ -737,4 +738,21 @@ def test_red_team_release_governance_migration_is_tenant_scoped_and_append_only(
     assert "decided_by_user_id" in source
     assert "REVOKE UPDATE, DELETE, TRUNCATE" in source
     assert "GRANT SELECT, INSERT ON TABLE public.{table} TO agency_os_app" in source
+    assert "Unsafe downgrade refused" in source
+
+
+def test_red_team_report_artifact_migration_is_workspace_scoped_and_append_only():
+    from app.db import REQUIRED_RLS_TABLES
+
+    path = PATH.with_name("u5a7c9e1b3d5_red_team_report_artifacts.py")
+    source = path.read_text()
+    assert "red_team_report_artifacts" in REQUIRED_RLS_TABLES
+    assert 'down_revision = "u4v6x8z0a2c4"' in source
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "user_has_workspace_access" in source
+    assert "created_by_user_id" in source
+    assert "GRANT SELECT, INSERT" in source
+    assert "REVOKE UPDATE, DELETE, TRUNCATE" in source
+    assert "red_team_report_artifacts_append_only" in source
     assert "Unsafe downgrade refused" in source
