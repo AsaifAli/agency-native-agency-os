@@ -128,7 +128,10 @@ def validate_provider_orchestration_snapshot(
     ):
         raise ValueError("Provider workflow phase identity is invalid")
     workflow_result = snapshot["workflow_result_type"]
-    if workflow_result is not None and workflow_result not in {"completed", "error", "stopped"}:
+    if workflow_result is not None and (
+        not isinstance(workflow_result, str)
+        or workflow_result not in {"completed", "error", "stopped"}
+    ):
         raise ValueError("Provider workflow result is invalid")
 
     outcome_event = event_type.startswith("span.outcome_") or event_type == "user.define_outcome"
@@ -139,9 +142,12 @@ def validate_provider_orchestration_snapshot(
     elif outcome_id is not None:
         raise ValueError("Unexpected provider outcome identity")
     outcome_result = snapshot["outcome_result"]
-    if outcome_result is not None and outcome_result not in {
-        "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
-    }:
+    if outcome_result is not None and (
+        not isinstance(outcome_result, str)
+        or outcome_result not in {
+            "satisfied", "needs_revision", "max_iterations_reached", "failed", "interrupted",
+        }
+    ):
         raise ValueError("Provider outcome result is invalid")
     iteration = snapshot["outcome_iteration"]
     if iteration is not None and (
