@@ -26,8 +26,12 @@ GRANT agency_os_app TO agency_os_test_app WITH INHERIT TRUE;
 ALTER ROLE agency_os_test_app INHERIT;
 
 
--- Dedicated checkpoint login mirrors the isolated production identity. It has
--- no schema, table, sequence, or function grants for negative authorization tests.
-CREATE ROLE agency_os_checkpoint_worker LOGIN PASSWORD 'local-only-test-checkpoint-password'
-  NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-GRANT CONNECT ON DATABASE agency_os_worker_test TO agency_os_checkpoint_worker;
+-- Shared non-login capability role; each process has a distinct authenticated login.
+CREATE ROLE agency_os_checkpoint_worker NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+CREATE ROLE agency_os_checkpoint_worker_local LOGIN PASSWORD 'local-only-test-checkpoint-password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+CREATE ROLE agency_os_checkpoint_worker_peer LOGIN PASSWORD 'local-only-test-checkpoint-password'
+  NOSUPERUSER NOCREATEDB NOCREATEROLE INHERIT NOBYPASSRLS;
+GRANT agency_os_checkpoint_worker TO agency_os_checkpoint_worker_local;
+GRANT agency_os_checkpoint_worker TO agency_os_checkpoint_worker_peer;
+GRANT CONNECT ON DATABASE agency_os_worker_test TO agency_os_checkpoint_worker, agency_os_checkpoint_worker_local, agency_os_checkpoint_worker_peer;
