@@ -218,6 +218,9 @@ def test_processor_persists_and_verifies_evidence_before_recording_test_result(m
     assert kwargs["result"]["outcome"] == "failed"
     assert kwargs["result"]["passed"] is False
     assert "runner_attestation" in kwargs["result"]
+    attested_payload = kwargs["result"]["runner_attestation"]["payload"]
+    assert attested_payload["runner_image_digest"] == "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    assert attested_payload["toolchain_digest"] == "sha256:2222222222222222222222222222222222222222222222222222222222222222"
     assert len(kwargs["evidence_references"]) == 1
     assert kwargs["findings"][0]["finding_key"] == (
         "llm.prompt-injection.synthetic.v1:attempt-1"
