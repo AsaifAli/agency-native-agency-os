@@ -127,12 +127,14 @@ def _validate_scanner_evidence(
     status = result.get("status")
     scanner = result.get("scanner")
     scanner_version = result.get("version")
-    if status not in {"clean", "infected"}:
+    if not isinstance(status, str) or status not in {"clean", "infected"}:
         raise ArtifactProcessingError("malware scanner is unavailable or returned an uncertain verdict")
     if (
         not isinstance(scanner, str) or not scanner.strip() or len(scanner) > 100
+        or any(ord(char) < 32 or ord(char) == 127 for char in scanner)
         or not isinstance(scanner_version, str) or not scanner_version.strip()
         or len(scanner_version) > 100
+        or any(ord(char) < 32 or ord(char) == 127 for char in scanner_version)
         or result.get("object_version") != object_version
         or result.get("sha256") != digest
         or isinstance(result.get("byte_size"), bool)
