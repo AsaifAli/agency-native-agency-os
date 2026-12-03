@@ -121,10 +121,9 @@ services:
     environment:
       AGENCY_OS_CHECKPOINT_DATABASE_URL: postgresql+psycopg://agency_os_checkpoint_worker:${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
     command: ["python", "-m", "app.audit_checkpoint_main"]
-    restart: unless-stopped
+    restart: on-failure:5
     stop_grace_period: 45s
     depends_on:
-      postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
