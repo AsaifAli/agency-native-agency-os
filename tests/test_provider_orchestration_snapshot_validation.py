@@ -42,8 +42,10 @@ def test_provider_orchestration_snapshot_accepts_valid_thread_event():
     ("agent_name", "Research\nSpecialist"),
     ("phase_id", "bad/id"),
     ("workflow_result_type", "unknown"),
+    ("workflow_result_type", ["completed"]),
     ("outcome_id", "bad/id"),
     ("outcome_result", "unknown"),
+    ("outcome_result", ["satisfied"]),
     ("outcome_iteration", True),
     ("processed_at", "bad\nvalue"),
 ])
