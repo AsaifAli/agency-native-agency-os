@@ -21,6 +21,7 @@ def upgrade() -> None:
             org_id,
             workspace_id,
             resource_id,
+            (payload ->> 'provider_session_id'),
             (payload ->> 'provider_event_id')
         )
         WHERE event_type = 'execution.provider_orchestration_event'
