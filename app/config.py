@@ -78,6 +78,9 @@ class Settings(BaseSettings):
     red_team_runner_id: str = ""
     red_team_runner_key_id: str = ""
     red_team_runner_private_key_b64: str | None = Field(default=None, repr=False)
+    # SHA-256 pins compared with the API's independently configured trusted runner registry.
+    red_team_runner_image_digest: str = ""
+    red_team_toolchain_digest: str = ""
     red_team_trusted_runner_keys_json: str = "{}"
 
     # Separate Ed25519 key for signed Red Team reports; never reuse runner keys.
