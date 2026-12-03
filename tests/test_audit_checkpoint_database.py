@@ -215,3 +215,28 @@ def test_checkpoint_database_rejects_non_postgresql_engine():
         assert "PostgreSQL" in str(exc)
     else:
         raise AssertionError("non-PostgreSQL engines must be rejected")
+
+
+@pytest.mark.parametrize(
+    "username",
+    [
+        "agency_os_checkpoint_worker_",
+        "agency_os_checkpoint_worker_BAD",
+        "agency_os_checkpoint_worker_bad-name",
+        "agency_os_checkpoint_worker_" + "x" * 36,
+    ],
+)
+def test_environment_factory_rejects_invalid_checkpoint_instance_login(monkeypatch, username):
+    from app import audit_checkpoint_database
+
+    monkeypatch.setenv(
+        "AGENCY_OS_CHECKPOINT_DATABASE_URL",
+        f"postgresql://{username}:secret@localhost/agency_os",
+    )
+    create_engine = Mock()
+    monkeypatch.setattr(audit_checkpoint_database, "create_engine", create_engine)
+
+    with pytest.raises(ValueError, match="unique agency_os_checkpoint_worker"):
+        PostgresCheckpointDatabase.from_environment()
+
+    create_engine.assert_not_called()
