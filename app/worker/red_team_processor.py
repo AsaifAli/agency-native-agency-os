@@ -214,6 +214,8 @@ def process_one_red_team_attempt(
         key_id=settings.red_team_runner_key_id,
         private_key_b64=settings.red_team_runner_private_key_b64,
         trusted_runner_keys_json=settings.red_team_trusted_runner_keys_json,
+        runner_image_digest=settings.red_team_runner_image_digest,
+        toolchain_digest=settings.red_team_toolchain_digest,
     )
     if not runner_signing_enabled:
         return False
@@ -309,6 +311,8 @@ def process_one_red_team_attempt(
                 "schema_version": 1,
                 "runner_id": settings.red_team_runner_id,
                 "key_id": settings.red_team_runner_key_id,
+                "runner_image_digest": settings.red_team_runner_image_digest,
+                "toolchain_digest": settings.red_team_toolchain_digest,
                 "org_id": capability.org_id,
                 "workspace_id": capability.workspace_id,
                 "assessment_id": capability.assessment_id,
