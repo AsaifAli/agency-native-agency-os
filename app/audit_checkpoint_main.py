@@ -103,8 +103,25 @@ def main() -> None:
 
     # Construct and validate the external adapters before opening a database
     # pool. Missing provider configuration therefore fails without DB access.
-    provider = _build_provider_dependencies()
-    database = PostgresCheckpointDatabase.from_environment()
+    # Provider exceptions can contain credentials or request URLs; never emit
+    # their messages or chained tracebacks to process logs.
+    try:
+        provider = _build_provider_dependencies()
+    except Exception as exc:
+        logger.error(
+            "Checkpoint provider initialization failed; error_type=%s",
+            type(exc).__name__,
+        )
+        raise RuntimeError("checkpoint provider initialization failed") from None
+
+    try:
+        database = PostgresCheckpointDatabase.from_environment()
+    except Exception as exc:
+        logger.error(
+            "Checkpoint database initialization failed; error_type=%s",
+            type(exc).__name__,
+        )
+        raise RuntimeError("checkpoint database initialization failed") from None
 
     worker_id = database.worker_id
     logger.info("Starting isolated audit-checkpoint worker: worker_id=%s", worker_id)
