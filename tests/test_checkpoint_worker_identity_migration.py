@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 
-def test_checkpoint_identity_migration_retires_shared_login_and_binds_all_rpcs():
+def test_checkpoint_identity_migration_excludes_shared_login_and_binds_all_rpcs():
     path = Path("migrations/versions/r5c6d7e8f9a0_checkpoint_worker_identity.py")
     spec = importlib.util.spec_from_file_location("checkpoint_worker_identity", path)
     module = importlib.util.module_from_spec(spec)
@@ -33,6 +33,8 @@ def test_checkpoint_identity_migration_retires_shared_login_and_binds_all_rpcs()
     assert "pg_get_functiondef" in sql
     assert "updated_count <> 7" in sql
     assert "session_user <> p_worker_id" in sql
+    assert "session_user = 'agency_os_checkpoint_worker'" in sql
+    assert "agency_os_checkpoint_worker_" in sql
     assert "ALTER ROLE" not in sql
     assert "GRANT CONNECT" not in sql
     assert "pg_catalog.pg_has_role(session_user" in sql
