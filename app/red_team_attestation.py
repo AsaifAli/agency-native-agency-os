@@ -52,7 +52,7 @@ def _decode_key(value: str, expected_length: int) -> bytes:
 def _canonical_payload(payload: dict) -> bytes:
     if not isinstance(payload, dict) or set(payload) != _REQUIRED_FIELDS:
         raise ValueError("runner attestation payload has an invalid schema")
-    if payload.get("schema_version") != 1:
+    if type(payload.get("schema_version")) is not int or payload["schema_version"] != 1:
         raise ValueError("runner attestation schema version is unsupported")
     return json.dumps(
         payload, sort_keys=True, separators=(",", ":"),

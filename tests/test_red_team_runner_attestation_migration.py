@@ -22,6 +22,7 @@ def test_attestation_completion_wrapper_delegates_to_existing_lease_fence():
     assert "status IN ('passed', 'failed')" in source
     assert "FROM PUBLIC, agency_os_app" in source
     assert "TO agency_os_worker" in source
+    assert "OWNER TO agency_os_migrator" in source
 
 
 def test_attestation_migration_is_chained_and_irreversible():

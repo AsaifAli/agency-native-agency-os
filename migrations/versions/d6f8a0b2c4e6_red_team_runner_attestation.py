@@ -112,6 +112,12 @@ def upgrade() -> None:
         $function$;
     """)
     op.execute("""
+        ALTER FUNCTION
+            agency_os_private.complete_red_team_attempt_with_attestation(
+                bytea, jsonb, jsonb, jsonb, jsonb
+            ) OWNER TO agency_os_migrator
+    """)
+    op.execute("""
         REVOKE ALL ON FUNCTION
             agency_os_private.complete_red_team_attempt_with_attestation(
                 bytea, jsonb, jsonb, jsonb, jsonb

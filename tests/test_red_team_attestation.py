@@ -198,3 +198,12 @@ def test_worker_completion_validator_preserves_only_a_valid_signed_envelope():
             ["evidence://attempt-a"],
             [],
         )
+
+
+
+def test_runner_attestation_rejects_boolean_schema_version():
+    private_b64, _public_b64 = _key_material()
+    payload = _payload()
+    payload["schema_version"] = True
+    with pytest.raises(ValueError, match="schema version"):
+        sign_runner_attestation(payload=payload, private_key_b64=private_b64)
