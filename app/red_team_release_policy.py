@@ -36,7 +36,7 @@ def evaluate_release_blockers(findings, verified_finding_ids, accepted_finding_i
     return blockers
 
 
-def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None):
+def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None, indexed_evidence_references=None):
     """Require evidence-backed terminal results for every manifest scenario."""
     manifest = assessment.scenario_ids
     if (
@@ -89,6 +89,13 @@ def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None):
             and result.get("outcome") == latest.status
             and result.get("passed") is (latest.status == "passed")
         )
+        valid_indexed_refs = (
+            indexed_evidence_references is None
+            or (
+                isinstance(indexed_evidence_references, (set, frozenset))
+                and set(refs).issubset(indexed_evidence_references)
+            )
+        )
         valid_times = (
             started_at is not None
             and finished_at is not None
@@ -97,7 +104,15 @@ def evaluate_attempt_blockers(assessment, attempts, trusted_runner_keys=None):
             and _utc(finished_at) <= _utc(assessment.finished_at)
             and _utc(finished_at) <= _utc(assessment.expires_at)
         ) if assessment.finished_at is not None else False
-        if not (valid_refs and valid_result and valid_times):
+        if valid_refs and not valid_indexed_refs:
+            blockers.append({
+                "finding_id": None,
+                "severity": "assessment",
+                "scenario_id": scenario_id,
+                "attempt_id": latest.id,
+                "reason": "scenario_attempt_evidence_reference_not_durably_indexed",
+            })
+        elif not (valid_refs and valid_result and valid_times):
             blockers.append({
                 "finding_id": None,
                 "severity": "assessment",
