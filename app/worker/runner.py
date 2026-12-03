@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.artifact_storage import PrivateObjectStorage
 from app.db import (
     WorkerSessionLocal,
     worker_engine,
@@ -30,6 +31,7 @@ from app.worker_service import (
     recover_expired_red_team_attempts,
 )
 from app.worker.red_team_processor import process_one_red_team_attempt
+from app.red_team_evidence_reconciliation_worker import reconcile_red_team_evidence_in_scoped_workspace
 
 logger = logging.getLogger(__name__)
 
@@ -280,6 +282,7 @@ def run_worker(
     maintenance_interval_seconds: int | None = None,
     maintenance_batch_size: int | None = None,
     clock: Callable[[], float] = time.monotonic,
+    red_team_evidence_storage: PrivateObjectStorage | None = None,
 ) -> None:
     """Process executions globally; maintenance uses one leased workspace at a time."""
     if not isinstance(worker_id, str) or not worker_id.strip():
@@ -312,7 +315,7 @@ def run_worker(
 
         if now >= next_maintenance_at:
             cursor_workspace_id = None
-            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
             while not stop_event.is_set():
                 # The database chooses exactly one workspace. The worker never
                 # receives an unscoped tenant inventory or chooses a tenant ID.
@@ -347,6 +350,7 @@ def run_worker(
                     usage_reconciled = 0
                     red_team_recovered = 0
                     red_team_processed = 0
+                    evidence_reconciled = {"checked": 0, "verified": 0, "missing": 0, "unverified": 0}
 
                     if not stop_event.is_set():
                         promoted, recovered, queued = _run_maintenance(
@@ -360,6 +364,12 @@ def run_worker(
                         red_team_processed = _run_red_team_attempts(
                             scoped_factory, worker_id=worker_id,
                             batch_size=maintenance_batch_size,
+                        )
+                    if not stop_event.is_set() and red_team_evidence_storage is not None:
+                        evidence_reconciled = reconcile_red_team_evidence_in_scoped_workspace(
+                            scoped_session_factory=scoped_factory,
+                            storage=red_team_evidence_storage,
+                            limit=min(25, maintenance_batch_size),
                         )
                     if not stop_event.is_set():
                         expired_sessions = _run_session_maintenance(
@@ -409,11 +419,12 @@ def run_worker(
                 totals[9] += usage_reconciled
                 totals[10] += red_team_recovered
                 totals[11] += red_team_processed
+                totals[12] += evidence_reconciled["checked"]
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
                     promoted, recovered, queued, expired_sessions,
                     published, retried, dead, requeued, usage_reconciled,
-                    red_team_recovered, red_team_processed,
+                    red_team_recovered, red_team_processed, evidence_reconciled["checked"],
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
                 ))
 
@@ -430,8 +441,8 @@ def run_worker(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
                     "delegated_queued=%s red_team_attempts_recovered=%s red_team_attempts_processed=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
-                    "tool_payloads_purged=%s browser_sessions_pruned=%s",
-                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], pruned_browser_sessions,
+                    "tool_payloads_purged=%s red_team_evidence_reconciled=%s browser_sessions_pruned=%s",
+                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[12], pruned_browser_sessions,
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 
