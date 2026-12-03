@@ -335,6 +335,16 @@ def process_one_execution(
         if execution_deadline_at is not None and execution_deadline_at.tzinfo is None:
             execution_deadline_at = execution_deadline_at.replace(tzinfo=timezone.utc)
 
+        from app.knowledge_retrieval import retrieve_runtime_knowledge
+        runtime_metadata = dict(execution.request_metadata or {})
+        if execution.runtime == "claude_managed_agents":
+            approved_knowledge = retrieve_runtime_knowledge(
+                db, org_id=execution.org_id, workspace_id=execution.workspace_id,
+                data_class=execution.data_class,
+            )
+            if approved_knowledge:
+                runtime_metadata["approved_knowledge"] = approved_knowledge
+
         request = ExecutionRequest(
             org_id=execution.org_id, workspace_id=execution.workspace_id,
             task_id=execution.task_id, agent_id=execution.agent_id,
@@ -350,7 +360,7 @@ def process_one_execution(
             external_run_id=prior_attempt.external_run_id if prior_attempt else None,
             attempt_number=attempt_number,
             persist_external_run_id=persist_provider_run,
-            request_metadata=execution.request_metadata or {},
+            request_metadata=runtime_metadata,
             lease_check=check_worker_lease,
         )
         if execution.runtime == "claude_managed_agents":

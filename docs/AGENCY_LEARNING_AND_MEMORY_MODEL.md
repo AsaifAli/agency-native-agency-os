@@ -153,3 +153,8 @@ Do not report these as live until code, migrations, authorization tests, lifecyc
 - A skill proposal cannot publish itself; failed evaluations block promotion.
 - Founder can inspect, approve, reject, supersede and roll back shared learning.
 - Routine approved memory capture is low-friction; protected policy/permission changes remain gated.
+
+
+## Managed Agents memory context
+
+The initial runtime memory path uses the Agency OS `KnowledgeItem` store, not Anthropic provider memory or Dreams. Before a Managed Agents task starts, the worker retrieves only the latest approved, effective, unexpired, workspace-wide (`client_id IS NULL`) knowledge items classified `public`, then applies the Data Protection Gateway and strict item/character bounds. Internal, confidential, restricted, client-specific and cross-workspace knowledge is excluded. The context is assembled in memory for the provider request and is not written back into execution metadata. This is bounded curated retrieval, not semantic RAG; embedding/vector retrieval remains a separate milestone.
