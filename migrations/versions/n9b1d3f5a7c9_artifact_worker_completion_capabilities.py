@@ -165,23 +165,6 @@ def upgrade() -> None:
                     USING ERRCODE = '40001';
             END IF;
 
-            UPDATE public.outbox_events
-               SET status = 'published',
-                   published_at = clock_timestamp(),
-                   claimed_by = NULL,
-                   lease_expires_at = NULL,
-                   last_error = NULL
-             WHERE id = delivery.id
-               AND status = 'processing'
-               AND claimed_by = active_worker_id
-               AND attempts = p_attempt
-               AND lease_expires_at > clock_timestamp();
-
-            IF NOT FOUND THEN
-                RAISE EXCEPTION 'artifact deletion completion lost its outbox lease'
-                    USING ERRCODE = '40001';
-            END IF;
-
             RETURN true;
         END
         $function$
@@ -310,6 +293,23 @@ def upgrade() -> None:
 
             IF NOT FOUND THEN
                 RAISE EXCEPTION 'artifact deletion completion lost its version fence'
+                    USING ERRCODE = '40001';
+            END IF;
+
+            UPDATE public.outbox_events
+               SET status = 'published',
+                   published_at = clock_timestamp(),
+                   claimed_by = NULL,
+                   lease_expires_at = NULL,
+                   last_error = NULL
+             WHERE id = delivery.id
+               AND status = 'processing'
+               AND claimed_by = active_worker_id
+               AND attempts = p_attempt
+               AND lease_expires_at > clock_timestamp();
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'artifact deletion completion lost its outbox lease'
                     USING ERRCODE = '40001';
             END IF;
 
