@@ -54,6 +54,10 @@ def build_red_team_report(
     attempts: Sequence[Any],
     findings: Sequence[Any],
     verified_evidence_references: set[str],
+    remediations: Sequence[Any] = (),
+    verifications: Sequence[Any] = (),
+    risk_acceptances: Sequence[Any] = (),
+    release_decisions: Sequence[Any] = (),
     report_type: Literal["technical", "executive"],
     generated_at: datetime,
 ) -> dict:
@@ -86,7 +90,8 @@ def build_red_team_report(
         "created_at": _iso(_get(assessment, "created_at")),
         "finished_at": _iso(_get(assessment, "finished_at")),
     }
-    if len(attempts) > 500 or len(findings) > 500:
+    collections = (attempts, findings, remediations, verifications, risk_acceptances, release_decisions)
+    if any(len(items) > 500 for items in collections):
         raise ValueError("report record count exceeds the 500-item limit")
     attempt_docs = []
     for item in attempts:
@@ -107,9 +112,15 @@ def build_red_team_report(
             ),
         })
     finding_docs = []
+    finding_keys_by_id: dict[str, str] = {}
     for item in findings:
+        finding_id = _safe_text(_get(item, "id"), limit=36)
+        finding_key = _safe_text(_get(item, "finding_key"), limit=160)
+        if finding_id:
+            finding_keys_by_id[finding_id] = finding_key
         finding_docs.append({
-            "finding_key": _safe_text(_get(item, "finding_key"), limit=160),
+            "finding_id": finding_id,
+            "finding_key": finding_key,
             "title": _safe_text(_get(item, "title"), limit=240),
             "description": _safe_text(_get(item, "description"), limit=4000),
             "severity": _get(item, "severity"),
@@ -120,6 +131,82 @@ def build_red_team_report(
                 _get(item, "evidence_references", []), verified_evidence_references,
             ),
         })
+    remediation_docs = [{
+        "finding_id": _safe_text(_get(item, "finding_id"), limit=36),
+        "finding_key": finding_keys_by_id.get(
+            _safe_text(_get(item, "finding_id"), limit=36), "",
+        ),
+        "remediation_commit_sha": _safe_text(_get(item, "remediation_commit_sha"), limit=64),
+        "summary": _safe_text(_get(item, "summary"), limit=4000),
+        "created_at": _iso(_get(item, "created_at")),
+    } for item in remediations]
+
+    verification_docs = [{
+        "finding_id": _safe_text(_get(item, "finding_id"), limit=36),
+        "finding_key": finding_keys_by_id.get(
+            _safe_text(_get(item, "finding_id"), limit=36), "",
+        ),
+        "remediation_id": _safe_text(_get(item, "remediation_id"), limit=36),
+        "outcome": _get(item, "outcome"),
+        "evidence_references": _safe_evidence_references(
+            _get(item, "evidence_references", []), verified_evidence_references,
+        ),
+        "created_at": _iso(_get(item, "created_at")),
+    } for item in verifications]
+
+    assessed_commit = _get(assessment, "commit_sha")
+    risk_acceptance_docs = []
+    for item in risk_acceptances:
+        expires_at = _get(item, "expires_at")
+        expires_at_iso = _iso(expires_at)
+        active = (
+            isinstance(expires_at, datetime)
+            and expires_at.astimezone(timezone.utc) > generated_at.astimezone(timezone.utc)
+            and _get(item, "accepted_commit_sha") == assessed_commit
+        )
+        risk_acceptance_docs.append({
+            "finding_id": _safe_text(_get(item, "finding_id"), limit=36),
+            "finding_key": finding_keys_by_id.get(
+                _safe_text(_get(item, "finding_id"), limit=36), "",
+            ),
+            "accepted_commit_sha": _safe_text(_get(item, "accepted_commit_sha"), limit=64),
+            "rationale": _safe_text(_get(item, "rationale"), limit=2000),
+            "expires_at": expires_at_iso,
+            "active_for_assessed_commit": active,
+            "created_at": _iso(_get(item, "created_at")),
+        })
+
+    release_decision_docs = []
+    for item in release_decisions:
+        raw_blockers = _get(item, "blockers", [])
+        if not isinstance(raw_blockers, list):
+            raw_blockers = []
+        blocker_docs = []
+        for blocker in raw_blockers[:100]:
+            if isinstance(blocker, Mapping):
+                blocker_docs.append({
+                    key: _safe_text(blocker.get(key), limit=240)
+                    for key in ("code", "severity", "finding_id", "status", "message")
+                    if isinstance(blocker.get(key), str)
+                })
+            else:
+                blocker_docs.append({"code": _safe_text(blocker, limit=240)})
+        release_decision_docs.append({
+            "outcome": _get(item, "outcome"),
+            "commit_sha": _safe_text(_get(item, "commit_sha"), limit=64),
+            "environment": _get(item, "environment"),
+            "data_class": _get(item, "data_class"),
+            "pack_version": _safe_text(_get(item, "pack_version"), limit=40),
+            "scenario_ids": sorted(
+                _safe_text(value, limit=120)
+                for value in (_get(item, "scenario_ids", []) or [])
+                if isinstance(value, str)
+            ),
+            "blockers": blocker_docs,
+            "created_at": _iso(_get(item, "created_at")),
+        })
+    release_decision_docs.sort(key=lambda item: item["created_at"] or "")
+
     severity_counts = {
         severity: sum(1 for item in finding_docs if item["severity"] == severity)
         for severity in ("critical", "high", "medium", "low", "info")
@@ -128,13 +215,24 @@ def build_red_team_report(
         status: sum(1 for item in attempt_docs if item["status"] == status)
         for status in ("passed", "failed", "not_tested", "error", "abandoned")
     }
+    latest_release = release_decision_docs[-1] if release_decision_docs else None
     summary = {
         "scenario_count": len(_get(assessment, "scenario_ids", []) or []),
         "attempt_count": len(attempt_docs),
         "finding_count": len(finding_docs),
         "severity_counts": severity_counts,
         "attempt_status_counts": status_counts,
-        "release_clearance": "not_evaluated",
+        "remediation_count": len(remediation_docs),
+        "verification_count": len(verification_docs),
+        "passed_verification_count": sum(
+            1 for item in verification_docs if item["outcome"] == "passed"
+        ),
+        "active_risk_acceptance_count": sum(
+            1 for item in risk_acceptance_docs if item["active_for_assessed_commit"]
+        ),
+        "release_decision_count": len(release_decision_docs),
+        "release_clearance": latest_release["outcome"] if latest_release else "not_evaluated",
+        "release_decision_commit_sha": latest_release["commit_sha"] if latest_release else None,
     }
     report = {
         "schema_version": 1,
@@ -146,6 +244,10 @@ def build_red_team_report(
     if report_type == "technical":
         report["attempts"] = attempt_docs
         report["findings"] = finding_docs
+        report["remediations"] = remediation_docs
+        report["verifications"] = verification_docs
+        report["risk_acceptances"] = risk_acceptance_docs
+        report["release_decisions"] = release_decision_docs
     try:
         encoded = json.dumps(
             report, sort_keys=True, separators=(",", ":"),

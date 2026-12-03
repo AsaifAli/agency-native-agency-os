@@ -1337,8 +1337,94 @@ def get_red_team_assessment_report(
     ).limit(501).all()
     if len(attempts) > 500 or len(findings) > 500:
         raise HTTPException(413, "Assessment exceeds the report record limit")
+    remediations = db.query(RedTeamFindingRemediation).join(
+        RedTeamFinding,
+        RedTeamFinding.id == RedTeamFindingRemediation.finding_id,
+    ).filter(
+        RedTeamFinding.org_id == org_id,
+        RedTeamFinding.workspace_id == workspace_id,
+        RedTeamFinding.assessment_id == assessment_id,
+        RedTeamFindingRemediation.org_id == org_id,
+        RedTeamFindingRemediation.workspace_id == workspace_id,
+    ).order_by(
+        RedTeamFindingRemediation.created_at.asc(),
+        RedTeamFindingRemediation.id.asc(),
+    ).limit(501).all()
+    verifications = db.query(RedTeamFindingVerification).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamFindingVerification.created_at.asc(),
+        RedTeamFindingVerification.id.asc(),
+    ).limit(501).all()
+    risk_acceptances = db.query(RedTeamFindingRiskAcceptance).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamFindingRiskAcceptance.created_at.asc(),
+        RedTeamFindingRiskAcceptance.id.asc(),
+    ).limit(501).all()
+    release_decisions = db.query(RedTeamReleaseDecision).filter_by(
+        org_id=org_id, workspace_id=workspace_id, assessment_id=assessment_id,
+    ).order_by(
+        RedTeamReleaseDecision.created_at.asc(),
+        RedTeamReleaseDecision.id.asc(),
+    ).limit(501).all()
+    if any(len(items) > 500 for items in (
+        remediations, verifications, risk_acceptances, release_decisions,
+    )):
+        raise HTTPException(413, "Assessment history exceeds the report record limit")
+
     now = datetime.now(timezone.utc)
-    verified_evidence = {
+    verified_evidence_rows = db.query(RedTeamEvidenceObject.reference).filter(
+        RedTeamEvidenceObject.org_id == org_id,
+        RedTeamEvidenceObject.workspace_id == workspace_id,
+        RedTeamEvidenceObject.assessment_id == assessment_id,
+        RedTeamEvidenceObject.status == "verified",
+        or_(
+            RedTeamEvidenceObject.retention_until.is_(None),
+            RedTeamEvidenceObject.retention_until > now,
+            RedTeamEvidenceObject.legal_hold.is_(True),
+        ),
+    ).limit(5001).all()
+    if len(verified_evidence_rows) > 5000:
+        raise HTTPException(413, "Assessment evidence index exceeds the report reference limit")
+    verified_evidence = {row[0] for row in verified_evidence_rows}
+    document = build_red_team_report(
+        assessment=assessment,
+        attempts=attempts,
+        findings=findings,
+        verified_evidence_references=verified_evidence,
+        remediations=remediations,
+        verifications=verifications,
+        risk_acceptances=risk_acceptances,
+        release_decisions=release_decisions,
+        report_type=report_type,
+        generated_at=now,
+    )
+    try:
+        signed = sign_red_team_report(
+            document,
+            key_id=settings.red_team_report_signing_key_id,
+            private_key_b64=settings.red_team_report_signing_private_key_b64,
+        )
+    except (TypeError, ValueError):
+        raise HTTPException(503, "Red Team report signing configuration is invalid") from None
+
+    record_event(
+        db, org_id, principal.user.id, "red_team.report.generated",
+        "red_team_assessment", assessment.id, workspace_id,
+        {
+            "report_type": report_type,
+            "report_sha256": signed["sha256"],
+            "signing_key_id": signed["key_id"],
+            "schema_version": document["schema_version"],
+        },
+    )
+    db.commit()
+    return signed
+
+
+@router.post(
+    "/assessments/{assessment_id}/findings/{finding_id}/qa-issue",
         row[0] for row in db.query(RedTeamEvidenceObject.reference).filter(
             RedTeamEvidenceObject.org_id == org_id,
             RedTeamEvidenceObject.workspace_id == workspace_id,
