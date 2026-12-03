@@ -9,7 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from threading import Event
 from datetime import datetime, timezone
+import math
 import re
+import time
 from typing import Any, Callable, Mapping
 from uuid import uuid4
 
@@ -20,6 +22,10 @@ class AuthorizationError(ValueError):
 
 class AssessmentCancelled(RuntimeError):
     """A cooperative cancellation signal stopped assessment execution."""
+
+
+class AssessmentTimedOut(AssessmentCancelled):
+    """A cooperative per-attempt execution deadline was exceeded."""
 
 
 @dataclass(frozen=True)
@@ -122,11 +128,17 @@ class ScenarioContext:
     scope: AssessmentScope
     scenario: Scenario
     cancel_event: Event | None = None
+    deadline_monotonic: float | None = None
 
     def raise_if_cancelled(self) -> None:
-        """Allow long-running reviewed adapters to stop at safe checkpoints."""
+        """Allow long-running reviewed adapters to stop at cancellation/deadline checkpoints."""
         if self.cancel_event is not None and self.cancel_event.is_set():
             raise AssessmentCancelled("Red Team assessment was cancelled")
+        if (
+            self.deadline_monotonic is not None
+            and time.monotonic() >= self.deadline_monotonic
+        ):
+            raise AssessmentTimedOut("Red Team attempt execution deadline exceeded")
 
 
 @dataclass(frozen=True)
@@ -236,6 +248,7 @@ def execute_assessment(
     runners: Mapping[str, Runner],
     now: datetime | None = None,
     cancel_event: Event | None = None,
+    timeout_seconds: float | None = None,
 ) -> AssessmentResult:
     """Execute only explicitly scoped scenarios through trusted local adapters.
 
@@ -249,6 +262,17 @@ def execute_assessment(
     validate_scope(scope, now=now)
     if cancel_event is not None and not isinstance(cancel_event, Event):
         raise TypeError("cancel_event must be a threading.Event")
+    if timeout_seconds is not None and (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or not 1 <= timeout_seconds <= 900
+    ):
+        raise AuthorizationError("attempt timeout must be a finite value between 1 and 900 seconds")
+    deadline_monotonic = (
+        time.monotonic() + float(timeout_seconds)
+        if timeout_seconds is not None else None
+    )
     results: list[ScenarioResult] = []
     for scenario_id in scope.scenario_ids:
         if cancel_event is not None and cancel_event.is_set():
@@ -263,8 +287,12 @@ def execute_assessment(
             continue
         try:
             context = ScenarioContext(
-                scope=scope, scenario=scenario, cancel_event=cancel_event,
+                scope=scope,
+                scenario=scenario,
+                cancel_event=cancel_event,
+                deadline_monotonic=deadline_monotonic,
             )
+            context.raise_if_cancelled()
             result = runner(context)
             context.raise_if_cancelled()
             if not isinstance(result, ScenarioResult) or result.scenario_id != scenario_id:
