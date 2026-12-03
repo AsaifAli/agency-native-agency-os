@@ -1983,7 +1983,15 @@ class ManagedAgentsRuntime(AgentRuntime):
                         try:
                             result = self._extract_result(events, session_id, session.get("usage"))
                             if request.provider_multiagent is not None:
-                                self._archive_completed_child_threads(client, session_id)
+                                try:
+                                    self._archive_completed_child_threads(client, session_id)
+                                except RuntimeManualReviewRequired:
+                                    raise
+                                except RuntimeExecutionError as exc:
+                                    raise RuntimeManualReviewRequired(
+                                        "The parent task completed, but provider child-thread cleanup needs manual reconciliation.",
+                                        usage=result.usage,
+                                    ) from exc
                         finally:
                             cleanup_mcp("MCP_SESSION_COMPLETED")
                         return result
