@@ -12,32 +12,6 @@ def upgrade() -> None:
         return
 
     op.execute("""
-        ALTER TABLE public.red_team_evidence_objects
-        ADD COLUMN reconcile_lease_owner varchar(160),
-        ADD COLUMN reconcile_lease_expires_at timestamptz,
-        ADD COLUMN reconcile_attempts integer NOT NULL DEFAULT 0
-    """)
-    op.execute("""
-        ALTER TABLE public.red_team_evidence_objects
-        DROP CONSTRAINT ck_red_team_evidence_status
-    """)
-    op.execute("""
-        ALTER TABLE public.red_team_evidence_objects
-        ADD CONSTRAINT ck_red_team_evidence_status
-        CHECK (status IN ('verified','unverified','missing','delete_pending','deleted','orphaned','reconciling'))
-    """)
-    op.execute("""
-        ALTER TABLE public.red_team_evidence_objects
-        ADD CONSTRAINT ck_red_team_evidence_reconcile_attempts
-        CHECK (reconcile_attempts >= 0)
-    """)
-    op.execute("""
-        CREATE INDEX ix_red_team_evidence_reconcile_lease
-        ON public.red_team_evidence_objects
-            (org_id, workspace_id, status, reconcile_lease_expires_at)
-    """)
-
-    op.execute("""
         CREATE OR REPLACE FUNCTION agency_os_private.list_red_team_evidence_reconciliation(
             p_limit integer
         )
@@ -60,7 +34,7 @@ def upgrade() -> None:
                     USING ERRCODE = '22023';
             END IF;
 
-            SELECT ctx.org_id, ctx.workspace_id, ctx.worker_id
+            SELECT ctx.org_id, ctx.workspace_id
             INTO active_scope
             FROM agency_os_private.worker_workspace_transaction_context AS ctx
             JOIN agency_os_private.worker_workspace_capabilities AS cap
@@ -83,44 +57,19 @@ def upgrade() -> None:
             END IF;
 
             RETURN QUERY
-            WITH candidates AS (
-                SELECT evidence.id
-                FROM public.red_team_evidence_objects AS evidence
-                WHERE evidence.org_id = active_scope.org_id
-                  AND evidence.workspace_id = active_scope.workspace_id
-                  AND (
-                      evidence.status IN ('verified','missing','unverified')
-                      OR (
-                          evidence.status = 'reconciling'
-                          AND (
-                              evidence.reconcile_lease_expires_at IS NULL
-                              OR evidence.reconcile_lease_expires_at <= clock_timestamp()
-                          )
-                      )
-                  )
-                ORDER BY evidence.last_reconciled_at NULLS FIRST,
-                         evidence.created_at, evidence.id
-                LIMIT p_limit
-                FOR UPDATE SKIP LOCKED
-            ),
-            claimed AS (
-                UPDATE public.red_team_evidence_objects AS evidence
-                SET status = 'reconciling',
-                    reconcile_lease_owner = active_scope.worker_id,
-                    reconcile_lease_expires_at = clock_timestamp() + interval '5 minutes',
-                    reconcile_attempts = evidence.reconcile_attempts + 1,
-                    updated_at = clock_timestamp()
-                FROM candidates
-                WHERE evidence.id = candidates.id
-                RETURNING evidence.*
-            )
             SELECT evidence.id::text, evidence.org_id::text,
                    evidence.workspace_id::text, evidence.assessment_id::text,
                    evidence.attempt_id::text, evidence.scenario_id::text,
                    evidence.data_class::text, evidence.scope_sha256::text,
                    evidence.artifact_id::text, evidence.object_version_token::text,
                    evidence.sha256::text, evidence.byte_size, evidence.reference::text
-            FROM claimed AS evidence;
+            FROM public.red_team_evidence_objects AS evidence
+            WHERE evidence.org_id = active_scope.org_id
+              AND evidence.workspace_id = active_scope.workspace_id
+              AND evidence.status IN ('verified','missing','unverified')
+            ORDER BY evidence.last_reconciled_at NULLS FIRST,
+                     evidence.created_at, evidence.id
+            LIMIT p_limit;
         END
         $function$
     """)
@@ -156,7 +105,7 @@ def upgrade() -> None:
                     USING ERRCODE = '22023';
             END IF;
 
-            SELECT ctx.org_id, ctx.workspace_id, ctx.worker_id
+            SELECT ctx.org_id, ctx.workspace_id
             INTO active_scope
             FROM agency_os_private.worker_workspace_transaction_context AS ctx
             JOIN agency_os_private.worker_workspace_capabilities AS cap
@@ -186,16 +135,12 @@ def upgrade() -> None:
                     WHEN p_status = 'verified' THEN clock_timestamp()
                     ELSE evidence.last_verified_at
                 END,
-                reconcile_lease_owner = NULL,
-                reconcile_lease_expires_at = NULL,
                 updated_at = clock_timestamp()
             WHERE evidence.id = p_evidence_id
               AND evidence.org_id = active_scope.org_id
               AND evidence.workspace_id = active_scope.workspace_id
               AND evidence.reference = p_reference
-              AND evidence.status = 'reconciling'
-              AND evidence.reconcile_lease_owner = active_scope.worker_id
-              AND evidence.reconcile_lease_expires_at > clock_timestamp()
+              AND evidence.status IN ('verified','missing','unverified')
             RETURNING evidence.id, evidence.org_id, evidence.workspace_id,
                       evidence.assessment_id, evidence.attempt_id
             INTO changed_row;
