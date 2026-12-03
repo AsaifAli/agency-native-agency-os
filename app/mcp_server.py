@@ -394,7 +394,6 @@ def _mcp_skill_snapshot(name: str) -> tuple[dict[str, Any], dict[str, bytes]]:
     if frontmatter_end < 0:
         raise ValueError("Reviewed skill frontmatter is invalid")
     frontmatter = yaml.safe_load(content[4:frontmatter_end])
-    frontmatter = yaml.safe_load(frontmatter_match.group("header"))
     if not isinstance(frontmatter, dict):
         raise ValueError("Reviewed skill frontmatter is invalid")
     if frontmatter.get("name") != name or frontmatter.get("description") != reviewed["description"]:
