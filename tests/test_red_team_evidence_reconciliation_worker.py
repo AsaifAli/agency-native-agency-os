@@ -313,6 +313,8 @@ def test_inventory_scanner_resumes_provider_page_from_durable_workspace_cursor()
         db.calls.append((str(statement), parameters or {}))
         or (
             _Rows([{
+                "org_id": "00000000-0000-0000-0000-000000000001",
+                "workspace_id": "00000000-0000-0000-0000-000000000002",
                 "key_marker": "private/red-team/org/workspace/first",
                 "version_marker": "opaque-version-marker",
                 "offset_value": 0,
