@@ -411,7 +411,7 @@ class RedTeamEvidenceObject(Base):
             name="ck_red_team_evidence_version_token_length",
         ),
         CheckConstraint("length(sha256) = 64", name="ck_red_team_evidence_sha256_length"),
-        CheckConstraint("byte_size > 0", name="ck_red_team_evidence_byte_size_positive"),
+        CheckConstraint("byte_size BETWEEN 1 AND 65536", name="ck_red_team_evidence_byte_size"),
         CheckConstraint(
             "retention_until IS NULL OR retention_until > created_at",
             name="ck_red_team_evidence_retention_after_creation",
