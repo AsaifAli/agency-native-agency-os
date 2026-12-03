@@ -255,3 +255,52 @@ def test_checkpoint_login_cannot_claim_under_another_authenticated_instance_iden
                 """))
     finally:
         engine.dispose()
+
+
+def test_legacy_shared_checkpoint_role_cannot_claim_even_if_login_is_enabled():
+    import secrets
+
+    from sqlalchemy import create_engine, text
+
+    admin_url = os.getenv("AGENCY_OS_TEST_DATABASE_URL")
+    assert admin_url, "This proof requires the disposable CI PostgreSQL admin URL"
+    parsed_admin = make_url(admin_url)
+    assert parsed_admin.get_backend_name() == "postgresql"
+    assert parsed_admin.database == "agency_os_worker_test", (
+        "Safety check: legacy-role mutation is allowed only in the disposable CI database"
+    )
+
+    password = secrets.token_urlsafe(24)
+    admin_engine = create_engine(admin_url, pool_pre_ping=True)
+    legacy_engine = None
+    try:
+        with admin_engine.begin() as connection:
+            statement = connection.execute(
+                text("SELECT format('ALTER ROLE agency_os_checkpoint_worker LOGIN PASSWORD %L', :password)"),
+                {"password": password},
+            ).scalar_one()
+            connection.exec_driver_sql(statement)
+
+        legacy_url = parsed_admin.set(
+            username="agency_os_checkpoint_worker",
+            password=password,
+        )
+        legacy_engine = create_engine(legacy_url, pool_pre_ping=True)
+        with legacy_engine.begin() as connection:
+            with pytest.raises(DBAPIError):
+                connection.execute(text("""
+                    SELECT *
+                      FROM agency_os_checkpoint.claim_audit_checkpoint(
+                          'agency_os_checkpoint_worker',
+                          decode(repeat('00', 32), 'hex'),
+                          30
+                      )
+                """))
+    finally:
+        if legacy_engine is not None:
+            legacy_engine.dispose()
+        with admin_engine.begin() as connection:
+            connection.exec_driver_sql(
+                "ALTER ROLE agency_os_checkpoint_worker NOLOGIN PASSWORD NULL"
+            )
+        admin_engine.dispose()
