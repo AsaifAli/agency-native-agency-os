@@ -465,6 +465,12 @@ class RedTeamEvidenceOrphanCandidate(Base):
             name="uq_red_team_evidence_orphan_exact_version",
         ),
         ForeignKeyConstraint(
+            ["org_id", "workspace_id"],
+            ["workspaces.org_id", "workspaces.id"],
+            ondelete="RESTRICT",
+            name="fk_red_team_evidence_orphan_workspace_scope",
+        ),
+        ForeignKeyConstraint(
             ["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
             ondelete="CASCADE", name="fk_red_team_evidence_orphan_workspace_scope",
         ),
