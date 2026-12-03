@@ -241,7 +241,10 @@ def process_one_red_team_attempt(
         try:
             execution_started_at = datetime.now(timezone.utc)
             assessment_result = execute_assessment(
-                scope, runners=trusted_runners, cancel_event=cancel_event,
+                scope,
+                runners=trusted_runners,
+                cancel_event=cancel_event,
+                timeout_seconds=settings.red_team_attempt_timeout_seconds,
             )
             heartbeat.raise_if_failed()
             _raise_if_cancelled(cancel_event)
