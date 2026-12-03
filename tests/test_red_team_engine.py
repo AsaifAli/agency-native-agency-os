@@ -161,7 +161,7 @@ def test_assessment_deadline_cancels_a_runner_at_its_next_safe_checkpoint(monkey
         )
 
 
-@pytest.mark.parametrize("timeout", [0, -1, True, float("inf"), "10"])
+@pytest.mark.parametrize("timeout", [0, -1, True, float("inf"), float("nan"), 10**1000, "10"])
 def test_assessment_rejects_invalid_execution_deadline(timeout):
     with pytest.raises(AuthorizationError):
         execute_assessment(valid_scope(), runners={}, timeout_seconds=timeout)
