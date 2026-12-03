@@ -1,0 +1,272 @@
+"""End-to-end synthetic Red Team worker acceptance on isolated PostgreSQL roles.
+
+This test exercises the real API-independent persisted assessment records, the
+least-privilege worker login, transaction-scoped workspace lease, database
+attempt claim/completion RPCs, private evidence adapter and evidence index.
+It never registers a production runner or contacts an external target.
+"""
+import os
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from app.action_policy import red_team_assessment_resource_id
+from app.artifact_storage import InMemoryPrivateObjectStorage
+from app.config import settings
+from app.db import scoped_worker_workspace_session_factory, verify_postgres_role
+from app.domain_models import Project
+from app.models import Approval, ApprovalStatus, Organization, User, Workspace
+from app.red_team_engine import list_scenarios
+from app.red_team_evidence import verify_red_team_evidence_reference
+from app.red_team_models import (
+    RedTeamAssessment,
+    RedTeamEvidenceObject,
+    RedTeamFinding,
+    RedTeamScenarioAttempt,
+)
+from app.red_team_synthetic import (
+    SyntheticSecurityTarget,
+    build_synthetic_scenario_runners,
+)
+from app.worker.red_team_processor import process_one_red_team_attempt
+from app.worker_service import claim_worker_maintenance_scope
+
+
+ADMIN_URL = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
+WORKER_URL = os.getenv("AGENCY_OS_TEST_RLS_WORKER_DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not (ADMIN_URL and WORKER_URL),
+    reason="Set admin and worker PostgreSQL URLs for live Red Team worker acceptance",
+)
+
+
+def test_postgres_worker_executes_persisted_synthetic_assessment_end_to_end(monkeypatch):
+    admin_url = make_url(ADMIN_URL)
+    worker_url = make_url(WORKER_URL)
+    assert admin_url.get_backend_name() == "postgresql"
+    assert worker_url.get_backend_name() == "postgresql"
+    assert admin_url.database == "agency_os_worker_test"
+    assert worker_url.database == "agency_os_worker_test"
+
+    admin_engine = create_engine(ADMIN_URL, pool_pre_ping=True)
+    worker_engine = create_engine(
+        WORKER_URL, pool_size=1, max_overflow=0, pool_pre_ping=True,
+    )
+    Admin = sessionmaker(bind=admin_engine, autoflush=False, expire_on_commit=False)
+    Worker = sessionmaker(bind=worker_engine, autoflush=False, expire_on_commit=False)
+    verify_postgres_role(
+        worker_engine, expected_bypassrls=False, require_rls=True,
+        expected_role="agency_os_worker",
+    )
+
+    now = datetime.now(timezone.utc)
+    suffix = uuid4().hex
+    worker_id = f"red-team-acceptance-{suffix[:20]}"
+    user = User(
+        email=f"red-team-acceptance-{suffix}@test.local",
+        display_name="Synthetic Red Team Acceptance",
+    )
+    org = Organization(name=f"Synthetic Red Team Acceptance {suffix}")
+    scenarios = list_scenarios()
+    scenario_ids = sorted(item.id for item in scenarios)
+    target_asset_ref = "asset:synthetic-postgres-acceptance"
+    commit_sha = "c" * 40
+    pack_version = "red-team-v1"
+
+    with Admin() as db:
+        db.add_all([user, org])
+        db.flush()
+        workspace = Workspace(
+            id=str(uuid4()), org_id=org.id,
+            name=f"Synthetic acceptance {suffix}", created_by=user.id,
+        )
+        db.add(workspace)
+        db.flush()
+        project = Project(
+            org_id=org.id, workspace_id=workspace.id,
+            name="Synthetic Red Team acceptance target",
+            owner_user_id=user.id,
+        )
+        db.add(project)
+        db.flush()
+
+        request_payload = {
+            "workspace_id": workspace.id,
+            "project_id": project.id,
+            "target_asset_ref": target_asset_ref,
+            "commit_sha": commit_sha,
+            "environment": "staging",
+            "data_class": "synthetic",
+            "pack_version": pack_version,
+            "scenario_ids": scenario_ids,
+        }
+        approval = Approval(
+            org_id=org.id,
+            workspace_id=workspace.id,
+            action_type="security.assessment.execute",
+            idempotency_key=f"red-team-acceptance-{suffix}",
+            request_payload=request_payload,
+            resource_id=red_team_assessment_resource_id(
+                workspace_id=workspace.id,
+                project_id=project.id,
+                target_asset_ref=target_asset_ref,
+                commit_sha=commit_sha,
+                pack_version=pack_version,
+                scenario_ids=scenario_ids,
+            ),
+            status=ApprovalStatus.approved,
+            requested_by=user.id,
+            decided_by=user.id,
+            decided_at=now - timedelta(minutes=1),
+            consumed_at=now - timedelta(seconds=30),
+            consumed_by=user.id,
+        )
+        db.add(approval)
+        db.flush()
+
+        assessment = RedTeamAssessment(
+            org_id=org.id,
+            workspace_id=workspace.id,
+            project_id=project.id,
+            approval_id=approval.id,
+            authorization_ref=approval.id,
+            authorized_by_user_id=user.id,
+            target_asset_ref=target_asset_ref,
+            commit_sha=commit_sha,
+            environment="staging",
+            data_class="synthetic",
+            pack_version=pack_version,
+            scenario_ids=scenario_ids,
+            status="queued",
+            expires_at=now + timedelta(minutes=20),
+            created_by_user_id=user.id,
+        )
+        db.add(assessment)
+        db.flush()
+        db.add_all([
+            RedTeamScenarioAttempt(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                assessment_id=assessment.id,
+                scenario_id=scenario_id,
+                attempt_number=1,
+                status="queued",
+            )
+            for scenario_id in scenario_ids
+        ])
+        db.commit()
+        assessment_id = assessment.id
+        workspace_id = workspace.id
+        org_id = org.id
+        project_id = project.id
+
+        ordered_workspace_ids = [
+            row[0] for row in db.query(Workspace.id).order_by(Workspace.id).all()
+        ]
+        target_index = ordered_workspace_ids.index(workspace_id)
+        after_workspace_id = (
+            ordered_workspace_ids[target_index - 1] if target_index else None
+        )
+
+    # Keep the runner registry explicitly injected and synthetic. The normal
+    # production registry remains empty and no live scanner is enabled.
+    monkeypatch.setattr(settings, "red_team_runner_id", "")
+    monkeypatch.setattr(settings, "red_team_runner_key_id", "")
+    monkeypatch.setattr(settings, "red_team_runner_private_key_b64", None)
+
+    capability = None
+    scoped_factory = None
+    storage = InMemoryPrivateObjectStorage()
+    runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
+    try:
+        with Worker() as claim_db:
+            capability = claim_worker_maintenance_scope(
+                claim_db,
+                worker_id=worker_id,
+                after_workspace_id=after_workspace_id,
+                lease_seconds=180,
+            )
+            claim_db.commit()
+        assert capability is not None
+        assert capability.org_id == org_id
+        assert capability.workspace_id == workspace_id
+        scoped_factory = scoped_worker_workspace_session_factory(
+            capability, Worker,
+        )
+
+        for _ in scenarios:
+            assert process_one_red_team_attempt(
+                session_factory=scoped_factory,
+                worker_id=worker_id,
+                lease_seconds=120,
+                scenario_runners=runners,
+                evidence_storage=storage,
+            ) is True
+
+        assert process_one_red_team_attempt(
+            session_factory=scoped_factory,
+            worker_id=worker_id,
+            lease_seconds=120,
+            scenario_runners=runners,
+            evidence_storage=storage,
+        ) is False
+
+        with Admin() as db:
+            persisted_assessment = db.query(RedTeamAssessment).filter_by(
+                id=assessment_id, org_id=org_id, workspace_id=workspace_id,
+            ).one()
+            attempts = db.query(RedTeamScenarioAttempt).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                assessment_id=assessment_id,
+            ).order_by(RedTeamScenarioAttempt.scenario_id).all()
+            findings = db.query(RedTeamFinding).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                assessment_id=assessment_id,
+            ).all()
+            evidence_rows = db.query(RedTeamEvidenceObject).filter_by(
+                org_id=org_id, workspace_id=workspace_id,
+                assessment_id=assessment_id,
+            ).all()
+
+            assert persisted_assessment.project_id == project_id
+            assert persisted_assessment.status == "completed"
+            assert persisted_assessment.finished_at is not None
+            assert [item.scenario_id for item in attempts] == scenario_ids
+            assert all(item.status == "passed" for item in attempts)
+            assert all(item.result == {"outcome": "passed", "passed": True} for item in attempts)
+            assert all(len(item.evidence_references) == 1 for item in attempts)
+            assert findings == []
+            assert len(evidence_rows) == len(scenarios)
+            assert all(item.status == "verified" for item in evidence_rows)
+
+            indexed_by_reference = {item.reference: item for item in evidence_rows}
+            for attempt in attempts:
+                reference = attempt.evidence_references[0]
+                indexed = indexed_by_reference[reference]
+                assert indexed.attempt_id == attempt.id
+                assert indexed.scenario_id == attempt.scenario_id
+                verified = verify_red_team_evidence_reference(
+                    storage,
+                    org_id=org_id,
+                    workspace_id=workspace_id,
+                    assessment_id=assessment_id,
+                    attempt_id=attempt.id,
+                    scenario_id=attempt.scenario_id,
+                    data_class="synthetic",
+                    reference=reference,
+                )
+                assert verified["target_type"] == "synthetic_fixture"
+    finally:
+        if capability is not None and scoped_factory is not None:
+            with scoped_factory() as release_db:
+                released = release_db.execute(text(
+                    "SELECT agency_os_private.release_worker_maintenance_scope()"
+                )).scalar_one()
+                release_db.commit()
+            assert released is True
+        worker_engine.dispose()
+        admin_engine.dispose()
