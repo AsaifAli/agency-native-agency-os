@@ -42,3 +42,22 @@ def test_evidence_index_migration_backfills_canonical_refs_and_installs_completi
     assert "AFTER INSERT OR UPDATE OF evidence_references, status" in migration
     assert "SET row_security = off" in migration
     assert "OWNER TO agency_os_migrator" in migration
+
+
+
+def test_evidence_reconciliation_worker_rpc_is_workspace_capability_scoped():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations" / "versions"
+        / "j2k4m6n8p0q2_red_team_evidence_reconciliation.py"
+    ).read_text()
+    assert "list_red_team_evidence_reconciliation" in migration
+    assert "record_red_team_evidence_reconciliation" in migration
+    assert "worker_has_workspace_context" in migration
+    assert "OWNER TO agency_os_migrator" in migration
+    assert "GRANT EXECUTE" in migration
+    assert "TO agency_os_worker" in migration
+    assert "GRANT SELECT, UPDATE" not in migration
+    assert "GRANT INSERT, UPDATE, DELETE" not in migration
