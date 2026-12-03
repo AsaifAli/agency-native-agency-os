@@ -72,5 +72,5 @@ def test_artifact_outbox_handlers_register_only_with_explicit_private_storage():
         artifact_scanner=None,
     )
 
-    assert handlers["artifact.store.requested"] is handlers["artifact.scan.requested"]
+    assert "artifact.store.requested" not in handlers
     assert handlers["artifact.scan.requested"] is handlers["artifact.delete.requested"]
