@@ -1081,6 +1081,37 @@ def test_provider_spend_policy_rejects_enabled_cap_without_positive_limit():
     assert response.status_code == 422
 
 
+def test_provider_spend_policy_rejects_coercible_or_out_of_range_numeric_inputs():
+    org_id = _grant_test_founder_authority()
+    client = TestClient(app)
+    path = f"/v1/orgs/{org_id}/workspaces/ws-test/provider-spend/policy"
+    headers = {"Authorization": "Bearer dev:owner@test.local"}
+    invalid_payloads = [
+        {
+            "expected_version": True,
+            "enabled": False,
+            "limit_minor": None,
+            "dispatch_enabled": True,
+        },
+        {
+            "expected_version": 0,
+            "enabled": True,
+            "limit_minor": 9_223_372_036_854_775_808,
+            "dispatch_enabled": True,
+        },
+        {
+            "expected_version": 0,
+            "enabled": False,
+            "limit_minor": None,
+            "dispatch_enabled": "false",
+        },
+    ]
+
+    for payload in invalid_payloads:
+        response = client.patch(path, headers=headers, json=payload)
+        assert response.status_code == 422
+
+
 def test_provider_spend_summary_reports_monthly_buckets_and_remaining_cap():
     from datetime import datetime, timezone
     from app.models import ProviderSpendAccount
