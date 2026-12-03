@@ -11,19 +11,9 @@ def upgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         return
 
-    # Retire the former shared login. Existing deployments must provision
-    # their per-process login before enabling the checkpoint process.
-    op.execute("ALTER ROLE agency_os_checkpoint_worker NOLOGIN")
-    op.execute("""
-        DO $connect_grant$
-        BEGIN
-            EXECUTE pg_catalog.format(
-                'GRANT CONNECT ON DATABASE %I TO agency_os_checkpoint_worker',
-                pg_catalog.current_database()
-            );
-        END
-        $connect_grant$
-    """)
+    # Role DDL is intentionally excluded: the schema migrator must never
+    # receive CREATEROLE or ADMIN OPTION. The legacy login is denied by the
+    # new membership/session guard and is disabled by a database administrator.
     op.execute("""
         DO $migration$
         DECLARE
