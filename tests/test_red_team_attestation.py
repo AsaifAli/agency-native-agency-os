@@ -207,3 +207,36 @@ def test_runner_attestation_rejects_boolean_schema_version():
     payload["schema_version"] = True
     with pytest.raises(ValueError, match="schema version"):
         sign_runner_attestation(payload=payload, private_key_b64=private_b64)
+
+
+def test_runner_signing_configuration_requires_complete_matching_trust_material():
+    from app.red_team_attestation import validate_runner_signing_configuration
+
+    private_b64, public_b64 = _key_material()
+    trusted = json.dumps({
+        "key-a": {"runner_id": "runner-a", "public_key_b64": public_b64},
+    })
+    assert validate_runner_signing_configuration(
+        runner_id="", key_id="", private_key_b64=None,
+        trusted_runner_keys_json="{}",
+    ) is False
+    assert validate_runner_signing_configuration(
+        runner_id="runner-a", key_id="key-a", private_key_b64=private_b64,
+        trusted_runner_keys_json=trusted,
+    ) is True
+    with pytest.raises(ValueError, match="incomplete"):
+        validate_runner_signing_configuration(
+            runner_id="runner-a", key_id="", private_key_b64=None,
+            trusted_runner_keys_json=trusted,
+        )
+    with pytest.raises(ValueError, match="not trusted"):
+        validate_runner_signing_configuration(
+            runner_id="runner-b", key_id="key-a", private_key_b64=private_b64,
+            trusted_runner_keys_json=trusted,
+        )
+    other_private_b64, _other_public_b64 = _key_material()
+    with pytest.raises(ValueError, match="does not match"):
+        validate_runner_signing_configuration(
+            runner_id="runner-a", key_id="key-a", private_key_b64=other_private_b64,
+            trusted_runner_keys_json=trusted,
+        )

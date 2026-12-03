@@ -15,7 +15,10 @@ from sqlalchemy.orm import Session
 
 from app.artifact_storage import PrivateObjectStorage
 from app.config import settings
-from app.red_team_attestation import sign_runner_attestation
+from app.red_team_attestation import (
+    sign_runner_attestation,
+    validate_runner_signing_configuration,
+)
 from app.red_team_engine import AssessmentScope, Runner, execute_assessment, get_scenario, list_scenarios
 from app.red_team_evidence import RedTeamEvidenceError, write_red_team_evidence
 from app.red_team_models import RedTeamAssessment
@@ -172,6 +175,13 @@ def process_one_red_team_attempt(
     ):
         return False
 
+    runner_signing_enabled = validate_runner_signing_configuration(
+        runner_id=settings.red_team_runner_id,
+        key_id=settings.red_team_runner_key_id,
+        private_key_b64=settings.red_team_runner_private_key_b64,
+        trusted_runner_keys_json=settings.red_team_trusted_runner_keys_json,
+    )
+
     with session_factory() as db:
         capability = claim_red_team_attempt(
             db, worker_id=worker_id, lease_seconds=lease_seconds,
@@ -250,14 +260,7 @@ def process_one_red_team_attempt(
             heartbeat.stop()
         heartbeat.raise_if_failed()
         execution_finished_at = datetime.now(timezone.utc)
-        signing_values = (
-            settings.red_team_runner_id,
-            settings.red_team_runner_key_id,
-            settings.red_team_runner_private_key_b64,
-        )
-        if any(signing_values) and result["outcome"] in {"passed", "failed"}:
-            if not all(signing_values):
-                raise RuntimeError("Red Team runner signing configuration is incomplete")
+        if runner_signing_enabled and result["outcome"] in {"passed", "failed"}:
             attestation_payload = {
                 "schema_version": 1,
                 "runner_id": settings.red_team_runner_id,

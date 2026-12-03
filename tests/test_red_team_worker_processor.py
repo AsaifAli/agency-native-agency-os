@@ -466,3 +466,22 @@ def test_synthetic_only_runner_rejects_non_synthetic_asset_before_execution(monk
     for scenario_runner in runner_spies.values():
         scenario_runner.assert_not_called()
     complete.assert_not_called()
+
+
+def test_processor_rejects_partial_runner_signing_config_before_claim(monkeypatch):
+    monkeypatch.setattr(
+        red_team_processor, "SCENARIO_RUNNERS", _runner_registry(),
+    )
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_id", "runner-a")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_key_id", "")
+    monkeypatch.setattr(red_team_processor.settings, "red_team_runner_private_key_b64", None)
+    claim = Mock(side_effect=AssertionError("invalid signing config must not claim work"))
+    monkeypatch.setattr(red_team_processor, "claim_red_team_attempt", claim)
+
+    with pytest.raises(ValueError, match="incomplete"):
+        red_team_processor.process_one_red_team_attempt(
+            session_factory=lambda: pytest.fail("invalid signing config must not open a session"),
+            worker_id="worker-1", lease_seconds=120,
+            evidence_storage=InMemoryPrivateObjectStorage(),
+        )
+    claim.assert_not_called()

@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hmac
 import json
 import re
 from datetime import datetime, timezone
 from typing import Mapping
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
@@ -240,3 +242,48 @@ def _utc(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
+
+
+def validate_runner_signing_configuration(
+    *,
+    runner_id: str | None,
+    key_id: str | None,
+    private_key_b64: str | None,
+    trusted_runner_keys_json: str | None,
+) -> bool:
+    """Preflight worker signing material against the API's public trust registry.
+
+    Returns False only when signing is wholly unconfigured (development mode).
+    Partial, malformed, untrusted or mismatched configuration fails before an
+    assessment attempt is claimed or evidence is written.
+    """
+    values = (runner_id, key_id, private_key_b64)
+    configured = tuple(value is not None and value != "" for value in values)
+    if not any(configured):
+        return False
+    if not all(configured):
+        raise ValueError("Red Team runner signing configuration is incomplete")
+    if (
+        not isinstance(runner_id, str) or runner_id != runner_id.strip()
+        or len(runner_id) > 128
+        or not isinstance(key_id, str) or key_id != key_id.strip()
+        or len(key_id) > 64
+    ):
+        raise ValueError("Red Team runner signing identity is invalid")
+
+    trusted = trusted_runner_keys_from_json(trusted_runner_keys_json)
+    entry = trusted.get(key_id)
+    if not isinstance(entry, Mapping) or entry.get("runner_id") != runner_id:
+        raise ValueError("Red Team runner signing identity is not trusted by the API")
+
+    private_key = Ed25519PrivateKey.from_private_bytes(
+        _decode_key(private_key_b64, 32)
+    )
+    derived_public_key = private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    trusted_public_key = _decode_key(entry.get("public_key_b64"), 32)
+    if not hmac.compare_digest(derived_public_key, trusted_public_key):
+        raise ValueError("Red Team runner signing key does not match the trusted public key")
+    return True
