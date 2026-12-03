@@ -264,10 +264,18 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
         cleanup_engine = create_engine(SUPERUSER_URL, pool_pre_ping=True)
         try:
             with cleanup_engine.begin() as db:
-                if event_id is not None:
-                    db.execute(text(
-                        "DELETE FROM public.outbox_events WHERE id = :event_id"
-                    ), {"event_id": event_id})
+                if artifact_id is not None and org_id is not None:
+                    db.execute(text("""
+                        DELETE FROM public.outbox_events
+                        WHERE org_id = :org_id
+                          AND workspace_id = :workspace_id
+                          AND aggregate_type = 'artifact'
+                          AND aggregate_id = :artifact_id
+                    """), {
+                        "org_id": org_id,
+                        "workspace_id": workspace_id,
+                        "artifact_id": artifact_id,
+                    })
                 if artifact_id is not None:
                     db.execute(text(
                         "DELETE FROM public.artifacts WHERE id = :artifact_id"
