@@ -265,3 +265,16 @@ def test_runtime_config_accepts_pinned_provider_agent_version():
     assert validate_runtime_config("claude_managed_agents", {
         "provider_agent_id": "agent_specialist", "provider_agent_version": 3,
     }) == {"provider_agent_id": "agent_specialist", "provider_agent_version": 3}
+
+
+
+def test_custom_skill_version_can_use_provider_numeric_version_string():
+    from app.skills_registry import get_skill
+
+    skill = get_skill("claude-runtime-engineering")
+    config = validate_runtime_config("claude_managed_agents", {"skills": [{
+        "type": "custom", "skill_id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+        "version": "2", "catalog_name": skill["name"],
+        "content_sha256": skill["content_sha256"],
+    }]})
+    assert config["skills"][0]["version"] == "2"

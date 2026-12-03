@@ -128,3 +128,6 @@ For a read-only specialist pilot, set `runtime_config.provider_agent_id` and `pr
 
 
 Skills require the sandbox `read` capability to load their filesystem-based instructions. When a version has Skills, the adapter permits exactly one built-in toolset with the default disabled and only `read` enabled. Bash, write, edit, glob, grep, web tools and MCP are not granted through this Skills toolset. If the session needs native web research, the separate session override adds only the domain-restricted search/fetch tools. This avoids silently granting a full shell merely to use Skills.
+
+
+Provider Skill version identifiers are treated as opaque, pinned strings (for example, numeric version labels or provider-generated IDs). The OS does not assume the provider's identifier format is permanent; it validates only a bounded safe character set and persists the exact returned value.

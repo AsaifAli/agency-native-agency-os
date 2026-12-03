@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import tempfile
 import zipfile
 from datetime import datetime, timezone
@@ -172,7 +173,10 @@ def sync_skill(
     else:
         returned_id = result.get("skill_id", skill_id)
         version_id = result.get("id")
-    if not isinstance(returned_id, str) or not returned_id.startswith("skill_") or not isinstance(version_id, str) or not version_id.startswith("skver_"):
+    if (
+        not isinstance(returned_id, str) or re.fullmatch(r"skill_[A-Za-z0-9_-]{1,60}", returned_id) is None
+        or not isinstance(version_id, str) or re.fullmatch(r"[A-Za-z0-9._-]{1,64}", version_id) is None
+    ):
         entries[skill_name]["status"] = "manual_review"
         _save_mapping(mapping_path, mapping)
         raise SkillSyncError("Provider write succeeded without a reconcilable skill/version ID.")

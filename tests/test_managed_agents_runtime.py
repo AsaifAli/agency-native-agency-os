@@ -2258,7 +2258,7 @@ def test_provider_agent_must_match_exact_versioned_skill_references():
     def handler(req):
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={
-                "id": "agent_test", "archived_at": None, "tools": [], "mcp_servers": [],
+                "id": "agent_test", "archived_at": None, "mcp_servers": [],
                 "skills": [{"type": "custom", "skill_id": skill_ref["skill_id"], "version": skill_ref["version"]}],
                 "tools": [{
                     "type": "agent_toolset_20260401",

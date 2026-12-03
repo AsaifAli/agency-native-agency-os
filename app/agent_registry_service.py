@@ -13,8 +13,8 @@ from app.skills_registry import SkillCatalogError, SkillNotFound, get_skill
 
 _ANTHROPIC_SKILLS = {"docx", "pdf", "pptx", "xlsx"}
 _SKILL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-_CUSTOM_SKILL_ID_RE = re.compile(r"^skill_[A-Za-z0-9]{10,60}$")
-_CUSTOM_SKILL_VERSION_RE = re.compile(r"^skver_[A-Za-z0-9]{10,60}$")
+_CUSTOM_SKILL_ID_RE = re.compile(r"^skill_[A-Za-z0-9_-]{1,60}$")
+_CUSTOM_SKILL_VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _PROVIDER_AGENT_ID_RE = re.compile(r"^agent_[A-Za-z0-9_-]{1,60}$")
 _PROVIDER_AGENT_VERSION_MIN = 1
 _PROVIDER_AGENT_VERSION_MAX = 1_000_000

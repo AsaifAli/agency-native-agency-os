@@ -86,3 +86,16 @@ def test_sync_requires_unique_bounded_skill_selection(tmp_path):
     with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(lambda _: httpx.Response(200))) as client:
         with pytest.raises(SkillSyncError, match="1 and 20"):
             sync_skills(client, tmp_path / "skills.json", ["same", "same"])
+
+
+
+def test_sync_accepts_provider_numeric_skill_version_id(tmp_path):
+    mapping = tmp_path / "skills.json"
+    def handler(_request):
+        return httpx.Response(200, json={
+            "id": "skill_01AbCdEfGhIjKlMnOpQrStUv",
+            "latest_version_id": "2",
+        })
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        result = sync_skill(client, mapping, "claude-runtime-engineering")
+    assert result["version_id"] == "2"
