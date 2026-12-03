@@ -515,7 +515,7 @@ def protect_execution_request(
             original_persist_callback(safe_external_run_id)
 
     def persist_protected_resume_event(resume_token: str, provider_event_id: str) -> None:
-        safe_resume_token = _validate_runtime_identifier(resume_token)
+        safe_resume_token = _validate_runtime_identifier(resume_token, internal_scope_id=True)
         safe_provider_event_id = _validate_runtime_identifier(provider_event_id)
         if original_persist_resume_event is not None:
             original_persist_resume_event(safe_resume_token, safe_provider_event_id)
