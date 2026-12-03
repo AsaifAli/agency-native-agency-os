@@ -570,6 +570,14 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
                 task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
                 idempotency_key=f"worker-capability-{suffix}",
             )
+            expired_execution = create_execution(
+                db, org_id=org.id, workspace_id=workspace_a.id,
+                task_id=task_a.id, agent_id=agent.id, requested_by=user.id,
+                idempotency_key=f"worker-capability-expired-{suffix}",
+            )
+            expired_execution.deadline_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            expired_execution.queued_at = datetime(1900, 1, 1, tzinfo=timezone.utc)
+            expired_execution_id = expired_execution.id
             execution_id = execution.id
             # Exercise the compatibility path for executions created before
             # workforce_member_id was pinned: runtime resolves the member by agent.
@@ -729,6 +737,11 @@ def test_worker_claim_rpc_issues_a_live_workspace_bound_capability(monkeypatch):
             assert claimed_attempt is not None
             assert claimed_attempt.attempt_number == 2
             assert claimed_execution.attempt_count == 2
+            expired_execution = db.get(Execution, expired_execution_id)
+            assert expired_execution.status == ExecutionStatus.queued
+            assert db.query(ExecutionAttempt).filter_by(
+                execution_id=expired_execution_id
+            ).count() == 0
 
         scoped_factory = scoped_worker_capability_session_factory(capability, Worker)
         with scoped_factory() as db:
