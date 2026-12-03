@@ -2438,7 +2438,7 @@ def test_postgres_reconciler_selects_latest_terminal_attempt_for_shared_session(
         runtime = SyntheticUsageRuntime()
         result = reconcile_abandoned_managed_agent_usage(
             Admin, runtime=runtime, limit=1,
-            now=datetime.now(timezone.utc),
+            now=datetime.now(timezone.utc), execution_id=execution_id,
         )
 
         # The shared PostgreSQL test database intentionally retains append-only
