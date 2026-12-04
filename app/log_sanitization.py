@@ -66,12 +66,24 @@ def _redact_extra(value: Any, *, depth: int = 0) -> Any:
 
 
 def _sanitize_record(record: logging.LogRecord) -> logging.LogRecord:
-    try:
-        rendered = record.getMessage()
-    except Exception:
-        rendered = "[REDACTED_UNFORMATTABLE_LOG_MESSAGE]"
-    record.msg = _redact_text(rendered)
-    record.args = ()
+    # Uvicorn's AccessFormatter requires its five structured arguments:
+    # client address, method, path, HTTP version, and status code.
+    # Preserve that structure while sanitizing each value independently.
+    is_uvicorn_access = (
+        record.name == "uvicorn.access"
+        and isinstance(record.args, tuple)
+        and len(record.args) == 5
+    )
+
+    if is_uvicorn_access:
+        record.args = tuple(_redact_extra(value) for value in record.args)
+    else:
+        try:
+            rendered = record.getMessage()
+        except Exception:
+            rendered = "[REDACTED_UNFORMATTABLE_LOG_MESSAGE]"
+        record.msg = _redact_text(rendered)
+        record.args = ()
 
     if record.exc_info:
         try:

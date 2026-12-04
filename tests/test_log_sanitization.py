@@ -81,3 +81,37 @@ def test_generic_secret_token_and_signing_key_fields_are_redacted(caplog):
     assert record.metadata == {"token": "[REDACTED]", "secret": "[REDACTED]"}
     assert "nested-token-fixture" not in repr(record.metadata)
     assert "nested-secret-fixture" not in repr(record.metadata)
+
+
+def test_uvicorn_access_log_preserves_and_redacts_structured_arguments(caplog):
+    from uvicorn.logging import AccessFormatter
+
+    configure_log_redaction()
+    logger = logging.getLogger("uvicorn.access")
+    sensitive_path = "/contact/founder@example.com"
+
+    with caplog.at_level(logging.INFO, logger="uvicorn.access"):
+        logger.info(
+            '%s - "%s %s HTTP/%s" %d',
+            "127.0.0.1",
+            "GET",
+            sensitive_path,
+            "1.1",
+            200,
+        )
+
+    record = caplog.records[-1]
+
+    assert isinstance(record.args, tuple)
+    assert len(record.args) == 5
+    assert record.args[4] == 200
+
+    formatter = AccessFormatter(
+        '%(client_addr)s "%(request_line)s" %(status_code)s',
+        use_colors=False,
+    )
+    formatted = formatter.format(record)
+
+    assert "founder@example.com" not in formatted
+    assert "[REDACTED_EMAIL]" in formatted
+    assert "200" in formatted

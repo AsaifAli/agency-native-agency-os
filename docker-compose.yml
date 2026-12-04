@@ -10,7 +10,7 @@ services:
       POSTGRES_WORKER_PASSWORD: ${POSTGRES_WORKER_PASSWORD:?Set POSTGRES_WORKER_PASSWORD in .env before starting Agency OS}
       POSTGRES_CHECKPOINT_PASSWORD: ${POSTGRES_CHECKPOINT_PASSWORD:?Set POSTGRES_CHECKPOINT_PASSWORD in .env before starting Agency OS}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - agency_os_pg:/var/lib/postgresql/data
       - ./docker/postgres/01-roles.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
@@ -23,7 +23,7 @@ services:
   redis:
     image: redis:7
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   migrate:
     build: .
@@ -58,7 +58,7 @@ services:
       DATABASE_URL: postgresql+psycopg://agency_os_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
       REDIS_URL: redis://redis:6379/0
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
