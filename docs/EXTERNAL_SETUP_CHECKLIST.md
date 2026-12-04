@@ -116,4 +116,18 @@ These are **not** external setup tasks and cannot be closed by entering credenti
 7. Approved email sending after all dispatch and suppression gates pass.
 8. Client data only after security, privacy, recovery and workspace-isolation acceptance.
 
-**Never interpret an unchecked item as implicitly complete. Record the configuration owner, environment, verification evidence and date for each completed item.**
+## 10. Deferred: cloud/VPS deployment and website-to-OS connection
+
+**Decision:** Deployment is paused. The founder plans to choose either a cloud host or a VPS for the Agency OS. No provider, server, endpoint, production credentials or tenant mapping has been selected or provisioned.
+
+- [ ] Choose cloud or VPS hosting; record cost, availability, backup, maintenance and recovery trade-offs.
+- [ ] Design the deployment for the existing Docker Compose architecture: API, worker, PostgreSQL and Redis, with private database/cache networking and restricted ingress/egress.
+- [ ] Provision an always-on HTTPS API endpoint and secure origin access; do not expose the local development API or database directly.
+- [ ] Configure production/staging separation, secret storage, encrypted backups and a tested restore procedure.
+- [ ] Provision the organization/workspace and explicit Founder Authority; do not invent IDs or substitute environment variables for secure bootstrap.
+- [ ] Configure Cloudflare Worker `studio` with the Agency OS intake URL and server-side HMAC credentials only after the API and tenant mapping are ready.
+- [ ] Keep Resend as the website's outbound email notification provider; it is not the API transport/proxy for lead forwarding.
+- [ ] Run synthetic signed-intake, replay, duplicate, failure/retry, audit and outbox end-to-end tests.
+- [ ] Keep `WEBSITE_LEAD_INTAKE_ENABLED=false` until all end-to-end checks pass and the founder explicitly approves activation.
+
+**Do not treat this deferred section as part of the current local validation pass.**
