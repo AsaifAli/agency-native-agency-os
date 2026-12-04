@@ -271,6 +271,32 @@ def verify_postgres_role(
             )
 
         if require_rls:
+            private_table_access = connection.execute(text("""
+                SELECT array_agg(
+                    format('%I.%I', n.nspname, c.relname)
+                    ORDER BY c.relname
+                )
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'agency_os_private'
+                  AND c.relkind IN ('r', 'p')
+                  AND (
+                        has_table_privilege(current_user, c.oid, 'SELECT')
+                     OR has_table_privilege(current_user, c.oid, 'INSERT')
+                     OR has_table_privilege(current_user, c.oid, 'UPDATE')
+                     OR has_table_privilege(current_user, c.oid, 'DELETE')
+                     OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                     OR has_table_privilege(current_user, c.oid, 'REFERENCES')
+                     OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                  )
+            """)).scalar_one_or_none()
+            if private_table_access:
+                raise RuntimeError(
+                    f"PostgreSQL runtime role {expected_role} has direct table "
+                    "privileges in agency_os_private: "
+                    + ", ".join(private_table_access)
+                )
+
             required = sorted(REQUIRED_RLS_TABLES)
             truncate_tables = connection.execute(text("""
                 SELECT array_agg(

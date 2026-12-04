@@ -75,6 +75,41 @@ def test_worker_cannot_read_or_mutate_the_shared_user_directory_or_execute_ident
         engine.dispose()
 
 
+
+@pytest.mark.parametrize("database_url", [APP_URL, WORKER_URL], ids=["api", "worker"])
+def test_runtime_roles_have_no_direct_table_privileges_in_private_schema(database_url):
+    engine = create_engine(database_url, pool_pre_ping=True)
+    try:
+        with engine.connect() as connection:
+            accessible_tables = connection.execute(text("""
+                SELECT array_agg(
+                    format('%I.%I', n.nspname, c.relname)
+                    ORDER BY c.relname
+                )
+                FROM pg_class AS c
+                JOIN pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'agency_os_private'
+                  AND c.relkind IN ('r', 'p')
+                  AND (
+                        has_table_privilege(current_user, c.oid, 'SELECT')
+                     OR has_table_privilege(current_user, c.oid, 'INSERT')
+                     OR has_table_privilege(current_user, c.oid, 'UPDATE')
+                     OR has_table_privilege(current_user, c.oid, 'DELETE')
+                     OR has_table_privilege(current_user, c.oid, 'TRUNCATE')
+                     OR has_table_privilege(current_user, c.oid, 'REFERENCES')
+                     OR has_table_privilege(current_user, c.oid, 'TRIGGER')
+                  )
+            """)).scalar_one_or_none()
+            assert accessible_tables is None, (
+                "Private-schema tables must be accessed only through explicitly "
+                "granted, reviewed SECURITY DEFINER functions; found direct "
+                f"privileges: {accessible_tables}"
+            )
+    finally:
+        engine.dispose()
+
+
+
 def test_api_can_link_oidc_subject_without_mutating_primary_identity_fields():
     admin_url = os.getenv("AGENCY_OS_TEST_RLS_ADMIN_DATABASE_URL")
     if not admin_url:
