@@ -105,3 +105,11 @@ The n8n event contract also has an in-process mock receiver for deterministic ou
 - Provider calls occur outside database transactions. The provider receives the stable call ID as its idempotency identity. Provider acceptance is persisted with an audit event; a concurrent stop is not overwritten.
 - Worker integration is opt-in through `MOCK_TELEPHONY_DISPATCH_ENABLED=true` and is rejected outside development/test. The mock adapter never places a real call.
 - **Verification:** focused tests were added but not run in this implementation pass. Live telephony adapters, provider-side idempotency guarantees and production configuration remain unverified.
+
+
+## Worker mock adapter wiring — 2026-12-05
+
+- The worker now supports explicit, default-off local simulation flags: `MOCK_TELEPHONY_DISPATCH_ENABLED`, `MOCK_AUTOMATION_DISPATCH_ENABLED` and `MOCK_EMAIL_DISPATCH_ENABLED`.
+- Each flag is rejected outside development/test. The worker injects the same provider-neutral adapter interfaces used by outbox handlers; mock email still traverses the approval/consent-aware outreach dispatcher, and mock calls traverse the governed telephony dispatcher.
+- Mock automation receives the minimized website-lead event envelope. None of these flags enables a live provider.
+- **Verification:** focused worker wiring tests were added but have not been run. GitHub Actions for the implementation commit was pending when checked.

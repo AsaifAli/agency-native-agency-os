@@ -111,3 +111,10 @@
 - Provider I/O occurs outside DB transactions; provider acceptance is persisted and audited. A provider-accepted call is not used to resurrect a call that was concurrently stopped.
 - Added a development/test-only worker flag, `MOCK_TELEPHONY_DISPATCH_ENABLED`, default false.
 - Added focused dispatch and worker-guard tests. They have not been executed; no live dialing or provider setup is claimed.
+
+
+## Worker mock adapter wiring — 2026-12-05
+
+- Added default-off worker settings for mock telephony, automation and email dispatch. The worker injects the corresponding adapters into the normal outbox handler registry.
+- All three switches fail closed outside development/test. Mock email continues through the existing sender/approval/consent checks; mock telephony continues through call approval/consent/suppression checks; mock automation uses the minimized lead event contract.
+- Added worker-level tests for default-off configuration, production rejection and adapter injection. These tests have not been run. GitHub Actions was pending at the last status check.
