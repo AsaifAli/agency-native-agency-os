@@ -556,7 +556,7 @@ def run_worker(
                 totals[12] += evidence_reconciled["checked"]
                 totals[13] += vault_credentials_archived
                 totals[14] += orphan_inventory["observed"]
-                totals[15] += retention["artifact_extracted_content_purged"]
+                totals[15] += retention.get("artifact_extracted_content_purged", 0)
                 totals[16] += deletion_requests
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
@@ -565,7 +565,7 @@ def run_worker(
                     vault_credentials_archived,
                     red_team_recovered, red_team_processed, evidence_reconciled["checked"],
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
-                    retention["artifact_extracted_content_purged"], deletion_requests,
+                    retention.get("artifact_extracted_content_purged", 0), deletion_requests,
                     orphan_inventory["observed"],
                 ))
 
