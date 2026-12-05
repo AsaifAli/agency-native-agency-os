@@ -363,15 +363,31 @@ def current_execution_authorization_error(
     execution: Execution,
     agent: Agent,
 ) -> tuple[str, str] | None:
-    """Recheck live kill switches and capability grants immediately before runtime start."""
-    if not agent.enabled:
-        return ("AGENT_DISABLED", "Agent was disabled after this execution was queued.")
+    """Recheck live grants under the same row locks used by lifecycle mutations.
+
+    Lock order is Agent -> WorkforceMember -> WorkforceCapability, matching the
+    founder lifecycle path. The worker commits this authorization decision
+    before provider I/O, so revocation and dispatch have a clear DB ordering.
+    """
+    locked_agent = (
+        db.query(Agent)
+        .filter_by(
+            id=execution.agent_id,
+            org_id=execution.org_id,
+            workspace_id=execution.workspace_id,
+        )
+        .with_for_update()
+        .populate_existing()
+        .one_or_none()
+    )
+    if locked_agent is None or not locked_agent.enabled:
+        return ("AGENT_DISABLED", "Agent was disabled or removed after this execution was queued.")
 
     member_query = db.query(WorkforceMember).filter_by(
         org_id=execution.org_id,
         workspace_id=execution.workspace_id,
-        agent_id=agent.id,
-    )
+        agent_id=locked_agent.id,
+    ).with_for_update().populate_existing()
     if execution.workforce_member_id:
         member_query = member_query.filter_by(id=execution.workforce_member_id)
     member = member_query.one_or_none()
@@ -393,12 +409,19 @@ def current_execution_authorization_error(
         if execution.required_capability_action
         else {"task.execute", "research.execute", "report.generate"}
     )
-    grants = db.query(WorkforceCapability).filter_by(
-        org_id=execution.org_id,
-        workspace_id=execution.workspace_id,
-        member_id=member.id,
-        enabled=True,
-    ).all()
+    grants = (
+        db.query(WorkforceCapability)
+        .filter_by(
+            org_id=execution.org_id,
+            workspace_id=execution.workspace_id,
+            member_id=member.id,
+            enabled=True,
+        )
+        .order_by(WorkforceCapability.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
     eligible = any(
         execution.data_class.value in (grant.allowed_data_classes or [])
         and bool(set(grant.allowed_actions or []) & required_actions)

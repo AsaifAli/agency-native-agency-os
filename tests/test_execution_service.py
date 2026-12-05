@@ -474,3 +474,69 @@ def test_create_execution_idempotency_includes_provider_outcome(execution_contex
     create_execution(db, **common, provider_outcome=first)
     with pytest.raises(ExecutionConflict):
         create_execution(db, **common, provider_outcome={**first, "max_iterations": 3})
+
+
+
+def test_worker_rechecks_workforce_authorization_against_locked_live_rows(execution_context):
+    from app.execution_service import current_execution_authorization_error
+    from app.workforce_models import WorkforceCapability, WorkforceMember
+
+    ctx = execution_context
+    db = ctx["db"]
+    member = WorkforceMember(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        agent_id=ctx["agent_id"],
+        member_type="agent",
+        name="Execution Test Agent",
+        title="Test Agent",
+        department_key="test_execution_agent",
+        responsibilities=["Synthetic execution authorization test"],
+        autonomy_level=1,
+        status="active",
+        is_founder_reserved=False,
+    )
+    db.add(member)
+    db.flush()
+    grant = WorkforceCapability(
+        org_id=ctx["org_id"],
+        workspace_id=ctx["workspace_id"],
+        member_id=member.id,
+        capability_key="task.execution",
+        scope="workspace",
+        allowed_data_classes=["synthetic"],
+        allowed_actions=["task.execute"],
+        tool_allowlist=[],
+        budget_minor=0,
+        currency="INR",
+        enabled=True,
+    )
+    db.add(grant)
+    db.flush()
+
+    execution = create_test_execution(ctx, required_capability_action="task.execute")
+    db.commit()
+    agent = db.get(Agent, ctx["agent_id"])
+    assert current_execution_authorization_error(db, execution, agent) is None
+
+    # A concurrent founder pause/revocation is visible to the worker's
+    # pre-dispatch authorization transaction and prevents provider start.
+    grant.enabled = False
+    db.flush()
+    error = current_execution_authorization_error(db, execution, agent)
+    assert error is not None
+    assert error[0] == "WORKFORCE_CAPABILITY_REVOKED"
+
+    grant.enabled = True
+    member.status = "paused"
+    db.flush()
+    error = current_execution_authorization_error(db, execution, agent)
+    assert error is not None
+    assert error[0] == "WORKFORCE_MEMBER_INACTIVE"
+
+    member.status = "active"
+    agent.enabled = False
+    db.flush()
+    error = current_execution_authorization_error(db, execution, agent)
+    assert error is not None
+    assert error[0] == "AGENT_DISABLED"
