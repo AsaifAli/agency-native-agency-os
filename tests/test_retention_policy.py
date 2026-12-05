@@ -1,11 +1,12 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.models import AuditEvent, Organization, Workspace, User
+from app.models import Artifact, AuditEvent, Organization, Workspace, User
 from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.retention import purge_due_retention_data
 
@@ -90,7 +91,7 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
                 tool_invocation_payload_days=180,
                 now=now,
             )
-            assert result == {"agent_sessions_scrubbed": 1, "tool_payloads_purged": 1}
+            assert result == {"agent_sessions_scrubbed": 1, "tool_payloads_purged": 1, "artifact_extracted_content_purged": 0}
             db.commit()
 
             old_session = db.get(AgentSession, old_session_id)
@@ -129,5 +130,94 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
                 }
                 for event in events
             )
+    finally:
+        engine.dispose()
+
+
+
+def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_hold_and_original_artifact():
+    engine = _database()
+    now = datetime.now(timezone.utc)
+    content = "Synthetic extracted text containing a test email user@example.test"
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    try:
+        with Session(engine, expire_on_commit=False) as db:
+            org = Organization(name="Artifact retention test")
+            db.add(org)
+            db.flush()
+            workspace = Workspace(org_id=org.id, name="Synthetic workspace")
+            db.add(workspace)
+            db.flush()
+
+            expired = Artifact(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                scope_type="workspace",
+                scope_id=workspace.id,
+                status="rejected",
+                classification="synthetic",
+                storage_provider="pending",
+                original_filename="synthetic.txt",
+                media_type="text/plain",
+                byte_size=10,
+                created_by_principal="test:retention",
+                retention_until=now - timedelta(days=1),
+                content_inspection_status="inspected",
+                extracted_text=content,
+                extracted_text_sha256=digest,
+                content_redaction_counts={"EMAIL": 1},
+                content_parser="utf8",
+                content_parser_version="1",
+                content_inspected_at=now - timedelta(days=2),
+            )
+            held = Artifact(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                scope_type="workspace",
+                scope_id=workspace.id,
+                status="rejected",
+                classification="synthetic",
+                storage_provider="pending",
+                original_filename="held.txt",
+                media_type="text/plain",
+                byte_size=10,
+                created_by_principal="test:retention",
+                legal_hold=True,
+                retention_until=now - timedelta(days=30),
+                content_inspection_status="inspected",
+                extracted_text="Legal hold text",
+                extracted_text_sha256=hashlib.sha256(b"Legal hold text").hexdigest(),
+                content_redaction_counts={},
+                content_parser="utf8",
+                content_parser_version="1",
+                content_inspected_at=now - timedelta(days=31),
+            )
+            db.add_all([expired, held])
+            db.flush()
+            expired_id, held_id = expired.id, held.id
+
+            result = purge_due_retention_data(db, limit=10, now=now)
+            assert result["artifact_extracted_content_purged"] == 1
+            db.commit()
+
+            expired = db.get(Artifact, expired_id)
+            held = db.get(Artifact, held_id)
+            assert expired.content_inspection_status == "erased"
+            assert expired.extracted_text is None
+            assert expired.extracted_text_sha256 is None
+            assert expired.content_redaction_counts == {}
+            assert expired.content_parser is None
+            assert expired.content_parser_version is None
+            # Retention scrubbing is not physical object deletion or a lifecycle transition.
+            assert expired.status == "rejected"
+            assert expired.retention_until == now - timedelta(days=1)
+            assert held.content_inspection_status == "inspected"
+            assert held.extracted_text == "Legal hold text"
+
+            event = db.query(AuditEvent).filter_by(
+                event_type="artifact.extracted_content.purged",
+                resource_id=expired_id,
+            ).one()
+            assert event.payload == {"reason_code": "ARTIFACT_CONTENT_RETENTION_ELAPSED"}
     finally:
         engine.dispose()
