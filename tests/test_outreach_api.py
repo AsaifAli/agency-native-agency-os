@@ -812,3 +812,32 @@ def test_email_provider_webhook_keyring_does_not_fall_back_for_unknown_key():
         outreach_email_webhook_provider="legacy_mail",
     )
     assert resolve_email_provider_webhook_binding("legacy", config) is None
+
+
+def test_email_webhook_rejects_non_ascii_authentication_headers_without_raising():
+    from app.outreach.provider_webhooks import (
+        EmailProviderWebhookError, verify_email_provider_webhook,
+    )
+
+    secret = "s" * 40
+    raw = b'{"event_id":"evt_header_123","provider":"example_mail","event_type":"delivered","message_id":"message-1","occurred_at":"2026-12-05T00:00:00+00:00"}'
+    base = {
+        "x-agencyos-timestamp": str(int(time.time())),
+        "x-agencyos-key-id": "mail-key",
+        "x-agencyos-signature": "a" * 64,
+        "idempotency-key": "outreach-email:example_mail:evt_header_123",
+    }
+    for name, value in (
+        ("x-agencyos-key-id", "mäl-key"),
+        ("x-agencyos-timestamp", "１２３４"),
+        ("idempotency-key", "outreach-email:example_mail:événement"),
+    ):
+        headers = dict(base, **{name: value})
+        try:
+            verify_email_provider_webhook(
+                raw, headers, secret, expected_key_id="mail-key",
+            )
+        except EmailProviderWebhookError:
+            pass
+        else:
+            raise AssertionError(f"non-ASCII authentication header accepted: {name}")

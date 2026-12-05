@@ -130,10 +130,11 @@ def verify_email_provider_webhook(
     signature = normalized.get("x-agencyos-signature", "")
     idempotency_key = normalized.get("idempotency-key", "")
     if (
-        not timestamp.isdigit() or len(timestamp) > 12
+        re.fullmatch(r"[0-9]{1,12}", timestamp) is None
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key_id) is None
         or not hmac.compare_digest(key_id, expected_key_id)
         or re.fullmatch(r"[a-f0-9]{64}", signature) is None
-        or len(idempotency_key) > 240
+        or re.fullmatch(r"outreach-email:[a-z][a-z0-9_-]{1,39}:[A-Za-z0-9_-]{8,160}", idempotency_key) is None
     ):
         raise EmailProviderWebhookError("Invalid webhook authentication headers")
     current = int(time.time()) if now is None else now
