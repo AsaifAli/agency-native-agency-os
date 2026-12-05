@@ -164,7 +164,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "council_sessions", "council_participants",
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
-        "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
+        "machine_session_credentials", "learning_candidates", "learning_outcomes", "skill_evolution_proposals", "artifacts", "agent_versions",
         "provider_usage_observations", "provider_child_executions",
         "provider_spend_policies", "provider_spend_accounts",
         "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
