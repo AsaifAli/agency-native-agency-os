@@ -417,14 +417,29 @@ def dispatch_outbox_batch(
 
 
 
+_SAFE_OUTBOX_ERROR_TYPES = frozenset({
+    "DeliveryError",
+    "TimeoutError",
+    "ConnectionError",
+    "ConnectError",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "HTTPStatusError",
+    "RuntimeError",
+    "ValueError",
+    "TypeError",
+    "PermissionError",
+    "OutboxOwnershipError",
+})
+
+
 def _safe_error_type(value: str | None) -> str:
-    """Return only a validated exception type; legacy raw error text is never exposed."""
+    """Return a small allowlisted error category, never a caller-controlled prefix."""
     if not isinstance(value, str):
         return "DeliveryError"
     prefix = value.partition(":")[0].strip()
-    if re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", prefix):
-        return prefix
-    return "DeliveryError"
+    return prefix if prefix in _SAFE_OUTBOX_ERROR_TYPES else "DeliveryError"
 
 
 def list_dead_letter_events(
