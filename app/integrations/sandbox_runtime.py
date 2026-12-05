@@ -5,6 +5,7 @@ import hmac
 import json
 import secrets
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 import httpx
 
@@ -28,12 +29,18 @@ class SandboxRuntime(AgentRuntime):
         secret = settings.sandbox_hmac_secret or ""
         if len(secret) < 32:
             raise RuntimeNotConfiguredError("Sandbox broker authentication is not configured.")
+        timeout_seconds = settings.sandbox_timeout_seconds
+        if request.deadline_at is not None:
+            remaining = (request.deadline_at - datetime.now(timezone.utc)).total_seconds()
+            if remaining < 1:
+                raise RuntimeExecutionError("OS execution deadline elapsed before sandbox dispatch.")
+            timeout_seconds = max(1, min(timeout_seconds, int(remaining)))
         payload = {
             "workspace_id": request.workspace_id,
             "execution_id": request.execution_id,
             "classification": classification,
             "code": code,
-            "timeout_seconds": settings.sandbox_timeout_seconds,
+            "timeout_seconds": timeout_seconds,
         }
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         timestamp = str(int(time.time()))
@@ -47,7 +54,7 @@ class SandboxRuntime(AgentRuntime):
                 settings.sandbox_controller_url.rstrip("/") + "/v1/execute",
                 content=body,
                 headers={"Content-Type":"application/json","X-Sandbox-Timestamp":timestamp,"X-Sandbox-Nonce":nonce,"X-Sandbox-Signature":signature},
-                timeout=settings.sandbox_timeout_seconds + 5,
+                timeout=timeout_seconds + 5,
                 follow_redirects=False,
             )
             response.raise_for_status()

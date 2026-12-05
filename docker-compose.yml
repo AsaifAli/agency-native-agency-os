@@ -60,6 +60,8 @@ services:
     env_file: .env.runtime
     environment:
       PROCESS_ROLE: api
+      SANDBOX_RUNTIME_ENABLED: ${SANDBOX_RUNTIME_ENABLED:-false}
+      SANDBOX_CONTROLLER_URL: http://sandbox-controller:8090
       DATABASE_URL: postgresql+psycopg://agency_os_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
       REDIS_URL: redis://redis:6379/0
     ports:
