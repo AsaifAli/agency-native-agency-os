@@ -1,3 +1,7 @@
+import hashlib
+import hmac
+import json
+import time
 import pytest
 import uuid
 from datetime import datetime, timezone
@@ -8,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth import Principal, get_principal
+from app.config import settings
 from app.db import Base, get_db, set_rls_context
 from app.models import Approval, ApprovalStatus, FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant
 from app.telephony.models import OutboxEvent
@@ -19,6 +24,7 @@ import app.workforce_models  # noqa: F401
 from app.outreach.models import OutboundMessage, OutboundSender, CommunicationBlock, CommunicationConsent
 import app.outreach.models  # noqa: F401
 from app.outreach.routes import router
+from app.outreach.provider_webhooks import router as provider_webhook_router
 
 
 @pytest.fixture()
@@ -66,6 +72,7 @@ def client():
 
     app = FastAPI()
     app.include_router(router)
+    app.include_router(provider_webhook_router)
     principal = {"user": founder}
 
     def override_db():
@@ -560,3 +567,150 @@ def test_reply_stops_queued_followups_to_other_contacts_at_same_company(client):
         ).count() == 0
     finally:
         db.close()
+
+
+def _signed_provider_event(event, *, secret, key_id, timestamp=None):
+    timestamp = str(timestamp if timestamp is not None else int(time.time()))
+    raw = json.dumps(event, separators=(",", ":"), sort_keys=True).encode()
+    signature = hmac.new(
+        secret.encode(), timestamp.encode() + b"." + raw, hashlib.sha256
+    ).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "X-AgencyOS-Timestamp": timestamp,
+        "X-AgencyOS-Key-Id": key_id,
+        "X-AgencyOS-Signature": signature,
+        "Idempotency-Key": f"outreach-email:{event['provider']}:{event['event_id']}",
+    }
+    return raw, headers
+
+
+def test_signed_provider_reply_event_is_idempotent_and_stops_company_followups(client, monkeypatch):
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+
+    db = client.session_factory()
+    try:
+        second_contact = Contact(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            first_name="Ravi", email="ravi@example.test", created_by=client.user_id,
+        )
+        db.add(second_contact)
+        db.flush()
+        second_lead = Lead(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            contact_id=second_contact.id, company_name="ACME",
+            email=second_contact.email, source="referral", stage="qualified",
+            score=70, created_by=client.user_id,
+        )
+        db.add(second_lead)
+        db.commit()
+        second_contact_id = second_contact.id
+        second_lead_id = second_lead.id
+    finally:
+        db.close()
+
+    assert _record_consent(
+        client, evidence="consent-form-003", contact_id=second_contact_id
+    ).status_code == 201
+
+    first_message = _create_message(
+        client, sender_id, "Provider reply", contact_id=client.contact_id,
+        lead_id=client.lead_id,
+    )
+    second_message = _create_message(
+        client, sender_id, "Company follow-up", contact_id=second_contact_id,
+        lead_id=second_lead_id,
+    )
+    _queue_message(client, first_message)
+    _queue_message(client, second_message)
+
+    db = client.session_factory()
+    try:
+        first = db.query(OutboundMessage).filter_by(id=first_message).one()
+        first.provider_message_id = "provider-message-123"
+        db.commit()
+    finally:
+        db.close()
+
+    secret = "webhook-secret-" + ("x" * 40)
+    key_id = "agency-mail-key"
+    monkeypatch.setattr(settings, "outreach_email_webhooks_enabled", True)
+    monkeypatch.setattr(settings, "outreach_email_webhook_secret", secret)
+    monkeypatch.setattr(settings, "outreach_email_webhook_key_id", key_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_org_id", client.org_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_workspace_id", client.ws_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_provider", "example_mail")
+
+    event = {
+        "event_id": "evt_reply_12345",
+        "provider": "example_mail",
+        "event_type": "reply",
+        "message_id": first_message,
+        "provider_message_id": "provider-message-123",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    raw, headers = _signed_provider_event(event, secret=secret, key_id=key_id)
+    response = client.post(
+        "/v1/integrations/outreach/email/webhooks",
+        content=raw, headers=headers,
+    )
+    assert response.status_code == 202, response.text
+    assert response.json() == {"accepted": True, "duplicate": False}
+
+    replay = client.post(
+        "/v1/integrations/outreach/email/webhooks",
+        content=raw, headers=headers,
+    )
+    assert replay.status_code == 202, replay.text
+    assert replay.json() == {"accepted": True, "duplicate": True}
+
+    db = client.session_factory()
+    try:
+        first = db.query(OutboundMessage).filter_by(id=first_message).one()
+        second = db.query(OutboundMessage).filter_by(id=second_message).one()
+        event_row = db.query(OutboundMessageEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            external_event_id="evt_reply_12345",
+        ).one()
+        assert first.status == "replied"
+        assert second.status == "cancelled"
+        assert event_row.source == "provider"
+        assert event_row.recorded_by == client.user_id
+        assert event_row.payload["integration_actor"] == "signed_provider_webhook"
+        assert db.query(CommunicationBlock).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            contact_id=second_contact_id, channel="email", status="active",
+        ).count() == 0
+    finally:
+        db.close()
+
+
+def test_signed_provider_webhook_rejects_tampering_and_is_disabled_by_default(client, monkeypatch):
+    monkeypatch.setattr(settings, "outreach_email_webhooks_enabled", False)
+    disabled = client.post("/v1/integrations/outreach/email/webhooks", content=b"{}")
+    assert disabled.status_code == 404
+
+    secret = "webhook-secret-" + ("x" * 40)
+    key_id = "agency-mail-key"
+    monkeypatch.setattr(settings, "outreach_email_webhooks_enabled", True)
+    monkeypatch.setattr(settings, "outreach_email_webhook_secret", secret)
+    monkeypatch.setattr(settings, "outreach_email_webhook_key_id", key_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_org_id", client.org_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_workspace_id", client.ws_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_provider", "example_mail")
+
+    event = {
+        "event_id": "evt_tamper_123",
+        "provider": "example_mail",
+        "event_type": "delivered",
+        "message_id": "not-a-real-message",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    raw, headers = _signed_provider_event(event, secret=secret, key_id=key_id)
+    tampered = raw.replace(b"delivered", b"failed")
+    response = client.post(
+        "/v1/integrations/outreach/email/webhooks",
+        content=tampered, headers=headers,
+    )
+    assert response.status_code == 401
