@@ -19,6 +19,7 @@ python3 -m venv .venv-sandbox
 pip install -r sandbox/requirements.txt
 export SANDBOX_HMAC_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 export AGENCY_OS_SANDBOX_IMAGE=agency-os-python-sandbox:local
+export AGENCY_OS_SANDBOX_IMAGE_ID="$(docker image inspect --format='{{.Id}}' agency-os-python-sandbox:local)"
 uvicorn sandbox.controller:app --host 0.0.0.0 --port 8090
 ```
 
@@ -44,7 +45,7 @@ persists results through the normal execution lifecycle. Source is removed from
 execution metadata on success, terminal failure, cancellation and lease recovery;
 it remains only while a retry is still authorized.
 
-The broker's nonce replay cache is process-local. Deploy one broker instance only;
+The broker verifies the exact local image ID on every readiness/execution check; rebuilds require updating `AGENCY_OS_SANDBOX_IMAGE_ID`. It also caps concurrent executions at two and streams/caps output before buffering it. The broker's nonce replay cache is process-local. Deploy one broker instance only;
 durable nonce/idempotency storage is required before horizontal scaling. This is
 not a claim of hostile-code isolation until runsc is installed and runtime tests
 are executed on the actual host.

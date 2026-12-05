@@ -59,7 +59,7 @@ def archive(code):
 @app.get("/health/ready")
 def ready():
     client=client_ready()
-    try: return {"ready":True,"runtime":RUNTIME,"image":IMAGE}
+    try: return {"ready":True,"runtime":RUNTIME,"image":IMAGE,"image_id":EXPECTED_IMAGE_ID}
     finally: client.close()
 
 @app.post("/v1/execute")
@@ -68,8 +68,9 @@ def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sand
     verify(body,x_sandbox_timestamp,x_sandbox_nonce,x_sandbox_signature)
     if not EXECUTION_SLOTS.acquire(blocking=False):
         raise HTTPException(429,"Sandbox concurrency limit reached")
-    client=client_ready(); container=None
+    client=None; container=None
     try:
+        client=client_ready()
         container=client.containers.create(
             IMAGE,command=["sleep","30"],name="agency-os-sbx-"+secrets.token_hex(12),
             runtime=RUNTIME,network_mode="none",user="65532:65532",read_only=True,
@@ -111,5 +112,6 @@ def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sand
             except Exception: pass
             try: container.remove(force=True,v=True)
             except Exception: pass
-        client.close()
+        if client is not None:
+            client.close()
         EXECUTION_SLOTS.release()
