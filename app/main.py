@@ -777,6 +777,7 @@ def create_execution_endpoint(
             idempotency_key=body.idempotency_key,
             max_attempts=body.max_attempts,
             provider_outcome=body.provider_outcome.model_dump() if body.provider_outcome is not None else None,
+            sandbox_code=body.sandbox_code,
         )
 
         db.commit()

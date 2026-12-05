@@ -98,6 +98,7 @@ def _same_request(
     required_capability_action: str | None,
     provider_outcome: dict | None,
     client_runtime_authorization_id: str | None,
+    sandbox_code: str | None,
 ) -> bool:
     if required_capability_action is None:
         capability_matches = existing.required_capability_action in {
@@ -114,6 +115,7 @@ def _same_request(
         and existing.requested_by == requested_by
         and capability_matches
         and (existing.request_metadata or {}).get("provider_outcome") == provider_outcome
+        and (existing.request_metadata or {}).get("sandbox_code") == sandbox_code
         and existing.client_runtime_authorization_id == client_runtime_authorization_id
     )
 
@@ -131,6 +133,7 @@ def create_execution(
     required_capability_action: str | None = None,
     provider_outcome: dict | None = None,
     client_runtime_authorization_id: str | None = None,
+    sandbox_code: str | None = None,
 ) -> Execution:
     """
     Create a queued execution.
@@ -197,6 +200,7 @@ def create_execution(
             required_capability_action=required_capability_action,
             provider_outcome=normalized_outcome,
             client_runtime_authorization_id=client_runtime_authorization_id,
+            sandbox_code=sandbox_code,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
@@ -316,6 +320,11 @@ def create_execution(
 
     agent_version = ensure_initial_agent_version(db, agent, created_by=requested_by)
     _validate_runtime_policy(agent, client_authorization=client_authorization)
+    if agent.runtime == "sandbox":
+        if agent.data_class not in {DataClass.synthetic, DataClass.public} or not isinstance(sandbox_code, str) or not sandbox_code.strip() or len(sandbox_code.encode("utf-8")) > 20000:
+            raise PolicyViolation("Sandbox requires bounded Python code and synthetic/public classification")
+    elif sandbox_code is not None:
+        raise PolicyViolation("sandbox_code is accepted only for the sandbox runtime")
     if client_authorization is not None and (
         agent_version.runtime != client_authorization.runtime
         or getattr(agent_version.data_class, "value", agent_version.data_class) != client_authorization.data_class
@@ -364,7 +373,7 @@ def create_execution(
         attempt_count=0,
         max_attempts=max_attempts,
         deadline_at=deadline_at,
-        request_metadata={"provider_outcome": normalized_outcome} if normalized_outcome is not None else {},
+        request_metadata={**({"provider_outcome": normalized_outcome} if normalized_outcome is not None else {}), **({"sandbox_code": sandbox_code} if sandbox_code is not None else {})},
     )
 
     # The database unique constraint is the final protection against

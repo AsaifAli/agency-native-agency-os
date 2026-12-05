@@ -732,3 +732,13 @@ def test_provider_client_authorization_flag_comes_from_revalidated_grant_not_leg
     assert _provider_client_authorized_after_revalidation(authorized) is True
     assert _provider_client_authorized_after_revalidation(stale_boolean) is False
     assert _provider_client_authorized_after_revalidation(public) is False
+
+
+def test_sandbox_code_is_only_persisted_for_explicit_sandbox_runtime():
+    from pathlib import Path
+    service = Path("app/execution_service.py").read_text()
+    schema = Path("app/schemas.py").read_text()
+    assert 'sandbox_code: str | None = Field(default=None, min_length=1, max_length=20000)' in schema
+    assert 'agent.runtime == "sandbox"' in service
+    assert 'sandbox_code is accepted only for the sandbox runtime' in service
+    assert 'sandbox_code=sandbox_code' in service

@@ -168,6 +168,7 @@ class ExecutionCreate(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=160)
     max_attempts: int = Field(default=3, ge=1, le=10)
     provider_outcome: ProviderOutcomeCreate | None = None
+    sandbox_code: str | None = Field(default=None, min_length=1, max_length=20000)
 
 
 class ExecutionOut(BaseModel):
