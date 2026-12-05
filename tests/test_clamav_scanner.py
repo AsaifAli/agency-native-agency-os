@@ -38,7 +38,7 @@ class FakeSocketModule:
 
 
 def test_clamav_scanner_returns_exact_version_bound_clean_evidence():
-    fake = FakeSocketModule([b"ClamAV 1.4.2\\0", b"stream: OK\\0"])
+    fake = FakeSocketModule([b"ClamAV 1.4.2\0", b"stream: OK\0"])
     scanner = ClamAVScanner(host="clamav", socket_module=fake)
     content = b"synthetic artifact"
     digest = hashlib.sha256(content).hexdigest()
@@ -50,14 +50,14 @@ def test_clamav_scanner_returns_exact_version_bound_clean_evidence():
         "status": "clean", "scanner": "ClamAV", "version": "ClamAV 1.4.2",
         "object_version": "version-7", "sha256": digest, "byte_size": len(content),
     }
-    assert fake.connections[0][2].sent == [b"zVERSION\\0"]
+    assert fake.connections[0][2].sent == [b"zVERSION\0"]
     stream = fake.connections[1][2].sent[0]
-    assert stream.startswith(b"zINSTREAM\\0")
-    assert stream.endswith(b"\\0\\0\\0\\0")
+    assert stream.startswith(b"zINSTREAM\0")
+    assert stream.endswith(b"\0\0\0\0")
 
 
 def test_clamav_scanner_marks_detected_content_infected():
-    fake = FakeSocketModule([b"ClamAV 1.4.2\\0", b"stream: Eicar-Test-Signature FOUND\\0"])
+    fake = FakeSocketModule([b"ClamAV 1.4.2\0", b"stream: Eicar-Test-Signature FOUND\0"])
     scanner = ClamAVScanner(host="clamav", socket_module=fake)
     content = b"synthetic artifact"
     digest = hashlib.sha256(content).hexdigest()
@@ -81,7 +81,7 @@ def test_clamav_scanner_rejects_public_dns_resolution_before_connecting():
 
 
 def test_clamav_scanner_rejects_integrity_mismatch_and_oversized_content():
-    fake = FakeSocketModule([b"ClamAV 1.4.2\\0", b"stream: OK\\0"])
+    fake = FakeSocketModule([b"ClamAV 1.4.2\0", b"stream: OK\0"])
     scanner = ClamAVScanner(host="clamav", max_bytes=1024, socket_module=fake)
     with pytest.raises(ClamAVScanError, match="integrity"):
         scanner.scan(
@@ -96,7 +96,7 @@ def test_clamav_scanner_rejects_integrity_mismatch_and_oversized_content():
 
 
 def test_clamav_scanner_fails_closed_on_uncertain_verdict():
-    fake = FakeSocketModule([b"ClamAV 1.4.2\\0", b"stream: ERROR\\0"])
+    fake = FakeSocketModule([b"ClamAV 1.4.2\0", b"stream: ERROR\0"])
     scanner = ClamAVScanner(host="clamav", socket_module=fake)
     content = b"synthetic artifact"
     with pytest.raises(ClamAVScanError, match="uncertain"):

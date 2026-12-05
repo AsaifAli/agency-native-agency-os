@@ -78,11 +78,11 @@ class ClamAVScanner:
                     if not chunk:
                         break
                     response.extend(chunk)
-                    if b"\\0" in response:
+                    if b"\0" in response:
                         break
-                if not response or len(response) > 4096 or b"\\0" not in response:
+                if not response or len(response) > 4096 or b"\0" not in response:
                     raise ClamAVScanError("ClamAV returned an incomplete or oversized response")
-                return bytes(response).split(b"\\0", 1)[0]
+                return bytes(response).split(b"\0", 1)[0]
         except ClamAVScanError:
             raise
         except OSError:
@@ -102,7 +102,7 @@ class ClamAVScanner:
         ):
             raise ClamAVScanError("Artifact bytes or exact-version integrity metadata is invalid")
         address = self._private_address()
-        version_response = self._command(address, b"zVERSION\\0")
+        version_response = self._command(address, b"zVERSION\0")
         try:
             scanner_version = version_response.decode("ascii", errors="strict")
         except UnicodeDecodeError:
@@ -110,9 +110,9 @@ class ClamAVScanner:
         if not scanner_version.startswith("ClamAV ") or len(scanner_version) > 200:
             raise ClamAVScanError("ClamAV version response is invalid")
 
-        chunks = [content[index:index + 65536] for index in range(0, len(content), 65536)]
-        stream = bytearray(b"zINSTREAM\\0")
-        for chunk in chunks:
+        stream = bytearray(b"zINSTREAM\0")
+        for index in range(0, len(content), 65536):
+            chunk = content[index:index + 65536]
             stream.extend(struct.pack("!I", len(chunk)))
             stream.extend(chunk)
         stream.extend(struct.pack("!I", 0))
