@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, text
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
@@ -100,46 +100,67 @@ def purge_due_retention_data(
             },
         )
 
-    artifacts = (
-        db.query(Artifact)
-        .filter(
-            Artifact.content_inspected_at.is_not(None),
-            or_(
-                Artifact.content_inspected_at <= artifact_content_cutoff,
-                and_(
-                    Artifact.retention_until.is_not(None),
-                    Artifact.retention_until <= now,
+    if db.get_bind().dialect.name == "postgresql":
+        # Artifact rows intentionally deny direct worker table access. The
+        # SECURITY DEFINER RPC enforces one live workspace capability and
+        # returns only the identifiers needed for audit records.
+        purged_artifacts = db.execute(
+            text("""
+                SELECT artifact_id, org_id, workspace_id
+                FROM agency_os_private.purge_expired_artifact_extracted_content(
+                    :limit, :age_days
+                )
+            """),
+            {"limit": limit, "age_days": artifact_extracted_text_days},
+        ).mappings().all()
+        for artifact in purged_artifacts:
+            record_event(
+                db, artifact["org_id"], None, "artifact.extracted_content.purged",
+                "artifact", artifact["artifact_id"], artifact["workspace_id"],
+                {"reason_code": "ARTIFACT_CONTENT_RETENTION_ELAPSED"},
+            )
+        artifact_count = len(purged_artifacts)
+    else:
+        artifacts = (
+            db.query(Artifact)
+            .filter(
+                Artifact.content_inspected_at.is_not(None),
+                or_(
+                    Artifact.content_inspected_at <= artifact_content_cutoff,
+                    and_(
+                        Artifact.retention_until.is_not(None),
+                        Artifact.retention_until <= now,
+                    ),
                 ),
-            ),
-            Artifact.legal_hold.is_(False),
-            Artifact.content_inspection_status == "inspected",
-            Artifact.extracted_text.is_not(None),
+                Artifact.legal_hold.is_(False),
+                Artifact.content_inspection_status == "inspected",
+                Artifact.extracted_text.is_not(None),
+            )
+            .order_by(Artifact.content_inspected_at.asc(), Artifact.id.asc())
+            .with_for_update(skip_locked=True)
+            .limit(limit)
+            .all()
         )
-        .order_by(Artifact.content_inspected_at.asc(), Artifact.id.asc())
-        .with_for_update(skip_locked=True)
-        .limit(limit)
-        .all()
-    )
-    for artifact in artifacts:
-        # Keep artifact identity, object bytes, scan evidence, retention date,
-        # and lifecycle state. Only the derived text copy is erased. Physical
-        # object deletion remains a separate founder-approved exact-version flow.
-        artifact.content_inspection_status = "erased"
-        artifact.extracted_text = None
-        artifact.extracted_text_sha256 = None
-        artifact.content_redaction_counts = {}
-        artifact.content_parser = None
-        artifact.content_parser_version = None
-        record_event(
-            db, artifact.org_id, None, "artifact.extracted_content.purged",
-            "artifact", artifact.id, artifact.workspace_id,
-            {"reason_code": "ARTIFACT_CONTENT_RETENTION_ELAPSED"},
-        )
+        for artifact in artifacts:
+            # Keep artifact identity, object bytes, scan evidence, retention date,
+            # and lifecycle state. Only the derived text copy is erased.
+            artifact.content_inspection_status = "erased"
+            artifact.extracted_text = None
+            artifact.extracted_text_sha256 = None
+            artifact.content_redaction_counts = {}
+            artifact.content_parser = None
+            artifact.content_parser_version = None
+            record_event(
+                db, artifact.org_id, None, "artifact.extracted_content.purged",
+                "artifact", artifact.id, artifact.workspace_id,
+                {"reason_code": "ARTIFACT_CONTENT_RETENTION_ELAPSED"},
+            )
+        artifact_count = len(artifacts)
 
     if sessions or invocations or artifacts:
         db.flush()
     return {
         "agent_sessions_scrubbed": len(sessions),
         "tool_payloads_purged": len(invocations),
-        "artifact_extracted_content_purged": len(artifacts),
+        "artifact_extracted_content_purged": artifact_count,
     }
