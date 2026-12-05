@@ -158,6 +158,10 @@ def test_artifact_read_tool_rejects_noncanonical_ids_and_extra_fields():
             "max_chars": 12000,
             "workspace_id": "workspace-2",
         })
+    with pytest.raises(Exception):
+        validate_tool_input(spec, {"artifact_id": ARTIFACT_ID, "offset": True})
+    with pytest.raises(Exception):
+        validate_tool_input(spec, {"artifact_id": ARTIFACT_ID, "max_chars": False})
 
 
 def test_artifact_read_content_is_not_persisted_in_tool_invocation_result():
