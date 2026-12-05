@@ -10,13 +10,10 @@ from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.agent_registry_service import ensure_initial_agent_version
 from app.models import (
-    Agent,
-    DataClass,
-    Execution,
-    ExecutionStatus,
-    Task,
-    Workspace,
+    Agent, DataClass, Execution, ExecutionStatus, Task, Workspace,
 )
+from app.domain_models import Milestone, Project
+from app.security_models import ClientRuntimeAuthorization, MachineIdentity
 from app.policy import assert_managed_agents_eligible
 from app.integrations.runtime_registry import is_runtime_available
 from app.workforce_models import WorkforceMember, WorkforceCapability
@@ -42,7 +39,7 @@ class PolicyViolation(ExecutionServiceError):
     pass
 
 
-def _validate_runtime_policy(agent: Agent) -> None:
+def _validate_runtime_policy(agent: Agent, *, client_authorization=None) -> None:
     # Reject unavailable runtimes before queueing. This registry is shared
     # with the worker factory so API and worker capabilities cannot drift.
     if not is_runtime_available(agent.runtime):
@@ -65,16 +62,27 @@ def _validate_runtime_policy(agent: Agent) -> None:
     # Client authorization must come from a trusted backend process.
     # It is deliberately not accepted as a caller-provided value here.
     if agent.data_class == DataClass.commercial:
-        raise PolicyViolation(
-            "Commercial data requires documented client authorization "
-            "through an approved backend process"
-        )
+        if (
+            client_authorization is None
+            or agent.runtime != "claude_managed_agents"
+            or client_authorization.runtime != "claude_managed_agents"
+            or client_authorization.data_class != "commercial"
+            or client_authorization.revoked_at is not None
+            or (
+                client_authorization.expires_at.replace(tzinfo=timezone.utc)
+                if client_authorization.expires_at.tzinfo is None
+                else client_authorization.expires_at.astimezone(timezone.utc)
+            ) <= datetime.now(timezone.utc)
+        ):
+            raise PolicyViolation(
+                "Commercial data requires an active founder-approved client runtime authorization"
+            )
 
     if agent.runtime == "claude_managed_agents":
         try:
             assert_managed_agents_eligible(
                 agent.data_class,
-                client_authorized=False,
+                client_authorized=client_authorization is not None,
             )
         except HTTPException as exc:
             raise PolicyViolation(str(exc)) from exc
@@ -89,6 +97,7 @@ def _same_request(
     requested_by: str,
     required_capability_action: str | None,
     provider_outcome: dict | None,
+    client_runtime_authorization_id: str | None,
 ) -> bool:
     if required_capability_action is None:
         capability_matches = existing.required_capability_action in {
@@ -105,6 +114,7 @@ def _same_request(
         and existing.requested_by == requested_by
         and capability_matches
         and (existing.request_metadata or {}).get("provider_outcome") == provider_outcome
+        and existing.client_runtime_authorization_id == client_runtime_authorization_id
     )
 
 
@@ -120,6 +130,7 @@ def create_execution(
     max_attempts: int = 3,
     required_capability_action: str | None = None,
     provider_outcome: dict | None = None,
+    client_runtime_authorization_id: str | None = None,
 ) -> Execution:
     """
     Create a queued execution.
@@ -185,6 +196,7 @@ def create_execution(
             requested_by=requested_by,
             required_capability_action=required_capability_action,
             provider_outcome=normalized_outcome,
+            client_runtime_authorization_id=client_runtime_authorization_id,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
@@ -260,8 +272,56 @@ def create_execution(
     else:
         effective_capability_action = required_capability_action or "task.execute"
 
+    client_id = None
+    client_authorization = None
+    if agent.data_class == DataClass.commercial:
+        if not client_runtime_authorization_id:
+            raise PolicyViolation("Commercial execution requires a founder-approved client runtime authorization")
+        if not task.milestone_id:
+            raise PolicyViolation("Commercial execution task must be linked to a client project milestone")
+        milestone = db.query(Milestone).filter_by(
+            id=task.milestone_id, org_id=org_id, workspace_id=workspace_id,
+        ).first()
+        project = db.query(Project).filter_by(
+            id=milestone.project_id if milestone else None,
+            org_id=org_id, workspace_id=workspace_id,
+        ).first() if milestone else None
+        if project is None or not project.client_id:
+            raise PolicyViolation("Commercial execution task must resolve to one client-owned project")
+        client_id = project.client_id
+        now = datetime.now(timezone.utc)
+        client_authorization = (
+            db.query(ClientRuntimeAuthorization)
+            .join(MachineIdentity, MachineIdentity.id == ClientRuntimeAuthorization.machine_identity_id)
+            .filter(
+                ClientRuntimeAuthorization.id == client_runtime_authorization_id,
+                ClientRuntimeAuthorization.org_id == org_id,
+                ClientRuntimeAuthorization.workspace_id == workspace_id,
+                ClientRuntimeAuthorization.client_id == client_id,
+                ClientRuntimeAuthorization.runtime == "claude_managed_agents",
+                ClientRuntimeAuthorization.data_class == "commercial",
+                ClientRuntimeAuthorization.revoked_at.is_(None),
+                ClientRuntimeAuthorization.expires_at > now,
+                MachineIdentity.org_id == org_id,
+                MachineIdentity.workspace_id == workspace_id,
+                MachineIdentity.subject_type == "agent",
+                MachineIdentity.subject_id == agent.id,
+                MachineIdentity.revoked_at.is_(None),
+                MachineIdentity.expires_at > now,
+            ).with_for_update().first()
+        )
+        if client_authorization is None:
+            raise PolicyViolation("Client runtime authorization is invalid, expired, revoked, or bound to another agent/client")
+    elif client_runtime_authorization_id is not None:
+        raise PolicyViolation("Client runtime authorization is only valid for commercial executions")
+
     agent_version = ensure_initial_agent_version(db, agent, created_by=requested_by)
-    _validate_runtime_policy(agent)
+    _validate_runtime_policy(agent, client_authorization=client_authorization)
+    if client_authorization is not None and (
+        agent_version.runtime != client_authorization.runtime
+        or getattr(agent_version.data_class, "value", agent_version.data_class) != client_authorization.data_class
+    ):
+        raise PolicyViolation("Pinned agent version does not match the approved client runtime authorization")
     if normalized_outcome is not None and (
         agent_version.runtime != "claude_managed_agents"
         or agent_version.data_class not in {DataClass.public, DataClass.synthetic}
@@ -299,6 +359,8 @@ def create_execution(
         runtime=agent_version.runtime,
         data_class=agent_version.data_class,
         client_authorized=False,
+        client_id=client_id,
+        client_runtime_authorization_id=client_authorization.id if client_authorization is not None else None,
         status=ExecutionStatus.queued,
         attempt_count=0,
         max_attempts=max_attempts,
@@ -369,16 +431,10 @@ def current_execution_authorization_error(
     founder lifecycle path. The worker commits this authorization decision
     before provider I/O, so revocation and dispatch have a clear DB ordering.
     """
-    # Defense in depth: creation currently blocks all commercial, confidential
-    # and regulated executions. Recheck here as persisted rows may outlive policy
-    # changes or be introduced by privileged maintenance. The client_authorized
-    # boolean is not an authorization record and must never grant access by itself.
-    if execution.data_class in {DataClass.commercial, DataClass.confidential, DataClass.regulated}:
-        return (
-            "CLIENT_AUTHORIZATION_REQUIRED" if execution.data_class == DataClass.commercial
-            else "DATA_CLASS_NOT_ELIGIBLE",
-            "No client-scoped runtime authorization is implemented for this execution data class.",
-        )
+    # Confidential and regulated workloads remain ineligible. Commercial
+    # workloads require a live client grant and an unchanged task/project binding.
+    if execution.data_class in {DataClass.confidential, DataClass.regulated}:
+        return ("DATA_CLASS_NOT_ELIGIBLE", "No approved runtime route is configured for this data class.")
     locked_agent = (
         db.query(Agent)
         .filter_by(
@@ -392,6 +448,43 @@ def current_execution_authorization_error(
     )
     if locked_agent is None or not locked_agent.enabled:
         return ("AGENT_DISABLED", "Agent was disabled or removed after this execution was queued.")
+
+    if execution.data_class == DataClass.commercial:
+        now = datetime.now(timezone.utc)
+        task = db.query(Task).filter_by(
+            id=execution.task_id, org_id=execution.org_id, workspace_id=execution.workspace_id,
+        ).first()
+        milestone = db.query(Milestone).filter_by(
+            id=task.milestone_id if task else None,
+            org_id=execution.org_id, workspace_id=execution.workspace_id,
+        ).first() if task and task.milestone_id else None
+        project = db.query(Project).filter_by(
+            id=milestone.project_id if milestone else None,
+            org_id=execution.org_id, workspace_id=execution.workspace_id,
+        ).first() if milestone else None
+        grant = db.query(ClientRuntimeAuthorization).join(
+            MachineIdentity, MachineIdentity.id == ClientRuntimeAuthorization.machine_identity_id
+        ).filter(
+            ClientRuntimeAuthorization.id == execution.client_runtime_authorization_id,
+            ClientRuntimeAuthorization.org_id == execution.org_id,
+            ClientRuntimeAuthorization.workspace_id == execution.workspace_id,
+            ClientRuntimeAuthorization.client_id == execution.client_id,
+            ClientRuntimeAuthorization.runtime == execution.runtime,
+            ClientRuntimeAuthorization.data_class == "commercial",
+            ClientRuntimeAuthorization.revoked_at.is_(None),
+            ClientRuntimeAuthorization.expires_at > now,
+            MachineIdentity.subject_type == "agent",
+            MachineIdentity.subject_id == locked_agent.id,
+            MachineIdentity.revoked_at.is_(None),
+            MachineIdentity.expires_at > now,
+        ).with_for_update().first()
+        if (
+            execution.runtime != "claude_managed_agents"
+            or not execution.client_id
+            or project is None or project.client_id != execution.client_id
+            or grant is None
+        ):
+            return ("CLIENT_AUTHORIZATION_INVALID", "Client runtime authorization or task/client binding is no longer valid.")
 
     member_query = db.query(WorkforceMember).filter_by(
         org_id=execution.org_id,

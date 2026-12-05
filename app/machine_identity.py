@@ -183,8 +183,9 @@ def create_agent_session(
         raise HTTPException(422, "Session purpose blocked by data-protection policy") from exc
     if not safe_purpose:
         raise HTTPException(422, "Session purpose is empty after data protection")
-    if grant is not None and safe_purpose != grant.purpose:
-        raise HTTPException(403, "Session purpose does not match the founder-approved authorization")
+    if grant is not None:
+        # The founder-approved purpose is authoritative; caller text cannot broaden it.
+        safe_purpose = grant.purpose
     expires_at = min(now + timedelta(seconds=ttl_seconds), identity_expiry)
     if grant is not None:
         expires_at = min(expires_at, _as_utc(grant.expires_at))

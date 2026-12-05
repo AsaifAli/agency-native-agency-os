@@ -2338,3 +2338,94 @@ def test_agent_cannot_prepare_tool_approval_without_workforce_capability(
     )
     assert response.status_code == 403
     assert response.json()["detail"] == "Tool approval binding was denied by OS policy."
+
+
+def test_commercial_session_is_bound_to_founder_grant_and_rechecks_revocation(security_client):
+    from fastapi import HTTPException
+    from app.domain_models import Client
+    from app.machine_identity import MachinePrincipal, authorize_tool_session, create_agent_session, issue_machine_credential
+    from app.models import Agent, DataClass
+    from app.security_models import ClientRuntimeAuthorization
+    from app.workforce_models import WorkforceMember
+
+    now = datetime.now(timezone.utc)
+    secret, digest, prefix = issue_machine_credential()
+    agent_id = f"commercial-agent-{uuid.uuid4().hex}"
+    db = security_client.factory()
+    try:
+        client = Client(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Scoped Client", created_by=security_client.founder.id,
+        )
+        agent = Agent(
+            id=agent_id, org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id, name="Commercial Claude Agent",
+            department="Solutions", instructions="Bounded client work",
+            runtime="claude_managed_agents", data_class=DataClass.commercial, enabled=True,
+        )
+        member = WorkforceMember(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            agent_id=agent_id, member_type="agent", name="Commercial Claude Agent",
+            title="Solutions Agent", department_key="solutions",
+            responsibilities=["Client-scoped commercial workflow"], autonomy_level=1,
+            status="active", is_founder_reserved=False,
+        )
+        identity = MachineIdentity(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Client-bound Claude identity", subject_type="agent", subject_id=agent_id,
+            token_hash=digest, token_prefix=prefix,
+            scopes=["sessions:create", "tools:invoke", "tool:business.workflow.context.read"],
+            allowed_data_classes=["public", "synthetic"],
+            expires_at=now + timedelta(hours=2), created_by_user_id=security_client.founder.id,
+        )
+        db.add_all([client, agent, member, identity])
+        db.flush()
+        approval = Approval(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            action_type="security.permission.change",
+            resource_id=f"client-runtime:{client.id}:{identity.id}",
+            idempotency_key=f"commercial-grant-{uuid.uuid4().hex}",
+            request_payload={"operation": "grant_client_runtime"},
+            status=ApprovalStatus.approved, requested_by=security_client.founder.id,
+            decided_by=security_client.founder.id,
+        )
+        db.add(approval)
+        db.flush()
+        grant = ClientRuntimeAuthorization(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            client_id=client.id, machine_identity_id=identity.id,
+            runtime="claude_managed_agents", data_class="commercial",
+            purpose="Approved client workflow", evidence_reference="contract:approved-scope",
+            approval_id=approval.id, granted_by_user_id=security_client.founder.id,
+            granted_at=now, expires_at=now + timedelta(hours=1),
+        )
+        db.add(grant)
+        db.commit()
+
+        principal = MachinePrincipal(identity=identity)
+        session = create_agent_session(
+            db, principal, purpose="caller cannot broaden this",
+            data_class="commercial", ttl_seconds=1800,
+            client_runtime_authorization_id=grant.id,
+        )
+        assert session.client_id == client.id
+        assert session.client_runtime_authorization_id == grant.id
+        assert session.purpose == grant.purpose
+        assert session.expires_at <= grant.expires_at
+
+        authorized = authorize_tool_session(
+            db, principal, session_id=session.id,
+            tool_key="business.workflow.context.read", data_class="commercial",
+        )
+        assert authorized.client_id == client.id
+
+        grant.revoked_at = datetime.now(timezone.utc)
+        db.flush()
+        with pytest.raises(HTTPException) as exc:
+            authorize_tool_session(
+                db, principal, session_id=session.id,
+                tool_key="business.workflow.context.read", data_class="commercial",
+            )
+        assert exc.value.status_code == 403
+    finally:
+        db.close()

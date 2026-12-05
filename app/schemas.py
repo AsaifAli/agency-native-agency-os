@@ -164,6 +164,7 @@ class ExecutionCreate(BaseModel):
     workspace_id: str
     task_id: str
     agent_id: str
+    client_runtime_authorization_id: str | None = None
     idempotency_key: str = Field(min_length=8, max_length=160)
     max_attempts: int = Field(default=3, ge=1, le=10)
     provider_outcome: ProviderOutcomeCreate | None = None

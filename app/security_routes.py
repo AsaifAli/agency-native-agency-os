@@ -438,11 +438,27 @@ def revoke_client_runtime_authorization(
         grant.revoked_at = datetime.now(timezone.utc)
         grant.revoked_by_user_id = principal.user.id
         grant.revocation_reason = safe_reason
+        active_sessions = db.query(AgentSession.id).filter_by(
+            client_runtime_authorization_id=grant.id, status="active",
+        ).all()
+        session_ids = [row[0] for row in active_sessions]
+        if session_ids:
+            db.query(AgentSession).filter(AgentSession.id.in_(session_ids)).update(
+                {"status": "cancelled", "ended_at": grant.revoked_at},
+                synchronize_session=False,
+            )
+            db.query(MachineSessionCredential).filter(
+                MachineSessionCredential.session_id.in_(session_ids),
+                MachineSessionCredential.revoked_at.is_(None),
+            ).update(
+                {"revoked_at": grant.revoked_at, "revocation_reason": "client_runtime_authorization_revoked"},
+                synchronize_session=False,
+            )
         record_event(
             db, org_id, principal.user.id, "client_runtime_authorization.revoked",
             "client_runtime_authorization", grant.id, workspace_id,
             {"client_id": grant.client_id, "machine_identity_id": grant.machine_identity_id,
-             "reason": safe_reason},
+             "cancelled_sessions": len(session_ids), "reason": safe_reason},
         )
     db.commit()
     return {"id": grant.id, "revoked": True, "revoked_at": grant.revoked_at}

@@ -338,6 +338,22 @@ class Execution(Base):
             name="uq_execution_machine_session_scope",
         ),
         ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_execution_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_runtime_authorization_id", "client_id"],
+            ["client_runtime_authorizations.org_id", "client_runtime_authorizations.workspace_id",
+             "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
+            ondelete="RESTRICT", name="fk_execution_client_authorization_scope",
+        ),
+        CheckConstraint(
+            "(client_runtime_authorization_id IS NULL AND client_id IS NULL) OR "
+            "(client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')",
+            name="ck_execution_client_authorization_binding",
+        ),
+        ForeignKeyConstraint(
             ["org_id", "workspace_id", "machine_session_id"],
             ["agent_sessions.org_id", "agent_sessions.workspace_id", "agent_sessions.id"],
             ondelete="RESTRICT",
@@ -401,6 +417,8 @@ class Execution(Base):
     client_authorized: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )
+    client_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
 
     status: Mapped[ExecutionStatus] = mapped_column(
         Enum(ExecutionStatus), default=ExecutionStatus.queued, nullable=False

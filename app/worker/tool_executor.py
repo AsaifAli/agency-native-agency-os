@@ -72,13 +72,23 @@ def build_machine_tool_executor(
                 or execution.data_class != request.data_class
             ):
                 raise ToolExecutionRejected("EXECUTION_NOT_ACTIVE")
-            if getattr(execution.data_class, "value", execution.data_class) in {
-                "commercial", "confidential", "regulated",
-            }:
-                # This callback is a second enforcement boundary; a stale or
-                # manually altered execution cannot reach an OS tool with data
-                # classes that have no approved runtime authorization path.
+            data_class_value = getattr(execution.data_class, "value", execution.data_class)
+            if data_class_value in {"confidential", "regulated"}:
                 raise ToolExecutionRejected("DATA_CLASS_NOT_ELIGIBLE")
+            if data_class_value == "commercial":
+                from app.security_models import ClientRuntimeAuthorization
+                grant = db.query(ClientRuntimeAuthorization).filter_by(
+                    id=execution.client_runtime_authorization_id,
+                    org_id=execution.org_id, workspace_id=execution.workspace_id,
+                    client_id=execution.client_id, runtime="claude_managed_agents",
+                    data_class="commercial", revoked_at=None,
+                ).with_for_update().populate_existing().first()
+                if (
+                    grant is None or grant.expires_at is None
+                    or _as_utc(grant.expires_at) <= datetime.now(timezone.utc)
+                    or execution.runtime != "claude_managed_agents"
+                ):
+                    raise ToolExecutionRejected("CLIENT_AUTHORIZATION_INVALID")
 
             control_request = (execution.request_metadata or {}).get("control_request")
             if (
@@ -201,6 +211,7 @@ def build_machine_tool_executor(
                         purpose=f"Agent execution: {request.task_title or request.task_id}"[:240],
                         data_class=request.data_class.value,
                         ttl_seconds=ttl_seconds,
+                        client_runtime_authorization_id=execution.client_runtime_authorization_id,
                     )
                 except HTTPException as exc:
                     raise ToolExecutionRejected("MACHINE_SESSION_CREATION_DENIED") from exc

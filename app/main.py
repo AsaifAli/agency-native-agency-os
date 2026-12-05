@@ -768,6 +768,7 @@ def create_execution_endpoint(
             workspace_id=body.workspace_id,
             task_id=body.task_id,
             agent_id=body.agent_id,
+            client_runtime_authorization_id=body.client_runtime_authorization_id,
             requested_by=p.user.id,
             idempotency_key=body.idempotency_key,
             max_attempts=body.max_attempts,
