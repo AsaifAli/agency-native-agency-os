@@ -167,7 +167,6 @@ async def receive_email_provider_webhook(
         if (
             existing.message_id != item.id
             or existing.event_type != event.event_type
-            or existing.occurred_at.isoformat() != event.occurred_at.isoformat()
             or existing.payload != expected_payload
         ):
             raise HTTPException(409, "Provider event ID is already bound to different event content")
