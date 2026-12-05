@@ -8,7 +8,7 @@
 
 ## Derived-content retention
 
-- Workspace-scoped retention scrubs extracted text after the OS-owned `retention_until` deadline.
+- Workspace-scoped retention scrubs extracted text after the configured age from `content_inspected_at` (default 90 days; `ARTIFACT_EXTRACTED_TEXT_RETENTION_DAYS`).
 - Legal holds are excluded. The scrub clears extracted text, its digest, parser identifiers and redaction counts.
 - Source object bytes, artifact identity, scan evidence and lifecycle state remain intact. Physical deletion remains a separate founder-approved exact-version flow.
 - The operation is bounded, uses row locks with `SKIP LOCKED`, and records a minimized audit event.
