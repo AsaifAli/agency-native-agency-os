@@ -265,7 +265,7 @@ def _run_outbox_maintenance(
         email_provider = MockEmailProvider()
 
     with session_factory() as db:
-        dead_lettered, requeued = reconcile_outbox_events(db, limit=min(batch_size, 250))
+        requeued, dead_lettered = reconcile_outbox_events(db, limit=min(batch_size, 250))
         db.commit()
 
     handlers = build_outbox_handlers(
