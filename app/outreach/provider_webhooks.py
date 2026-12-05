@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import re
 import time
 from datetime import datetime, timezone
@@ -36,6 +37,51 @@ _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
 
 class EmailProviderWebhookError(ValueError):
     """Invalid signature, timestamp or provider envelope."""
+
+
+def resolve_email_provider_webhook_binding(key_id: str, config=settings) -> dict | None:
+    """Resolve a key ID to exactly one preconfigured tenant/provider binding.
+
+    The JSON key ring supports multiple isolated workspaces in one deployment.
+    Legacy single-workspace settings remain supported for backwards
+    compatibility. The request body never chooses its tenant or provider.
+    """
+    if not isinstance(key_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key_id) is None:
+        return None
+    raw_keyring = getattr(config, "outreach_email_webhook_keyring_json", None)
+    if raw_keyring:
+        try:
+            keyring = json.loads(raw_keyring)
+        except (TypeError, ValueError):
+            return None
+        entry = keyring.get(key_id) if isinstance(keyring, dict) else None
+        if not isinstance(entry, dict):
+            return None
+        required = {"secret", "org_id", "workspace_id", "provider"}
+        if (
+            set(entry) != required
+            or not isinstance(entry.get("secret"), str) or len(entry["secret"]) < 32
+            or not isinstance(entry.get("org_id"), str) or not entry["org_id"]
+            or not isinstance(entry.get("workspace_id"), str) or not entry["workspace_id"]
+            or re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", entry.get("provider") or "") is None
+        ):
+            return None
+        return {
+            "key_id": key_id,
+            "secret": entry["secret"],
+            "org_id": entry["org_id"],
+            "workspace_id": entry["workspace_id"],
+            "provider": entry["provider"],
+        }
+    if key_id != getattr(config, "outreach_email_webhook_key_id", ""):
+        return None
+    return {
+        "key_id": key_id,
+        "secret": getattr(config, "outreach_email_webhook_secret", None) or "",
+        "org_id": getattr(config, "outreach_email_webhook_org_id", ""),
+        "workspace_id": getattr(config, "outreach_email_webhook_workspace_id", ""),
+        "provider": getattr(config, "outreach_email_webhook_provider", ""),
+    }
 
 
 class EmailProviderEvent(BaseModel):
@@ -118,13 +164,17 @@ async def receive_email_provider_webhook(
 ):
     if not settings.outreach_email_webhooks_enabled:
         raise HTTPException(404, "Not found")
-    secret = settings.outreach_email_webhook_secret or ""
-    org_id = settings.outreach_email_webhook_org_id
-    workspace_id = settings.outreach_email_webhook_workspace_id
-    provider = settings.outreach_email_webhook_provider
+    requested_key_id = request.headers.get("x-agencyos-key-id", "").strip()
+    binding = resolve_email_provider_webhook_binding(requested_key_id)
+    if binding is None:
+        raise HTTPException(401, "Email provider is not authorized for this endpoint")
+    secret = binding["secret"]
+    org_id = binding["org_id"]
+    workspace_id = binding["workspace_id"]
+    provider = binding["provider"]
     if (
-        len(secret) < 32 or not settings.outreach_email_webhook_key_id
-        or not org_id or not workspace_id or not _PROVIDER.fullmatch(provider or "")
+        len(secret) < 32 or not org_id or not workspace_id
+        or not _PROVIDER.fullmatch(provider or "")
     ):
         raise HTTPException(503, "Email provider webhook integration is not fully configured")
 
@@ -139,7 +189,7 @@ async def receive_email_provider_webhook(
     try:
         event = verify_email_provider_webhook(
             raw, request.headers, secret,
-            expected_key_id=settings.outreach_email_webhook_key_id,
+            expected_key_id=binding["key_id"],
             clock_skew_seconds=settings.outreach_email_webhook_clock_skew_seconds,
         )
     except EmailProviderWebhookError as exc:

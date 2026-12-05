@@ -760,3 +760,55 @@ def test_signed_provider_event_id_replay_with_changed_content_is_rejected_withou
         ).count() == 1
     finally:
         db.close()
+
+
+def test_email_provider_webhook_keyring_isolates_workspace_bindings():
+    import json
+    from types import SimpleNamespace
+    from app.outreach.provider_webhooks import resolve_email_provider_webhook_binding
+
+    keyring = {
+        "client-a-mail": {
+            "secret": "a" * 40, "org_id": "org-a",
+            "workspace_id": "workspace-a", "provider": "mail_a",
+        },
+        "client-b-mail": {
+            "secret": "b" * 40, "org_id": "org-b",
+            "workspace_id": "workspace-b", "provider": "mail_b",
+        },
+    }
+    config = SimpleNamespace(
+        outreach_email_webhook_keyring_json=json.dumps(keyring),
+        outreach_email_webhook_key_id="legacy-key",
+        outreach_email_webhook_secret="legacy-secret-" + ("x" * 40),
+        outreach_email_webhook_org_id="legacy-org",
+        outreach_email_webhook_workspace_id="legacy-workspace",
+        outreach_email_webhook_provider="legacy_mail",
+    )
+    a = resolve_email_provider_webhook_binding("client-a-mail", config)
+    b = resolve_email_provider_webhook_binding("client-b-mail", config)
+    assert a["org_id"] == "org-a" and a["workspace_id"] == "workspace-a"
+    assert b["org_id"] == "org-b" and b["workspace_id"] == "workspace-b"
+    assert resolve_email_provider_webhook_binding("legacy-key", config) is None
+    assert resolve_email_provider_webhook_binding("unknown-key", config) is None
+
+
+def test_email_provider_webhook_keyring_does_not_fall_back_for_unknown_key():
+    import json
+    from types import SimpleNamespace
+    from app.outreach.provider_webhooks import resolve_email_provider_webhook_binding
+
+    config = SimpleNamespace(
+        outreach_email_webhook_keyring_json=json.dumps({
+            "known": {
+                "secret": "k" * 40, "org_id": "org-a",
+                "workspace_id": "workspace-a", "provider": "mail_a",
+            }
+        }),
+        outreach_email_webhook_key_id="legacy",
+        outreach_email_webhook_secret="l" * 40,
+        outreach_email_webhook_org_id="legacy-org",
+        outreach_email_webhook_workspace_id="legacy-workspace",
+        outreach_email_webhook_provider="legacy_mail",
+    )
+    assert resolve_email_provider_webhook_binding("legacy", config) is None

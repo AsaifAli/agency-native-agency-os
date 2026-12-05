@@ -1,4 +1,5 @@
 from typing import Literal
+import json
 import ipaddress
 import re
 from pydantic import Field, model_validator
@@ -196,6 +197,9 @@ class Settings(BaseSettings):
     outreach_email_webhook_workspace_id: str = ""
     outreach_email_webhook_provider: str = ""
     outreach_email_webhook_clock_skew_seconds: int = Field(default=300, ge=30, le=900)
+    # JSON key ring: {key_id: {secret, org_id, workspace_id, provider}}.
+    # Secrets are configuration-only and never returned by the webhook API.
+    outreach_email_webhook_keyring_json: str | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def validate_retry_settings(self):
@@ -258,15 +262,38 @@ class Settings(BaseSettings):
                 raise ValueError("N8N_WEBHOOK_SECRET must contain at least 32 characters")
             if not self.n8n_webhook_key_id or len(self.n8n_webhook_key_id) > 64 or not self.n8n_webhook_key_id.replace("-", "").replace("_", "").isalnum():
                 raise ValueError("N8N_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
+        if self.outreach_email_webhook_keyring_json:
+            try:
+                keyring = json.loads(self.outreach_email_webhook_keyring_json)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON must be valid JSON") from exc
+            if not isinstance(keyring, dict) or not 1 <= len(keyring) <= 100:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON must contain 1-100 key entries")
+            for key_id, entry in keyring.items():
+                if (
+                    not isinstance(key_id, str)
+                    or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key_id) is None
+                    or not isinstance(entry, dict)
+                    or set(entry) != {"secret", "org_id", "workspace_id", "provider"}
+                    or not isinstance(entry.get("secret"), str)
+                    or len(entry["secret"]) < 32
+                    or not isinstance(entry.get("org_id"), str) or not entry["org_id"].strip()
+                    or not isinstance(entry.get("workspace_id"), str) or not entry["workspace_id"].strip()
+                    or re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", entry.get("provider") or "") is None
+                ):
+                    raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON contains an invalid key entry")
         if self.outreach_email_webhooks_enabled:
-            if not self.outreach_email_webhook_secret or len(self.outreach_email_webhook_secret) < 32:
-                raise ValueError("OUTREACH_EMAIL_WEBHOOK_SECRET must contain at least 32 characters")
-            if not self.outreach_email_webhook_key_id or len(self.outreach_email_webhook_key_id) > 64 or not self.outreach_email_webhook_key_id.replace("-", "").replace("_", "").isalnum():
-                raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
-            if not self.outreach_email_webhook_org_id or not self.outreach_email_webhook_workspace_id:
-                raise ValueError("OUTREACH_EMAIL_WEBHOOK_ORG_ID and WORKSPACE_ID are required when enabled")
-            if re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", self.outreach_email_webhook_provider or "") is None:
-                raise ValueError("OUTREACH_EMAIL_WEBHOOK_PROVIDER is invalid")
+            if self.outreach_email_webhook_keyring_json:
+                pass
+            else:
+                if not self.outreach_email_webhook_secret or len(self.outreach_email_webhook_secret) < 32:
+                    raise ValueError("OUTREACH_EMAIL_WEBHOOK_SECRET must contain at least 32 characters")
+                if not self.outreach_email_webhook_key_id or len(self.outreach_email_webhook_key_id) > 64 or not self.outreach_email_webhook_key_id.replace("-", "").replace("_", "").isalnum():
+                    raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
+                if not self.outreach_email_webhook_org_id or not self.outreach_email_webhook_workspace_id:
+                    raise ValueError("OUTREACH_EMAIL_WEBHOOK_ORG_ID and WORKSPACE_ID are required when enabled")
+                if re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", self.outreach_email_webhook_provider or "") is None:
+                    raise ValueError("OUTREACH_EMAIL_WEBHOOK_PROVIDER is invalid")
         if self.outbox_max_retry_seconds < self.outbox_base_retry_seconds:
             raise ValueError(
                 "OUTBOX_MAX_RETRY_SECONDS must be greater than or equal "
