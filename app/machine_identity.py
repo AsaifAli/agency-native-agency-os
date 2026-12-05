@@ -297,13 +297,13 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
     session_ids = [session.id for session in rows]
     credentials_by_session: dict[str, list[MachineSessionCredential]] = {}
     if session_ids:
+        session_scopes = {
+            session.id: (session.org_id, session.workspace_id)
+            for session in rows
+        }
         credentials = (
             db.query(MachineSessionCredential)
-            .filter(
-                MachineSessionCredential.session_id.in_(session_ids),
-                MachineSessionCredential.org_id == rows[0].org_id,
-                MachineSessionCredential.workspace_id == rows[0].workspace_id,
-            )
+            .filter(MachineSessionCredential.session_id.in_(session_ids))
             .order_by(
                 MachineSessionCredential.session_id.asc(),
                 MachineSessionCredential.credential_version.asc(),
@@ -313,6 +313,10 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
             .all()
         )
         for credential in credentials:
+            if session_scopes.get(credential.session_id) != (
+                credential.org_id, credential.workspace_id,
+            ):
+                continue
             credentials_by_session.setdefault(credential.session_id, []).append(credential)
 
     for session in rows:
