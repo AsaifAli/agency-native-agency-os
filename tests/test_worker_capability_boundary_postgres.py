@@ -1603,7 +1603,7 @@ def test_worker_public_table_grants_are_least_privilege():
         "provider_spend_ledger_entries",
     }
     expected_update = {
-        "agent_sessions", "delegations", "execution_attempts",
+        "agent_sessions", "council_participants", "council_sessions", "delegations", "execution_attempts",
         "executions", "orchestration_plan_drafts", "outbox_events",
         "tasks", "tool_invocations", "data_deletion_requests",
         "provider_spend_accounts", "provider_spend_reservations", "provider_child_executions",
