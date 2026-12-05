@@ -34,7 +34,7 @@ class CouncilStart(BaseModel):
     source_references: list[str] = Field(default_factory=list, max_length=10)
     advisors: list[CouncilAdvisor] = Field(min_length=5, max_length=5)
     chairman_agent_id: str = Field(min_length=36, max_length=36)
-    client_runtime_authorization_id: str | None = Field(default=None, min_length=36, max_length=36)
+    client_runtime_authorizations: dict[str, str] = Field(default_factory=dict)
 
 
 def _status(value) -> str:
@@ -56,7 +56,8 @@ def _safe_text(value: str, *, minimum: int, maximum: int) -> str:
 def _new_execution(
     db: Session, *, session: CouncilSession, source_task: Task,
     agent_id: str, wave: str, lens: str, description: str,
-    requested_by: str, label: str | None = None,
+    requested_by: str, client_runtime_authorization_id: str | None,
+    label: str | None = None,
 ) -> CouncilParticipant:
     title = f"Council {wave.replace('_', ' ').title()}: {lens.replace('_', ' ').title()}"
     task = Task(
@@ -72,13 +73,15 @@ def _new_execution(
         task_id=task.id, agent_id=agent_id, requested_by=requested_by,
         idempotency_key=f"council:{session.id}:{wave}:{agent_id}",
         max_attempts=1, required_capability_action="task.execute",
-        client_runtime_authorization_id=session.client_runtime_authorization_id,
+        client_runtime_authorization_id=client_runtime_authorization_id,
     )
     participant = CouncilParticipant(
         org_id=session.org_id, workspace_id=session.workspace_id,
         council_session_id=session.id, wave=wave, agent_id=agent_id,
         agent_version_id=execution.agent_version_id, task_id=task.id,
         execution_id=execution.id, anonymous_label=label, lens=lens,
+        client_id=session.client_id,
+        client_runtime_authorization_id=client_runtime_authorization_id,
         status="queued",
     )
     db.add(participant)
@@ -181,11 +184,18 @@ def start_council(
     ).one_or_none() if milestone else None
     client_id = project.client_id if project else None
     data_class = next(iter(data_classes))
+    agent_ids = {item.agent_id for item in body.advisors} | {body.chairman_agent_id}
+    auth_map = body.client_runtime_authorizations
+    if len(auth_map) > 6 or any(
+        not isinstance(agent_id, str) or not isinstance(auth_id, str)
+        or len(auth_id) != 36 for agent_id, auth_id in auth_map.items()
+    ):
+        raise HTTPException(422, "Client authorization map is invalid")
     if data_class == "commercial":
-        if not client_id or not body.client_runtime_authorization_id:
-            raise HTTPException(422, "Commercial Council requires a client-owned task and founder-approved client runtime authorization")
-    elif body.client_runtime_authorization_id is not None or client_id is not None:
-        raise HTTPException(422, "Client-owned Council tasks require commercial agents and a client-scoped runtime authorization")
+        if not client_id or set(auth_map) != agent_ids:
+            raise HTTPException(422, "Commercial Council requires one founder-approved client grant per participating agent")
+    elif auth_map or client_id is not None:
+        raise HTTPException(422, "Client-owned Council tasks require commercial agents and separate client-scoped grants")
     council = CouncilSession(
         org_id=org_id, workspace_id=body.workspace_id,
         source_task_id=source_task.id, created_by=principal.user.id,
@@ -212,7 +222,8 @@ def start_council(
             participant = _new_execution(
                 db, session=council, source_task=source_task,
                 agent_id=item.agent_id, wave="advisor", lens=item.lens,
-                description=prompt, requested_by=principal.user.id, label=label,
+                description=prompt, requested_by=principal.user.id,
+                client_runtime_authorization_id=auth_map.get(item.agent_id), label=label,
             )
             if first_execution is None:
                 first_execution = db.query(Execution).filter_by(id=participant.execution_id).one()
@@ -220,7 +231,8 @@ def start_council(
             db, org_id, principal.user.id, "council.session.started",
             "council_session", council.id, body.workspace_id,
             {"advisor_count": 5, "chairman_agent_id": body.chairman_agent_id,
-             "data_class": _status(first_execution.data_class) if first_execution else None},
+             "data_class": _status(first_execution.data_class) if first_execution else None,
+             "client_scoped": client_id is not None},
         )
         db.commit()
     except Exception as exc:
@@ -293,6 +305,7 @@ def advance_council(
                     db, session=council, source_task=source_task,
                     agent_id=participant.agent_id, wave="peer_review", lens="peer_reviewer",
                     description=prompt, requested_by=principal.user.id,
+                    client_runtime_authorization_id=participant.client_runtime_authorization_id,
                     label=participant.anonymous_label,
                 )
             council.stage = "peer_review"
@@ -315,6 +328,7 @@ def advance_council(
                 db, session=council, source_task=source_task,
                 agent_id=council.chairman_agent_id, wave="chairman", lens="chairman",
                 description=question_context, requested_by=principal.user.id,
+                client_runtime_authorization_id=council.chairman_client_runtime_authorization_id,
             )
             council.stage = "chairman"
         else:

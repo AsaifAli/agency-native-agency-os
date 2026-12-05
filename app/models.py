@@ -915,10 +915,15 @@ class CouncilSession(Base):
             ondelete="RESTRICT", name="fk_council_session_source_task_scope",
         ),
         ForeignKeyConstraint(
-            ["org_id", "workspace_id", "client_runtime_authorization_id", "client_id"],
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_council_session_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "chairman_client_runtime_authorization_id", "client_id"],
             ["client_runtime_authorizations.org_id", "client_runtime_authorizations.workspace_id",
              "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
-            ondelete="RESTRICT", name="fk_council_session_client_authorization_scope",
+            ondelete="RESTRICT", name="fk_council_session_chairman_authorization_scope",
         ),
         CheckConstraint("stage IN ('advisor', 'peer_review', 'chairman', 'completed')", name="ck_council_session_stage"),
         CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelled', 'failed')", name="ck_council_session_status"),
@@ -935,7 +940,7 @@ class CouncilSession(Base):
     workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
     source_task_id: Mapped[str] = mapped_column(String(36), nullable=False)
     client_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    chairman_client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     chairman_agent_id: Mapped[str] = mapped_column(String(36), nullable=False)
     stage: Mapped[str] = mapped_column(String(24), default="advisor", nullable=False)
@@ -958,6 +963,19 @@ class CouncilParticipant(Base):
         ForeignKeyConstraint(["org_id", "workspace_id", "council_session_id"],
             ["council_sessions.org_id", "council_sessions.workspace_id", "council_sessions.id"],
             ondelete="CASCADE", name="fk_council_participant_session_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="RESTRICT", name="fk_council_participant_client_scope"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_runtime_authorization_id", "client_id"],
+            ["client_runtime_authorizations.org_id", "client_runtime_authorizations.workspace_id",
+             "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
+            ondelete="RESTRICT", name="fk_council_participant_authorization_scope"),
+        CheckConstraint(
+            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
+            name="ck_council_participant_client_authorization_pair",
+        ),
         ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "agent_version_id"],
             ["agent_versions.org_id", "agent_versions.workspace_id", "agent_versions.agent_id", "agent_versions.id"],
             ondelete="RESTRICT", name="fk_council_participant_agent_version_scope"),
@@ -981,6 +999,8 @@ class CouncilParticipant(Base):
     wave: Mapped[str] = mapped_column(String(24), nullable=False)
     agent_id: Mapped[str] = mapped_column(String(36), nullable=False)
     agent_version_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    client_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     task_id: Mapped[str] = mapped_column(String(36), nullable=False)
     execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
     anonymous_label: Mapped[str | None] = mapped_column(String(4), nullable=True)

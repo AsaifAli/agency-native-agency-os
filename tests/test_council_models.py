@@ -8,10 +8,10 @@ def test_council_records_are_tenant_scoped_and_reference_os_executions():
     sessions = Base.metadata.tables["council_sessions"]
     participants = Base.metadata.tables["council_participants"]
     assert {"org_id", "workspace_id", "source_task_id", "client_id",
-            "client_runtime_authorization_id", "chairman_agent_id",
+            "chairman_client_runtime_authorization_id", "chairman_agent_id",
             "question_sha256", "decision_question", "source_references"} <= set(sessions.columns.keys())
     assert {"council_session_id", "wave", "agent_id", "agent_version_id",
-            "task_id", "execution_id", "anonymous_label", "lens",
+            "task_id", "execution_id", "client_id", "client_runtime_authorization_id", "anonymous_label", "lens",
             "result_sha256"} <= set(participants.columns.keys())
     assert any(c.name == "fk_council_participant_execution_scope" for c in participants.constraints)
     assert any(c.name == "fk_council_participant_agent_version_scope" for c in participants.constraints)
