@@ -294,6 +294,13 @@ def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
                 ).with_for_update().one_or_none()
                 if row is None:
                     raise
+                # A commit may have succeeded even if the client lost its
+                # acknowledgement. Never turn a committed receipt back into
+                # a retry/manual-review state.
+                if row.status != "queued":
+                    recovery_db.rollback()
+                    processed += 1
+                    continue
                 row.attempts += 1
                 row.last_attempt_at = datetime.now(timezone.utc)
                 row.last_error_code = "DELETION_STEP_FAILED"

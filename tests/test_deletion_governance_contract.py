@@ -59,3 +59,8 @@ def test_deletion_retry_schedule_is_bounded_and_exponential():
     migration = Path("migrations/versions/td20261206e5_deletion_receipt_retry.py").read_text()
     assert "receipt_sha256" in migration
     assert "ix_deletion_request_due" in migration
+
+def test_deletion_recovery_does_not_rewrite_a_committed_receipt():
+    source = Path("app/deletion_governance.py").read_text()
+    assert "if row.status != \"queued\":" in source
+    assert "Never turn a committed receipt back into" in source
