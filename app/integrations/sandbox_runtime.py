@@ -24,7 +24,7 @@ class SandboxRuntime(AgentRuntime):
         if not isinstance(code, str) or not code.strip() or len(code.encode("utf-8")) > 20000:
             raise RuntimeExecutionError("A bounded sandbox_code value is required in execution metadata.")
         parsed = urlparse(settings.sandbox_controller_url)
-        if parsed.scheme != "http" or parsed.hostname not in {"sandbox-controller", "localhost", "127.0.0.1"} or parsed.port != 8090 or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username or parsed.password:
+        if parsed.scheme != "http" or parsed.hostname not in {"sandbox-controller", "host.docker.internal", "localhost", "127.0.0.1"} or parsed.port != 8090 or parsed.path not in ("", "/") or parsed.query or parsed.fragment or parsed.username or parsed.password:
             raise RuntimeNotConfiguredError("Sandbox controller URL must be a private internal HTTP origin.")
         secret = settings.sandbox_hmac_secret or ""
         if len(secret) < 32:

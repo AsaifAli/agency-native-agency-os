@@ -61,7 +61,7 @@ services:
     environment:
       PROCESS_ROLE: api
       SANDBOX_RUNTIME_ENABLED: ${SANDBOX_RUNTIME_ENABLED:-false}
-      SANDBOX_CONTROLLER_URL: http://sandbox-controller:8090
+      SANDBOX_CONTROLLER_URL: http://host.docker.internal:8090
       DATABASE_URL: postgresql+psycopg://agency_os_app:${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
       REDIS_URL: redis://redis:6379/0
     ports:
@@ -108,6 +108,8 @@ services:
       SANDBOX_HMAC_SECRET: ${SANDBOX_HMAC_SECRET:-}
       DATABASE_URL: postgresql+psycopg://agency_os_worker:${POSTGRES_WORKER_PASSWORD:?Set POSTGRES_WORKER_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
     command: ["python", "-m", "app.worker.main"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     init: true
     restart: unless-stopped
     stop_grace_period: 45s
@@ -116,34 +118,6 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-
-  sandbox-controller:
-    profiles: ["sandbox"]
-    build:
-      context: .
-      dockerfile: sandbox/Dockerfile.controller
-    user: "0:0"
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
-    pids_limit: 64
-    mem_limit: 256m
-    cpus: 0.50
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,nodev,size=32m
-    environment:
-      SANDBOX_HMAC_SECRET: ${SANDBOX_HMAC_SECRET:-}
-      AGENCY_OS_SANDBOX_IMAGE: agency-os-python-sandbox:local
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health/ready', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-    restart: unless-stopped
 
   checkpoint-worker:
     profiles: ["checkpoint"]
