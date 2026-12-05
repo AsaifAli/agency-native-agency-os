@@ -120,3 +120,37 @@ def test_upload_idempotency_rejects_different_content_for_same_request_key(uploa
     with pytest.raises(ArtifactUploadConflict, match="different upload"):
         persist_uploaded_artifact(db, upload=inspected(b"second"), **base)
     assert len(storage.objects) == 1
+
+
+
+def test_upload_classification_is_server_assigned_and_environment_gated():
+    from app.artifact_upload_service import (
+        ArtifactUploadConflict,
+        resolve_artifact_upload_classification,
+    )
+
+    assert resolve_artifact_upload_classification(app_env="development") == "synthetic"
+    assert resolve_artifact_upload_classification(app_env="test") == "synthetic"
+    for environment in ("staging", "production", "unknown"):
+        with pytest.raises(ArtifactUploadConflict, match="trusted classification policy"):
+            resolve_artifact_upload_classification(app_env=environment)
+
+
+def test_upload_service_rejects_caller_selected_non_synthetic_classification(upload_db):
+    from app.artifact_upload_service import ArtifactUploadConflict, persist_uploaded_artifact
+
+    db, org_id, workspace_id, actor_id = upload_db
+    storage = FakePrivateStorage()
+    for classification in ("public", "commercial", "confidential", "regulated"):
+        with pytest.raises(ArtifactUploadConflict, match="server-assigned synthetic"):
+            persist_uploaded_artifact(
+                db,
+                org_id=org_id,
+                workspace_id=workspace_id,
+                actor_user_id=actor_id,
+                classification=classification,
+                request_key=f"upload-class-{classification}",
+                upload=inspected(),
+                storage=storage,
+            )
+    assert storage.objects == {}
