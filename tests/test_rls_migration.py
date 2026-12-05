@@ -53,6 +53,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_report_artifacts", None)  # dedicated signed-report RLS migration
     expected.pop("red_team_evidence_orphan_reviews", None)  # dedicated founder-review RLS migration
     expected.pop("provider_usage_observations", None)
+    # Child provider threads use their own additive FORCE-RLS migration.
+    expected.pop("provider_child_executions", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
     expected.pop("provider_spend_accounts", None)
@@ -155,7 +157,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
-        "provider_usage_observations",
+        "provider_usage_observations", "provider_child_executions",
         "provider_spend_policies", "provider_spend_accounts",
         "provider_spend_reservations", "provider_spend_ledger_entries", "operational_alerts", "qa_issues", "support_cases", "support_case_messages",
         "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
@@ -214,7 +216,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "red_team_report_artifacts", "red_team_evidence_orphan_reviews",
         "project_requirements", "project_requirement_revisions",
         "requirement_task_links", "requirement_qa_issue_links",
-        "requirement_evaluation_links",
+        "requirement_evaluation_links", "provider_child_executions",
     })
     assert set(migration.WORKSPACE_TABLES) == expected
 
