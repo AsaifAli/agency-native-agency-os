@@ -205,28 +205,55 @@ def create_agent_session(
 
 
 def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_id: str, tool_key: str, data_class: str) -> AgentSession:
-    """Revalidate identity, session and client grant on every tool invocation."""
+    """Revalidate identity, session and client grant on every tool invocation.
+
+    Lock order is identity -> client grant -> session. Grant revocation uses
+    grant -> sessions, so acquiring the grant before the session prevents a
+    tool call and revocation from deadlocking while they invalidate each other.
+    """
     identity = _lock_active_identity(db, principal)
     now = _utcnow()
+    candidate = db.query(AgentSession).filter_by(
+        id=session_id, org_id=identity.org_id,
+        workspace_id=identity.workspace_id, machine_identity_id=identity.id,
+    ).populate_existing().first()
+    if candidate is None:
+        raise HTTPException(404, "Session not found")
+    candidate_binding = (
+        candidate.data_class, candidate.client_id,
+        candidate.client_runtime_authorization_id,
+    )
+
+    grant = None
+    if candidate.data_class == "commercial":
+        # Lock the grant before the session to match the revocation transaction.
+        grant = db.query(ClientRuntimeAuthorization).filter_by(
+            id=candidate.client_runtime_authorization_id,
+            org_id=identity.org_id, workspace_id=identity.workspace_id,
+            client_id=candidate.client_id, machine_identity_id=identity.id,
+            runtime="claude_managed_agents", data_class="commercial", revoked_at=None,
+        ).with_for_update().populate_existing().first()
+
     session = db.query(AgentSession).filter_by(
         id=session_id, org_id=identity.org_id,
         workspace_id=identity.workspace_id, machine_identity_id=identity.id,
     ).with_for_update().populate_existing().first()
     if session is None:
         raise HTTPException(404, "Session not found")
+    if candidate_binding != (
+        session.data_class, session.client_id,
+        session.client_runtime_authorization_id,
+    ):
+        raise HTTPException(409, "Session authorization binding changed; create a new session")
     if session.status != "active" or _as_utc(session.expires_at) <= now:
         raise HTTPException(409, "Session is not active")
     if data_class != session.data_class:
         raise HTTPException(403, "Tool data class is outside the session grant")
     if data_class == "commercial":
-        grant = db.query(ClientRuntimeAuthorization).filter_by(
-            id=session.client_runtime_authorization_id,
-            org_id=identity.org_id, workspace_id=identity.workspace_id,
-            client_id=session.client_id, machine_identity_id=identity.id,
-            runtime="claude_managed_agents", data_class="commercial", revoked_at=None,
-        ).with_for_update().populate_existing().first()
         if (
-            grant is None or _as_utc(grant.expires_at) <= now
+            grant is None or grant.id != session.client_runtime_authorization_id
+            or grant.client_id != session.client_id
+            or _as_utc(grant.expires_at) <= now
             or session.client_id is None
             or _as_utc(session.expires_at) > _as_utc(grant.expires_at)
         ):
