@@ -29,12 +29,13 @@ from app.auth import (
     issue_access_token,
 )
 from app.user_identity import get_user_by_email, get_user_by_id
-from app.domain_models import Milestone
+from app.domain_models import Milestone, QAIssue
 from app.models import (
     User,
     Workspace,
     Agent,
     Task,
+    Artifact,
     Approval,
     AuditEvent,
     Role,
@@ -1121,6 +1122,7 @@ def create_evaluation(
 
     workspace_in_org(db, org_id, body.workspace_id)
 
+    task = None
     if body.task_id:
         task = db.query(Task).filter_by(
             id=body.task_id,
@@ -1131,11 +1133,93 @@ def create_evaluation(
         if not task:
             raise HTTPException(404, "Task not found")
 
+    expected = dict(body.expected)
+    actual = dict(body.actual)
+    if body.pack_name == "completion_verification":
+        if task is None:
+            raise HTTPException(422, "completion_verification requires a workspace-scoped task_id")
+
+        # The evaluator must not accept caller-authored claims for facts the OS
+        # can resolve authoritatively. Acceptance-check assertions remain
+        # reviewer-supplied and therefore the run stays self_reported.
+        required_artifact_ids = expected.get("required_artifact_ids", [])
+        if (
+            not isinstance(required_artifact_ids, list)
+            or len(required_artifact_ids) > 100
+            or any(not isinstance(item, str) or not item.strip() or len(item) > 160
+                   for item in required_artifact_ids)
+            or len(set(required_artifact_ids)) != len(required_artifact_ids)
+        ):
+            raise HTTPException(422, "required_artifact_ids must contain at most 100 unique artifact IDs")
+        expected["workspace_id"] = body.workspace_id
+        actual["task_status"] = task.status
+        actual["task_completed_at"] = (
+            task.completed_at.isoformat() if task.completed_at is not None else None
+        )
+        actual["active_execution_count"] = (
+            db.query(Execution.id)
+            .filter(
+                Execution.org_id == org_id,
+                Execution.workspace_id == body.workspace_id,
+                Execution.task_id == task.id,
+                Execution.status.in_([
+                    ExecutionStatus.queued,
+                    ExecutionStatus.claimed,
+                    ExecutionStatus.running,
+                    ExecutionStatus.retry_wait,
+                    ExecutionStatus.paused,
+                ]),
+            )
+            .count()
+        )
+        actual["blockers"] = [
+            issue_id for (issue_id,) in (
+                db.query(QAIssue.id)
+                .filter(
+                    QAIssue.org_id == org_id,
+                    QAIssue.workspace_id == body.workspace_id,
+                    QAIssue.task_id == task.id,
+                    QAIssue.status != "closed",
+                )
+                .limit(100)
+                .all()
+            )
+        ]
+        artifacts = []
+        if required_artifact_ids:
+            artifacts = (
+                db.query(Artifact)
+                .filter(
+                    Artifact.id.in_(required_artifact_ids),
+                    Artifact.org_id == org_id,
+                    Artifact.workspace_id == body.workspace_id,
+                    Artifact.scope_type == "workspace",
+                    Artifact.scope_id == body.workspace_id,
+                    Artifact.status == "available",
+                    Artifact.scan_result == "clean",
+                    Artifact.sha256.is_not(None),
+                    Artifact.scanner_sha256 == Artifact.sha256,
+                    Artifact.byte_size > 0,
+                    Artifact.scanner_byte_size == Artifact.byte_size,
+                    Artifact.object_version.is_not(None),
+                )
+                .all()
+            )
+        actual["artifact_receipts"] = [
+            {
+                "artifact_id": artifact.id,
+                "workspace_id": artifact.workspace_id,
+                "sha256": artifact.sha256,
+                "disposition": "attached",
+            }
+            for artifact in artifacts
+        ]
+
     try:
         result = evaluate_pack(
             body.pack_name,
-            body.expected,
-            body.actual,
+            expected,
+            actual,
         )
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc

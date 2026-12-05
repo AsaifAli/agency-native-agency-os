@@ -1,12 +1,13 @@
 import os
 import uuid
+from datetime import datetime, timezone
 os.environ["DATABASE_URL"] = "sqlite:///./test_agency_os.db"
 os.environ["DEV_AUTH_ENABLED"] = "true"
 
 from fastapi.testclient import TestClient
 from app.main import app
 from app.db import Base, engine, SessionLocal
-from app.models import User, Organization, Membership, Workspace, Role, WorkspaceGrant
+from app.models import User, Organization, Membership, Workspace, Role, WorkspaceGrant, Task, Artifact
 
 
 def setup_module():
@@ -191,26 +192,116 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run():
 
 
 
-def test_completion_verification_pack_is_available_through_the_scoped_api():
+def _create_completion_evidence_task(*, status: str, completed_at=None, with_artifact: bool = False):
+    db = SessionLocal()
+    try:
+        org = db.query(Organization).filter_by(name="Evaluation Test Org").one()
+        user = db.query(User).filter_by(email="eval-owner@test.local").one()
+        task = Task(
+            org_id=org.id,
+            workspace_id="ws-eval-test",
+            title="Verify synthetic completion",
+            description="Synthetic completion evidence test.",
+            status=status,
+            created_by=user.id,
+            completed_at=completed_at,
+        )
+        db.add(task)
+        artifact_id = None
+        if with_artifact:
+            artifact_id = f"artifact-{uuid.uuid4().hex}"
+            digest = "b" * 64
+            db.add(Artifact(
+                id=artifact_id,
+                org_id=org.id,
+                workspace_id="ws-eval-test",
+                scope_type="workspace",
+                scope_id="ws-eval-test",
+                status="available",
+                classification="synthetic",
+                storage_provider="test",
+                object_key=f"ws-eval-test/{artifact_id}",
+                original_filename="evidence.txt",
+                media_type="text/plain",
+                byte_size=4,
+                sha256=digest,
+                object_version="version-1",
+                scanner_sha256=digest,
+                scanner_byte_size=4,
+                version=1,
+                created_by_principal=f"user:{user.id}",
+                scanner_name="test-scanner",
+                scanner_version="1",
+                scan_result="clean",
+            ))
+        db.commit()
+        return task.id, artifact_id
+    finally:
+        db.close()
+
+
+def test_completion_verification_pack_uses_workspace_scoped_database_evidence():
     client = TestClient(app)
     headers = {"Authorization": "Bearer dev:eval-owner@test.local"}
     org_id = _org_id()
+    task_id, artifact_id = _create_completion_evidence_task(
+        status="succeeded",
+        completed_at=datetime.now(timezone.utc),
+        with_artifact=True,
+    )
     response = client.post(
         f"/v1/orgs/{org_id}/evaluations",
         headers=headers,
         json={
             "workspace_id": "ws-eval-test",
+            "task_id": task_id,
             "pack_name": "completion_verification",
             "expected": {
-                "workspace_id": "ws-eval-test",
                 "required_acceptance_checks": ["tests_pass"],
-                "required_artifact_ids": ["artifact-demo"],
+                "required_artifact_ids": [artifact_id],
+            },
+            "actual": {
+                "task_status": "failed",
+                "task_completed_at": None,
+                "completed_acceptance_checks": ["tests_pass"],
+                "artifact_receipts": [],
+                "active_execution_count": 999,
+                "blockers": ["forged-blocker"],
+            },
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["pack_name"] == "completion_verification"
+    assert body["passed"] is True
+    assert body["verification_report"]["verdict"] == "passed"
+    assert body["verification_report"]["evidence_trust"] == "self_reported"
+    assert body["verification_report"]["release_eligible"] is False
+
+
+def test_completion_verification_ignores_forged_task_and_artifact_receipts():
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:eval-owner@test.local"}
+    org_id = _org_id()
+    task_id, _ = _create_completion_evidence_task(status="queued")
+    response = client.post(
+        f"/v1/orgs/{org_id}/evaluations",
+        headers=headers,
+        json={
+            "workspace_id": "ws-eval-test",
+            "task_id": task_id,
+            "pack_name": "completion_verification",
+            "expected": {
+                "required_acceptance_checks": ["tests_pass"],
+                "required_artifact_ids": ["artifact-not-present"],
             },
             "actual": {
                 "task_status": "completed",
+                "task_completed_at": "2026-12-05T08:00:00+00:00",
                 "completed_acceptance_checks": ["tests_pass"],
                 "artifact_receipts": [{
-                    "artifact_id": "artifact-demo",
+                    "artifact_id": "artifact-not-present",
                     "workspace_id": "ws-eval-test",
                     "sha256": "b" * 64,
                     "disposition": "attached",
@@ -223,6 +314,23 @@ def test_completion_verification_pack_is_available_through_the_scoped_api():
 
     assert response.status_code == 201, response.text
     body = response.json()
-    assert body["pack_name"] == "completion_verification"
-    assert body["verification_report"]["verdict"] == "passed"
-    assert body["verification_report"]["release_eligible"] is False
+    assert body["passed"] is False
+    assert body["gate_results"]["task_terminal"]["actual"] == 0.0
+    assert body["gate_results"]["artifact_receipt_coverage"]["actual"] == 0.0
+
+
+def test_completion_verification_requires_a_workspace_scoped_task():
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:eval-owner@test.local"}
+    org_id = _org_id()
+    response = client.post(
+        f"/v1/orgs/{org_id}/evaluations",
+        headers=headers,
+        json={
+            "workspace_id": "ws-eval-test",
+            "pack_name": "completion_verification",
+            "expected": {"required_acceptance_checks": ["tests_pass"]},
+            "actual": {"task_status": "completed", "task_completed_at": "2026-12-05T08:00:00+00:00"},
+        },
+    )
+    assert response.status_code == 422, response.text

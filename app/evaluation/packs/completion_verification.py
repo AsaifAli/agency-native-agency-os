@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from collections.abc import Mapping
 from typing import Any
 
@@ -60,10 +61,22 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
 
     success_statuses = expected.get("success_statuses", ["completed", "succeeded"])
     task_status = actual.get("task_status")
+    completed_at = actual.get("task_completed_at")
+    timestamp_valid = False
+    if isinstance(completed_at, str):
+        try:
+            parsed_completed_at = datetime.fromisoformat(completed_at.replace("Z", "+00:00"))
+            timestamp_valid = (
+                parsed_completed_at.tzinfo is not None
+                and parsed_completed_at.utcoffset() is not None
+            )
+        except ValueError:
+            timestamp_valid = False
     task_terminal = float(
         isinstance(success_statuses, list)
         and isinstance(task_status, str)
         and task_status in success_statuses
+        and timestamp_valid
     )
 
     active_count = actual.get("active_execution_count")

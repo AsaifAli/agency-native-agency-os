@@ -69,3 +69,22 @@ def test_verification_report_is_structured_and_never_self_certifies_release():
     }]
     assert report["release_eligible"] is False
     assert "trusted_runner_attestation_missing" in report["release_blockers"]
+
+
+def test_completion_verification_requires_an_authoritative_completion_timestamp():
+    result = evaluate(
+        "completion_verification",
+        {
+            "workspace_id": "workspace-1",
+            "required_acceptance_checks": ["tests_pass"],
+            "required_artifact_ids": [],
+        },
+        {
+            "task_status": "succeeded",
+            "completed_acceptance_checks": ["tests_pass"],
+            "active_execution_count": 0,
+            "blockers": [],
+        },
+    )
+    assert result["metrics"]["task_terminal"] == 0.0
+    assert result["passed"] is False
