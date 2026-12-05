@@ -22,6 +22,7 @@ import httpx
 from app.agent_registry_service import validate_runtime_config
 from app.config import settings
 from app.tool_registry import managed_agent_custom_tool_definitions
+from app.prompt_safety import append_agent_safety_boundary
 
 
 class AgentProvisioningError(RuntimeError):
@@ -145,6 +146,11 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
         raise AgentProvisioningError("description must be at most 1000 characters.")
     if manifest.get("data_class") not in {"public", "synthetic"}:
         raise AgentProvisioningError("Claude Managed Agents provisioning is restricted to public/synthetic data.")
+    system = append_agent_safety_boundary(system)
+    if len(system) > 50000:
+        raise AgentProvisioningError(
+            "system plus the mandatory Agency OS safety boundary must be at most 50000 characters."
+        )
     model = _validate_model(manifest.get("model"))
 
     tool_names = manifest.get("tool_names", [])
