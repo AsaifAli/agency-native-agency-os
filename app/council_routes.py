@@ -202,7 +202,7 @@ def start_council(
         chairman_agent_id=body.chairman_agent_id, stage="advisor",
         status="running", question_sha256=hashlib.sha256(question.encode("utf-8")).hexdigest(),
         decision_question=question, source_references=references,
-        client_id=client_id, client_runtime_authorization_id=body.client_runtime_authorization_id,
+        client_id=client_id, chairman_client_runtime_authorization_id=auth_map.get(body.chairman_agent_id),
     )
     db.add(council)
     db.flush()

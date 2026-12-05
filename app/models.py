@@ -349,8 +349,8 @@ class Execution(Base):
             ondelete="RESTRICT", name="fk_execution_client_authorization_scope",
         ),
         CheckConstraint(
-            "(client_runtime_authorization_id IS NULL AND client_id IS NULL) OR "
-            "(client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')",
+            "(chairman_chairman_client_runtime_authorization_id IS NULL AND client_id IS NULL) OR "
+            "(chairman_chairman_client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')",
             name="ck_execution_client_authorization_binding",
         ),
         ForeignKeyConstraint(
@@ -929,8 +929,8 @@ class CouncilSession(Base):
         CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelled', 'failed')", name="ck_council_session_status"),
         CheckConstraint("length(question_sha256) = 64", name="ck_council_question_sha256"),
         CheckConstraint(
-            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
-            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
+            "(client_id IS NULL AND chairman_chairman_client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND chairman_chairman_client_runtime_authorization_id IS NOT NULL)",
             name="ck_council_client_authorization_pair",
         ),
         Index("ix_council_session_scope_status", "org_id", "workspace_id", "status", "created_at"),
@@ -972,8 +972,8 @@ class CouncilParticipant(Base):
              "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
             ondelete="RESTRICT", name="fk_council_participant_authorization_scope"),
         CheckConstraint(
-            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
-            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
+            "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)",
             name="ck_council_participant_client_authorization_pair",
         ),
         ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "agent_version_id"],

@@ -42,7 +42,7 @@ def upgrade() -> None:
         sa.CheckConstraint("stage IN ('advisor', 'peer_review', 'chairman', 'completed')", name="ck_council_session_stage"),
         sa.CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelled', 'failed')", name="ck_council_session_status"),
         sa.CheckConstraint("length(question_sha256) = 64", name="ck_council_question_sha256"),
-        sa.CheckConstraint("(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR (client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)", name="ck_council_client_authorization_pair"),
+        sa.CheckConstraint("(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR (client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)", name="ck_council_client_authorization_pair"),
     )
     op.create_index("ix_council_session_scope_status", "council_sessions", ["org_id", "workspace_id", "status", "created_at"])
     op.create_table(
@@ -79,8 +79,8 @@ def upgrade() -> None:
              "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
             ondelete="RESTRICT", name="fk_council_participant_authorization_scope"),
         sa.CheckConstraint(
-            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
-            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
+            "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)",
             name="ck_council_participant_client_authorization_pair"),
         sa.ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "agent_version_id"],
             ["agent_versions.org_id", "agent_versions.workspace_id", "agent_versions.agent_id", "agent_versions.id"],
