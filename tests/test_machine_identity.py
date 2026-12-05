@@ -2156,3 +2156,107 @@ def test_monitoring_identity_cannot_create_agent_sessions(security_client):
     finally:
         db.rollback()
         db.close()
+
+
+def test_tool_gateway_consumes_exact_founder_approval_and_replays_without_reconsuming(
+    security_client, monkeypatch,
+):
+    from app.tool_registry import HealthReadInput, HealthReadOutput, ToolSpec
+    import app.tool_gateway as gateway
+
+    tool_key = "approval.required"
+    spec = ToolSpec(
+        key=tool_key,
+        provider_name="approval_required_tool",
+        version="1.0.0",
+        description="Synthetic approval-gated test tool.",
+        risk_level="high",
+        allowed_data_classes=("public",),
+        required_action="task.execute",
+        minimum_scope="workspace",
+        requires_approval=True,
+        input_model=HealthReadInput,
+        output_model=HealthReadOutput,
+    )
+    monkeypatch.setattr(gateway, "get_tool", lambda key: spec if key == tool_key else None)
+    monkeypatch.setattr(
+        gateway, "execute_tool",
+        lambda *args, **kwargs: {"service": "test", "database": "ok"},
+    )
+
+    issued = _create_identity(
+        security_client,
+        scopes=["sessions:create", "tools:invoke", f"tool:{tool_key}"],
+        classes=["public"],
+    )
+    headers = {"Authorization": "Bearer " + issued["token"]}
+    session = security_client.post(
+        "/v1/machine/sessions",
+        headers=headers,
+        json={"purpose": "Approval-gated synthetic test", "data_class": "public", "ttl_seconds": 600},
+    )
+    assert session.status_code == 201, session.text
+
+    binding_response = security_client.post(
+        f"/v1/machine/tools/{tool_key}/approval-binding",
+        headers=headers,
+        json={"session_id": session.json()["id"], "input": {}},
+    )
+    assert binding_response.status_code == 200, binding_response.text
+    binding = binding_response.json()
+
+    db = security_client.factory()
+    try:
+        approval = Approval(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            action_type="tool.invoke",
+            resource_id=binding["resource_id"],
+            idempotency_key=f"tool-approval-{uuid.uuid4().hex}",
+            request_payload=binding["request_payload"],
+            status=ApprovalStatus.approved,
+            requested_by=security_client.founder.id,
+            decided_by=security_client.founder.id,
+            decided_at=datetime.now(timezone.utc),
+        )
+        db.add(approval)
+        db.commit()
+        approval_id = approval.id
+    finally:
+        db.close()
+
+    request_body = {
+        "session_id": session.json()["id"],
+        "input": {},
+        "approval_id": approval_id,
+    }
+    response = security_client.post(
+        f"/v1/machine/tools/{tool_key}/invoke",
+        headers={**headers, "Idempotency-Key": "approval-test-0001"},
+        json=request_body,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {"service": "test", "database": "ok"}
+    assert response.json()["replayed"] is False
+
+    db = security_client.factory()
+    try:
+        stored_approval = db.get(Approval, approval_id)
+        assert stored_approval.consumed_at is not None
+        assert stored_approval.consumed_by == security_client.founder.id
+        assert db.query(ToolInvocation).filter_by(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            idempotency_key="approval-test-0001",
+            status="succeeded",
+        ).count() == 1
+    finally:
+        db.close()
+
+    replay = security_client.post(
+        f"/v1/machine/tools/{tool_key}/invoke",
+        headers={**headers, "Idempotency-Key": "approval-test-0001"},
+        json=request_body,
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["replayed"] is True
