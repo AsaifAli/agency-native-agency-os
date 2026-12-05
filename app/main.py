@@ -74,7 +74,10 @@ from app.browser_sessions import (
 from app.log_sanitization import configure_log_redaction
 from app.artifact_gateway import inspect_upload, ArtifactValidationError
 from app.artifact_storage import build_artifact_storage
-from app.artifact_upload_service import (\n    persist_uploaded_artifact, ArtifactUploadConflict,\n    resolve_artifact_upload_classification,\n)
+from app.artifact_upload_service import (
+    persist_uploaded_artifact, ArtifactUploadConflict,
+    resolve_artifact_upload_classification,
+)
 from app.artifact_operations import enqueue_artifact_operation, ArtifactOperationError
 from app.artifact_storage import validate_private_object_receipt
 
