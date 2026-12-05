@@ -550,6 +550,7 @@ def test_worker_stops_starting_maintenance_stages_after_shutdown(monkeypatch):
     retention = Mock(return_value={
         "agent_sessions_scrubbed": 0,
         "tool_payloads_purged": 0,
+        "artifact_extracted_content_purged": 0,
     })
     outbox = Mock(return_value=(0, 0, 0, 0))
     provider_usage = Mock(return_value=0)
