@@ -4,7 +4,7 @@ import hashlib
 import json
 from datetime import datetime
 from typing import Mapping
-from app.red_team_attestation import verify_runner_attestation
+from app.red_team_attestation import sign_runner_attestation, verify_runner_attestation
 
 
 def evaluation_evidence_reference(*, pack_name: str, expected: dict, actual: dict, result: dict) -> str:
@@ -24,6 +24,70 @@ def evaluation_runner_context(*, org_id: str, workspace_id: str, run_id: str, pa
         "pack_version": suite_revision + ":" + dataset_revision,
         "outcome": "passed" if result["passed"] else "failed",
         "passed": result["passed"], "evidence_references": evidence_references,
+    }
+
+
+
+def build_evaluation_runner_manifest(
+    *,
+    org_id: str,
+    workspace_id: str,
+    run_id: str,
+    pack_name: str,
+    commit_sha: str,
+    environment: str,
+    data_class: str,
+    suite_revision: str,
+    dataset_revision: str,
+    expected: dict,
+    actual: dict,
+    result: dict,
+    started_at: datetime,
+    finished_at: datetime,
+    evidence_references: list[str],
+    runner_id: str,
+    key_id: str,
+    runner_image_digest: str,
+    toolchain_digest: str,
+    private_key_b64: str,
+) -> dict:
+    """Runner-side manifest builder. Call only inside the isolated trusted runner."""
+    evidence_digest = evaluation_evidence_reference(
+        pack_name=pack_name, expected=expected, actual=actual, result=result,
+    )
+    if evidence_digest not in evidence_references:
+        raise ValueError("evidence_references must include the deterministic evaluation evidence digest")
+    if started_at.tzinfo is None or finished_at.tzinfo is None or started_at > finished_at:
+        raise ValueError("runner execution timestamps must be timezone-aware and ordered")
+    context = evaluation_runner_context(
+        org_id=org_id, workspace_id=workspace_id, run_id=run_id,
+        pack_name=pack_name, commit_sha=commit_sha, environment=environment,
+        data_class=data_class, suite_revision=suite_revision,
+        dataset_revision=dataset_revision, result=result,
+        evidence_references=evidence_references,
+    )
+    payload = {
+        "schema_version": 1,
+        "runner_image_digest": runner_image_digest,
+        "toolchain_digest": toolchain_digest,
+        "runner_id": runner_id,
+        "key_id": key_id,
+        **context,
+        "execution_started_at": started_at.isoformat(),
+        "execution_finished_at": finished_at.isoformat(),
+    }
+    attestation = sign_runner_attestation(payload=payload, private_key_b64=private_key_b64)
+    return {
+        "run_id": run_id,
+        "commit_sha": commit_sha,
+        "environment": environment,
+        "data_class": data_class,
+        "suite_revision": suite_revision,
+        "dataset_revision": dataset_revision,
+        "started_at": started_at.isoformat(),
+        "finished_at": finished_at.isoformat(),
+        "evidence_references": evidence_references,
+        "attestation": attestation,
     }
 
 
