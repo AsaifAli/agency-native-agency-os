@@ -208,6 +208,7 @@ def _run_retention_maintenance(
             limit=min(batch_size, 1000),
             agent_session_days=settings.agent_session_metadata_retention_days,
             tool_invocation_payload_days=settings.tool_invocation_payload_retention_days,
+            artifact_extracted_text_days=settings.artifact_extracted_text_retention_days,
         )
         db.commit()
     return result
