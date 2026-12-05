@@ -1,3 +1,29 @@
+# Agency OS — authoritative implementation status
+
+> Updated 2026-12-06 against `main` at `644b188228dd74f4d9139a840d137a7f3100fc4d`.
+> This top-level status is authoritative. Older dated checkpoint sections below are historical snapshots; later implementation entries supersede earlier "remaining" statements.
+
+## Current implementation disposition
+
+| Area | Current code disposition | Remaining boundary |
+|---|---|---|
+| Workforce/specialists | **Implemented:** exact stable specialist-key to durable workspace-position binding; founder-only assignment/unassignment; no implicit activation or permission grant. | Tests are committed but consolidated validation remains pending. |
+| Learning/skill evolution | **Implemented:** workspace-scoped, idempotent outcomes tied to successful same-workspace executions; minimum five observations and 0.70 average gate; version-pinned proposals; founder-only approval creates and activates a new immutable AgentVersion. | Scores are reviewer-entered observations, not an automatic independent evaluator. Effectiveness quality depends on evidence/reviewer integrity. |
+| Retention/deletion | **Implemented in bounded scope:** worker maintenance scrubs terminal session metadata, old tool invocation payloads and expired derived artifact text; browser-session retention, exact-version artifact deletion and provider Vault credential cleanup have separate lifecycle paths. | Not global erasure: source/business records, provider-side copies outside supported APIs, logs/traces/backups and backup expiry require explicit per-system retention policies and deletion receipts. Legal holds must remain effective. |
+| Runtime isolation | **Implemented:** hardened API/worker service containers with non-root users, read-only root filesystems, dropped capabilities, no-new-privileges, noexec tmpfs, CPU/PID/memory/swap and file-descriptor ceilings. | Not a per-execution hostile-code sandbox. Do not run arbitrary customer code in the shared API/worker process. A dedicated isolated runner with enforced filesystem, network-egress and resource policy is a separate architecture tranche. |
+| Execution/financial governance | **Implemented:** worker-owned provider spend reservations, workspace monthly caps, idempotent settlement/reconciliation and founder-configured cumulative Council budget (USD cents) checked under a Council-row lock across reserved/settled/uncertain reservations. | Provider child-thread lifecycle and usage attribution remain limited to provider evidence; budget concurrency and PostgreSQL behavior need local integration validation. |
+| Claude Managed Agents | **Implemented as an adapter boundary:** runtime readiness diagnostics, constrained environment validation, execution adapter, event/webhook intake and MCP credential lifecycle; no secret values are returned by readiness. | Live provisioning, webhook registration, provider account verification and smoke tests require Anthropic credentials/account access and are intentionally not claimed. |
+
+## Verification boundary
+
+- The relevant implementation and regression-test code is committed to `main`.
+- The latest implementation commits are `3fc0524`, `1c9b81f` and `644b188`.
+- **Not verified in this implementation pass:** full pytest, PostgreSQL RLS/FK behavior, Alembic upgrade against a disposable database, Docker Compose startup/resource enforcement, frontend checks, or live provider operations.
+- No production deployment, hostile-code sandbox, provider-side global deletion, or regulatory compliance claim is made.
+- The next phase is consolidated local verification and remediation of any failures. Do not perform a destructive migration or data purge until a backup/recovery path is confirmed.
+
+---
+
 
 ### Council result-integrity hardening — 2026-12-06
 
