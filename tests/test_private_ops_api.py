@@ -10,7 +10,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
 from app.models import FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant, Agent, Task, Execution, DataClass, ExecutionStatus
-from app.domain_models import Lead, Opportunity
+from app.domain_models import Client, Lead, Opportunity
 from app.private_ops_routes import router
 
 
@@ -29,10 +29,12 @@ def private_ops_client():
     db.add_all([ws, other_ws, Membership(org_id=org.id, user_id=user.id, role=Role.owner),
                 FounderAuthority(org_id=org.id, user_id=user.id, grant_source="test"),
                 WorkspaceGrant(org_id=org.id, workspace_id=ws.id, user_id=user.id, granted_by=user.id)])
+    client_record = Client(org_id=org.id, workspace_id=ws.id, name="Northwind", created_by=user.id)
+    db.add(client_record); db.flush()
     lead = Lead(org_id=org.id, workspace_id=ws.id, company_name="Northwind", contact_name="Buyer",
-                email="buyer@example.test", source="website", created_by=user.id)
+                email="buyer@example.test", source="website", created_by=user.id, client_id=client_record.id)
     opportunity = Opportunity(org_id=org.id, workspace_id=ws.id, title="AI discovery",
-        amount_minor=250000, currency="INR", probability=50, owner_user_id=user.id)
+        amount_minor=250000, currency="INR", probability=50, owner_user_id=user.id, client_id=client_record.id)
     db.add_all([lead, opportunity]); db.commit()
     app = FastAPI(); app.include_router(router)
     principal = {"user": user}
@@ -46,7 +48,7 @@ def private_ops_client():
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_principal] = lambda: Principal(user=principal["user"])
     client = TestClient(app)
-    client.org_id, client.ws_id, client.other_ws_id, client.lead_id, client.opportunity_id, client.user_id = org.id, ws.id, other_ws.id, lead.id, opportunity.id, user.id
+    client.org_id, client.ws_id, client.other_ws_id, client.lead_id, client.opportunity_id, client.user_id, client.client_id = org.id, ws.id, other_ws.id, lead.id, opportunity.id, user.id, client_record.id
     client.session_factory = factory
     client.set_principal = lambda selected_user: principal.update(user=selected_user)
     yield client
@@ -351,7 +353,7 @@ def test_managed_agent_business_context_is_workspace_scoped_and_uses_approved_kn
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-context-001",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-context-001",
         )
     finally:
         db.close()
