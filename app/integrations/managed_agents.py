@@ -1042,6 +1042,63 @@ class ManagedAgentsRuntime(AgentRuntime):
         return processed
 
 
+    def _wait_for_session_event(self, client: httpx.Client, session_id: str) -> bool:
+        """Use the provider SSE stream as a wake-up hint; history remains canonical.
+
+        The stream is opened only when explicitly enabled. Event deltas are
+        intentionally ignored: only complete events wake the worker, which then
+        reloads canonical event history and re-runs every OS authorization check.
+        A timeout, unsupported endpoint or transport failure falls back to the
+        existing bounded polling interval.
+        """
+        if getattr(self.config, "claude_managed_streaming_enabled", False) is not True:
+            self.sleep(self.config.claude_managed_poll_interval_seconds)
+            return False
+
+        buffered_data: list[str] = []
+        buffered_size = 0
+        timeout_seconds = self.config.claude_managed_poll_interval_seconds
+        try:
+            with client.stream(
+                "GET",
+                f"/v1/sessions/{session_id}/events/stream",
+                timeout=timeout_seconds,
+            ) as response:
+                if response.status_code != 200:
+                    self.sleep(timeout_seconds)
+                    return False
+                for line in response.iter_lines():
+                    if line.startswith("data:"):
+                        fragment = line[5:].lstrip()
+                        buffered_size += len(fragment)
+                        if buffered_size > 65_536:
+                            break
+                        buffered_data.append(fragment)
+                        continue
+                    if line or not buffered_data:
+                        continue
+                    raw_event = "\\n".join(buffered_data)
+                    buffered_data = []
+                    buffered_size = 0
+                    try:
+                        event = json.loads(raw_event)
+                    except (TypeError, ValueError):
+                        continue
+                    if (
+                        isinstance(event, dict)
+                        and event.get("type") not in {"event_start", "event_delta"}
+                        and isinstance(event.get("id"), str)
+                        and isinstance(event.get("type"), str)
+                    ):
+                        return True
+        except httpx.HTTPError:
+            # The event stream is an optimization, never a dependency for
+            # execution correctness or provider history reconciliation.
+            pass
+
+        self.sleep(timeout_seconds)
+        return False
+
     def _list_events(self, client: httpx.Client, session_id: str) -> list[dict]:
         events: list[dict] = []
         page: str | None = None
