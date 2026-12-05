@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import secrets
+import tempfile
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -69,6 +70,9 @@ from app.browser_sessions import (
     rotate_browser_session,
 )
 from app.log_sanitization import configure_log_redaction
+from app.artifact_gateway import inspect_upload, ArtifactValidationError
+from app.artifact_storage import build_artifact_storage
+from app.artifact_upload_service import persist_uploaded_artifact, ArtifactUploadConflict
 
 configure_log_redaction()
 from app.security_models import BrowserSession  # noqa: F401 — register browser session metadata
@@ -1383,3 +1387,89 @@ app.include_router(provider_spend_router)
 # Workspace-scoped append-only Delivery requirement traceability.
 from app.requirement_routes import router as requirement_router
 app.include_router(requirement_router)
+
+
+@app.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/artifacts", status_code=202)
+async def upload_workspace_artifact(
+    org_id: str,
+    workspace_id: str,
+    request: Request,
+    filename: str,
+    classification: str = "synthetic",
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Accept a bounded raw-byte upload and enqueue an exact-version malware scan.
+
+    Send the file bytes as the request body, with Content-Type, filename query
+    parameter, and Idempotency-Key header. The object remains quarantined until
+    the worker records a clean scan verdict for the exact version and digest.
+    """
+    require_membership(org_id, p, db)
+    require_workspace_access(org_id, workspace_id, p, db)
+    if not settings.artifact_s3_enabled or not settings.artifact_clamav_enabled:
+        raise HTTPException(503, "Private artifact storage and malware scanning must be configured")
+    if request.headers.get("content-encoding", "identity").lower() != "identity":
+        raise HTTPException(415, "Compressed request bodies are not accepted")
+    request_key = request.headers.get("idempotency-key", "")
+    if not request_key:
+        raise HTTPException(400, "Idempotency-Key header is required")
+    max_bytes = min(settings.artifact_upload_max_bytes, settings.artifact_clamav_max_bytes)
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "Content-Length is invalid") from None
+        if declared_size < 1 or declared_size > max_bytes:
+            raise HTTPException(413, "Artifact exceeds the configured upload size limit")
+
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b") as spool:
+            total = 0
+            async for chunk in request.stream():
+                if not isinstance(chunk, bytes):
+                    raise HTTPException(400, "Upload stream is invalid")
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(413, "Artifact exceeds the configured upload size limit")
+                spool.write(chunk)
+            spool.seek(0)
+            upload = inspect_upload(
+                chunks=iter(lambda: spool.read(64 * 1024), b""),
+                filename=filename,
+                declared_media_type=request.headers.get("content-type", ""),
+                max_bytes=max_bytes,
+            )
+    except ArtifactValidationError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    storage = build_artifact_storage(settings)
+    if storage is None:
+        raise HTTPException(503, "Private artifact storage is unavailable")
+    try:
+        artifact = persist_uploaded_artifact(
+            db,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            actor_user_id=p.user.id,
+            classification=classification,
+            request_key=request_key,
+            upload=upload,
+            storage=storage,
+        )
+    except ArtifactUploadConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "Artifact upload could not be committed safely") from None
+    return {
+        "artifact_id": artifact.id,
+        "workspace_id": artifact.workspace_id,
+        "status": artifact.status,
+        "version": artifact.version,
+        "media_type": artifact.media_type,
+        "byte_size": artifact.byte_size,
+        "sha256": artifact.sha256,
+        "message": "Artifact is quarantined pending an exact-version malware scan",
+    }

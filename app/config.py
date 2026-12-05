@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     artifact_s3_workspace_external_id: str | None = Field(default=None, repr=False)
     artifact_s3_prefix: str = "client-artifacts"
     artifact_s3_force_path_style: bool = False
+    artifact_upload_max_bytes: int = Field(default=20971520, ge=1024, le=104857600)
 
     # Exact-version private S3 evidence storage is opt-in and worker-only.
     red_team_evidence_s3_enabled: bool = False
