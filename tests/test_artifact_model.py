@@ -235,3 +235,14 @@ def test_base_metadata_registers_task_milestone_target_when_models_are_imported(
         for constraint in Base.metadata.tables["tasks"].foreign_key_constraints
     }
 
+
+
+def test_artifact_content_inspection_metadata_is_present_and_bounded():
+    columns = Artifact.__table__.columns
+    for name in (
+        "content_inspection_status", "extracted_text", "extracted_text_sha256",
+        "content_redaction_counts", "content_parser", "content_parser_version",
+        "content_inspected_at",
+    ):
+        assert name in columns
+    assert columns["content_inspection_status"].nullable is False

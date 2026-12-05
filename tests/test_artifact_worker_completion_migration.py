@@ -39,3 +39,23 @@ def test_artifact_worker_completion_migration_is_forward_only():
     )
     sql = path.read_text(encoding="utf-8")
     assert "Unsafe downgrade refused" in sql
+
+
+def test_artifact_content_inspection_migration_is_tenant_bound_and_lease_fenced():
+    path = Path("migrations/versions/td20261205c3_artifact_content_inspection.py")
+    sql = path.read_text(encoding="utf-8")
+    compile(sql, str(path), "exec")
+    assert 'revision = "td20261205c3"' in sql
+    assert 'down_revision = "td20261205b2"' in sql
+    assert "complete_artifact_scan_with_inspection" in sql
+    assert "SECURITY DEFINER" in sql
+    assert "session_user <> 'agency_os_worker'" in sql
+    assert "complete_artifact_scan(" in sql
+    assert "worker_workspace_transaction_context" in sql
+    assert "worker_has_workspace_context" in sql
+    assert "delivery.aggregate_id = p_artifact_id" in sql
+    assert "delivery.status = 'published'" in sql
+    assert "p_redaction_counts::json" in sql
+    assert "GRANT EXECUTE" in sql
+    assert "TO agency_os_worker" in sql
+    assert "FROM PUBLIC, agency_os_app" in sql

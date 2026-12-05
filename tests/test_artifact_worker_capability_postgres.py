@@ -1,5 +1,6 @@
 """PostgreSQL proof for the artifact worker's lease-bound metadata capability."""
 
+import hashlib
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -159,6 +160,12 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
                 "object_version": "object-generation-1",
                 "sha256": "a" * 64,
                 "byte_size": 128,
+                "content_inspection_status": "inspected",
+                "extracted_text": "sanitized synthetic artifact",
+                "extracted_text_sha256": hashlib.sha256(b"sanitized synthetic artifact").hexdigest(),
+                "redaction_counts": {},
+                "content_parser": "utf8-text",
+                "content_parser_version": "1",
             },
         )
         with Admin() as db:
@@ -170,6 +177,12 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             assert completed.scan_result == "clean"
             assert completed.scanner_sha256 == "a" * 64
             assert completed.scanner_byte_size == 128
+            assert completed.content_inspection_status == "inspected"
+            assert completed.extracted_text == "sanitized synthetic artifact"
+            assert completed.extracted_text_sha256 == hashlib.sha256(
+                b"sanitized synthetic artifact"
+            ).hexdigest()
+            assert completed.content_redaction_counts == {}
             scan_delivery = db.query(OutboxEvent).filter_by(id=event_id).one()
             assert scan_delivery.status == "published"
             assert scan_delivery.claimed_by is None
