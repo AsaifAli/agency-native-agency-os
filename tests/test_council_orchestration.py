@@ -89,3 +89,25 @@ def test_council_treats_unknown_execution_state_as_failed_and_starts_cancellatio
     assert all_done is False
     assert failed is True
     assert participant.status == "failed"
+
+
+def test_council_marks_success_without_usable_result_as_failed_wave():
+    participant = SimpleNamespace(
+        execution_id="exec-empty", org_id="org-1", workspace_id="ws-1",
+        status="queued", result_sha256="stale-digest",
+    )
+    execution = SimpleNamespace(status=SimpleNamespace(value="succeeded"), result={"usage": {"input_tokens": 1}})
+
+    class Query:
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def one_or_none(self): return execution
+
+    class DB:
+        def query(self, _model): return Query()
+
+    all_done, failed = _refresh_wave(DB(), [participant])
+    assert all_done is False
+    assert failed is True
+    assert participant.status == "failed"
+    assert participant.result_sha256 is None
