@@ -51,3 +51,13 @@ All three routes require Founder Authority in the target organization. Promotion
 - Add client-specific data policy and runtime eligibility before any commercial/client data is admitted.
 - Add controlled Revenue tools for CRM updates, opportunity creation and proposal preparation.
 - Keep outbound communication, pricing, contracts and payments behind their existing approval and suppression controls.
+
+
+## Controlled public-source fetching
+
+- Tool key: `revenue.lead.research.source.fetch` (version `1.0.0`).
+- Uses the fixed Firecrawl v2 `/scrape` endpoint, one explicit HTTPS URL per call, Markdown-only/main-content extraction, a bounded provider timeout, a 20,000-character output cap and no application-side redirect following.
+- Rejects credentials, non-HTTPS URLs, non-standard ports, fragments, localhost/private/reserved IPs and private/local host suffixes. If Firecrawl reports a final source URL on a different hostname, the fetch is rejected for manual review.
+- Provider credentials are read only from the worker/API process environment as `FIRECRAWL_API_KEY`; the key is never accepted in tool input or returned to the agent. Missing credentials fail closed.
+- Returned title and page text pass through the Data Protection Gateway before being returned. The content is untrusted source material, not verified fact; agents must preserve the supplied URL and observation time when citing claims. The fetch tool does not create leads, contact people, crawl domains, enrich contacts, send outreach or independently prove claims.
+- External activation requires a Firecrawl account/key, account-side retention review, rate/cost limits and worker egress policy. Do not send client/confidential data to this public research provider.

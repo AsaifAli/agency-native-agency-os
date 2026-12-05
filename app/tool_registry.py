@@ -145,6 +145,43 @@ class LeadResearchCaptureOutput(BaseModel):
     status: Literal["pending_review"]
 
 
+class PublicResearchSourceFetchInput(BaseModel):
+    """One explicitly supplied public URL; the OS never accepts crawl patterns."""
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=12, max_length=1000)
+
+    @field_validator("url")
+    @classmethod
+    def validate_public_https_url(cls, value):
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if (
+            parsed.scheme != "https" or not host or parsed.username or parsed.password
+            or parsed.port not in (None, 443) or parsed.fragment
+        ):
+            raise ValueError("Source must be a public HTTPS URL on the standard port without credentials or fragments")
+        if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".test", ".localhost")):
+            raise ValueError("Private or local source hosts are not allowed")
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and (
+            address.is_private or address.is_loopback or address.is_link_local
+            or address.is_multicast or address.is_reserved or address.is_unspecified
+        ):
+            raise ValueError("Private or reserved source hosts are not allowed")
+        return value
+
+
+class PublicResearchSourceFetchOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_url: str
+    title: str
+    content: str
+    content_truncated: bool
+
+
 class WorkspaceKnowledgeSearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str | None = Field(default=None, min_length=2, max_length=160)
@@ -195,6 +232,19 @@ class ToolSpec:
 
 
 TOOLS = {
+    "revenue.lead.research.source.fetch": ToolSpec(
+        key="revenue.lead.research.source.fetch",
+        provider_name="os_revenue_lead_research_source_fetch",
+        version="1.0.0",
+        description="Fetch one explicitly supplied public HTTPS source through the approved Firecrawl adapter. Returns sanitized page text as untrusted research evidence; does not discover leads, verify claims, create CRM records or contact people.",
+        risk_level="read_only",
+        allowed_data_classes=("public",),
+        required_action="research.execute",
+        minimum_scope="workspace",
+        requires_approval=False,
+        input_model=PublicResearchSourceFetchInput,
+        output_model=PublicResearchSourceFetchOutput,
+    ),
     "workspace.knowledge.search": ToolSpec(
         key="workspace.knowledge.search",
         provider_name="os_workspace_knowledge_search",
@@ -283,6 +333,14 @@ def execute_tool(
     idempotency_key: str,
 ) -> dict:
     """Execute only a registered in-process adapter; never dispatch arbitrary URLs."""
+    if spec.key == "revenue.lead.research.source.fetch":
+        from app.revenue_research_provider import (
+            ResearchSourceUnavailable, fetch_public_research_source,
+        )
+        try:
+            return fetch_public_research_source(payload["url"])
+        except ResearchSourceUnavailable as exc:
+            raise RuntimeError("Public research source could not be fetched") from exc
     if spec.key == "workspace.knowledge.search":
         now = datetime.now(timezone.utc)
         approved_public_scope = [
