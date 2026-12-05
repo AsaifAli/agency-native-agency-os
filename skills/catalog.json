@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.5.0",
+  "catalog_version": "1.6.0",
   "policy": {
     "default_enabled": false,
     "default_allowed_tools": [],
@@ -113,6 +113,12 @@
       "revision": "fde57a886a2b912fba7223c75c0f5619609da92b",
       "license": "Proprietary, first-party Agency OS content.",
       "use": "First-party operational and security governance skills authored for this Agency OS repository."
+    },
+    "llm-council": {
+      "repository": "https://github.com/aiwithremy/claude-skills-llm-council",
+      "revision": "main (reviewed 2026-12-05; pinned file SHA a56ea2b20238d347b0d17e43b730fa544cb60a22)",
+      "license": "License file not present in inspected repository tree; do not redistribute upstream source verbatim.",
+      "use": "Methodology reference. Agency OS adaptation rewritten for provider-neutral Agent Registry, tenant scope, DPG and approval governance; no upstream code or runtime imported."
     }
   },
   "skills": [
@@ -757,6 +763,29 @@
       "recommended_departments": [
         "quality-assurance-security",
         "ai-engineering"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "llm-council",
+      "path": "decision-intelligence/llm-council/SKILL.md",
+      "category": "decision-intelligence",
+      "description": "Use a governed five-lens independent review, anonymous peer critique and chairman synthesis for consequential uncertain decisions.",
+      "sources": [
+        "llm-council"
+      ],
+      "recommended_departments": [
+        "chief-of-staff",
+        "executive-strategy",
+        "ai-engineering",
+        "quality-assurance-security",
+        "finance-operations"
       ],
       "review_status": "reviewed",
       "enabled": false,

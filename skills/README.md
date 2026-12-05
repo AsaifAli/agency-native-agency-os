@@ -9,3 +9,8 @@ This directory contains reviewed, repository-owned adaptations in the Agent Skil
 - No skill can grant tools, permissions, provider-side execution, or approval authority.
 
 Do not copy upstream scripts, hooks, assets, or full skill directories without reviewing the exact source revision, license, security implications, and data-flow requirements.
+
+
+## Decision intelligence
+
+- `llm-council`: governed multi-perspective decision review for consequential uncertain choices. It is advisory only and does not grant tools, approvals or execution authority.
