@@ -930,8 +930,8 @@ class CouncilSession(Base):
         CheckConstraint("length(question_sha256) = 64", name="ck_council_question_sha256"),
         CheckConstraint("provider_budget_limit_minor > 0 AND provider_budget_limit_minor <= 1000000", name="ck_council_provider_budget_positive"),
         CheckConstraint(
-            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
-            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
+            "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)",
             name="ck_council_client_authorization_pair",
         ),
         Index("ix_council_session_scope_status", "org_id", "workspace_id", "status", "created_at"),
