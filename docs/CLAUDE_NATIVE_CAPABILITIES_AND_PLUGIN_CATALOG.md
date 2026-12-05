@@ -99,7 +99,7 @@ Do not treat a coordinator, roster entry, Markdown profile or provider thread as
 | Vaults | Use for narrowly scoped external MCP credentials | Keep secrets out of prompts; credential and tool scopes must match OS grants |
 | SSE event deltas | Next native integration | Replaces polling for live progress; deltas are provisional UI signals, not durable audit events |
 | Webhooks | Next native integration | Signed notifications should wake workers; fetch canonical provider events and deduplicate before state changes |
-| Memory Stores | Defer | OS-owned workspace memory, retention, deletion and client-policy controls must remain authoritative |
+| Memory Stores | Opt-in read-only integration implemented | Immutable workspace-scoped AgentVersion may pin a provider store; runtime verifies exact OS org/workspace metadata, requires the restricted read toolset, and attaches only `read_only`. Postgres KnowledgeItems remain authoritative; provider-side sync, retention/deletion reconciliation and live-provider acceptance remain separate gates |
 | Dreams | Defer | Research-preview capability; memory promotion requires evaluation and founder-governed review |
 | GitHub repository mounts | Defer by default | A mounted repo expands the provider sandbox's read scope and may bypass OS-scoped repository authorization |
 | File uploads/resources | Use OS artifact gateway first | Need scoped artifact IDs, malware/type checks, retention and cleanup before provider mounts |
