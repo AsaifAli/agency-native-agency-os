@@ -119,6 +119,8 @@ class Settings(BaseSettings):
     claude_managed_session_budget_cents: int = Field(default=250, ge=1, le=100000)
     claude_managed_timeout_seconds: int = Field(default=900, ge=30, le=3600)
     claude_managed_poll_interval_seconds: float = Field(default=2.0, ge=0.2, le=30)
+    # Optional provider SSE wake-up; canonical event history remains authoritative.
+    claude_managed_streaming_enabled: bool = False
     anthropic_request_timeout_seconds: float = Field(default=20.0, ge=1, le=120)
     # Signed Anthropic Managed Agents webhook is an optional wake-up/audit hint.
     claude_managed_webhooks_enabled: bool = False
