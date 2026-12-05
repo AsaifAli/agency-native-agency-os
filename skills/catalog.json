@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.3.0",
+  "catalog_version": "1.4.0",
   "policy": {
     "default_enabled": false,
     "default_allowed_tools": [],
@@ -83,6 +83,30 @@
       "revision": "Documentation reviewed 2026-11-28; page reference rather than a Git revision.",
       "license": "Anthropic product documentation; summarized facts only, no source text copied.",
       "use": "Grounded Cowork capabilities and operating caveats including Projects, connectors, browser work, local files, subagents, scheduled tasks and deliverables."
+    },
+    "gstack": {
+      "repository": "https://github.com/garrytan/gstack",
+      "revision": "41750a2f55bce2636aad7a718440f50dfeab18e1",
+      "license": "MIT",
+      "use": "Reviewed role-oriented engineering workflows, CI cost auditing, review precision and safe command guardrails. Agency OS skill is independently authored; no upstream scripts or hooks imported."
+    },
+    "agency-agents": {
+      "repository": "https://github.com/msitarzewski/agency-agents",
+      "revision": "dca2ec4dfad654e7e0b355786aa79566ecdeb7d1",
+      "license": "MIT",
+      "use": "Reviewed as a role-definition catalogue; no agent prompts or executable files imported. Existing OS departments, Agent Registry, capabilities and founder approval remain authoritative."
+    },
+    "skills-cli": {
+      "repository": "https://github.com/vercel-labs/skills",
+      "revision": "71e158fd4abf3aa2f1c9d51d06e83d74a1cfa862",
+      "license": "MIT",
+      "use": "Reviewed as a discovery and installation CLI; no automatic installation or trust delegation. Each candidate skill still requires OS provenance, license, digest and security admission."
+    },
+    "hexstrike-ai": {
+      "repository": "https://github.com/0x4m4/hexstrike-ai",
+      "revision": "d689933ff579d839c676c82b231f8e98326c5f04",
+      "license": "MIT",
+      "use": "Security runner architecture reference only. No package, MCP server, scanner, exploit tool or script imported or executed. Any future integration must run behind a separately isolated broker with default-deny network policy and signed evidence."
     }
   },
   "skills": [
@@ -646,6 +670,27 @@
       ],
       "recommended_departments": [
         "client-success-support"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "ci-cost-governance",
+      "path": "ci-cost-governance/SKILL.md",
+      "category": "engineering-operations",
+      "description": "Review CI workflows for reliability, runner cost, concurrency, cache correctness, bounded execution, and visible failure reporting before changing pipeline configuration.",
+      "sources": [
+        "gstack"
+      ],
+      "recommended_departments": [
+        "infrastructure-it-operations",
+        "quality-assurance-security",
+        "ai-engineering"
       ],
       "review_status": "reviewed",
       "enabled": false,
