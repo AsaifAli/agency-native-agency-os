@@ -8,6 +8,10 @@ class WorkforceInit(BaseModel):
     workspace_id: str
 
 
+class WorkforcePositionAssignment(BaseModel):
+    member_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+
 class WorkforceCapabilityCreate(BaseModel):
     capability_key: str = Field(min_length=3, max_length=120)
     scope: str = Field(default="workspace", pattern="^(self|team|workspace)$")
