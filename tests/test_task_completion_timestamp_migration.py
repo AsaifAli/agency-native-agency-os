@@ -5,15 +5,15 @@ from alembic.script import ScriptDirectory
 
 
 MIGRATION = Path(
-    "migrations/versions/td20261205a1_task_completion_timestamp.py"
+    "migrations/versions/td20261205b2_task_completion_timestamp.py"
 )
 
 
 def test_task_completion_timestamp_migration_extends_the_existing_single_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
-    revision = script.get_revision("td20261205a1")
+    revision = script.get_revision("td20261205b2")
     assert revision.down_revision == "p1q3r5s7t9u1"
-    assert script.get_heads() == ["td20261205a1"]
+    assert script.get_heads() == ["td20261205b2"]
 
 
 def test_task_completion_backfill_uses_only_authoritative_successful_executions():
