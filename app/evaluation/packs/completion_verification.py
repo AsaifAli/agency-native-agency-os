@@ -59,7 +59,8 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
     else:
         artifact_coverage = 1.0
 
-    success_statuses = expected.get("success_statuses", ["completed", "succeeded"])
+    # Terminal states are code-owned; caller-provided expected values cannot
+    # broaden the set of statuses treated as successful.
     task_status = actual.get("task_status")
     completed_at = actual.get("task_completed_at")
     timestamp_valid = False
@@ -73,9 +74,8 @@ def evaluate(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, floa
         except ValueError:
             timestamp_valid = False
     task_terminal = float(
-        isinstance(success_statuses, list)
-        and isinstance(task_status, str)
-        and task_status in success_statuses
+        isinstance(task_status, str)
+        and task_status in {"completed", "succeeded", "done"}
         and timestamp_valid
     )
 

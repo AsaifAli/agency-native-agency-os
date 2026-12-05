@@ -259,6 +259,7 @@ def test_completion_verification_pack_uses_workspace_scoped_database_evidence():
             "expected": {
                 "required_acceptance_checks": ["tests_pass"],
                 "required_artifact_ids": [artifact_id],
+                "success_statuses": ["queued"],
             },
             "actual": {
                 "task_status": "failed",

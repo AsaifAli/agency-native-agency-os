@@ -88,3 +88,24 @@ def test_completion_verification_requires_an_authoritative_completion_timestamp(
     )
     assert result["metrics"]["task_terminal"] == 0.0
     assert result["passed"] is False
+
+
+def test_completion_verification_does_not_accept_caller_defined_success_statuses():
+    result = evaluate(
+        "completion_verification",
+        {
+            "workspace_id": "workspace-1",
+            "required_acceptance_checks": ["tests_pass"],
+            "required_artifact_ids": [],
+            "success_statuses": ["queued"],
+        },
+        {
+            "task_status": "succeeded",
+            "task_completed_at": "2026-12-05T08:00:00+00:00",
+            "completed_acceptance_checks": ["tests_pass"],
+            "active_execution_count": 0,
+            "blockers": [],
+        },
+    )
+    assert result["metrics"]["task_terminal"] == 1.0
+    assert result["passed"] is True
