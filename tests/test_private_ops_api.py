@@ -380,7 +380,7 @@ def test_managed_agent_business_context_never_returns_contact_email(private_ops_
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-context-002",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-context-002",
         )
     finally:
         db.close()
@@ -414,7 +414,7 @@ def test_managed_agent_business_draft_save_persists_only_a_founder_reviewable_dr
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-draft-001",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-draft-001",
         )
         db.commit()
         draft = db.query(BusinessDraft).filter_by(id=result["draft_id"]).one()
@@ -458,7 +458,7 @@ def test_meeting_proposal_context_excludes_binding_financial_terms(private_ops_c
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-context-no-pricing-001",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-context-no-pricing-001",
         )
     finally:
         db.close()
@@ -509,7 +509,7 @@ def test_legal_hold_knowledge_remains_available_after_retention_date(private_ops
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-context-legal-hold-001",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-context-legal-hold-001",
         )
     finally:
         db.close()
@@ -565,7 +565,7 @@ def test_legal_hold_knowledge_can_be_cited_in_business_draft_after_retention_dat
     db = c.session_factory()
     try:
         result = execute_tool(
-            db, spec, payload, identity=identity, idempotency_key="business-draft-legal-hold-001",
+            db, spec, payload, identity=identity, session=SimpleNamespace(data_class="commercial", client_id=c.client_id, client_runtime_authorization_id="test-client-grant"), idempotency_key="business-draft-legal-hold-001",
         )
         db.commit()
         assert result["status"] == "draft"
