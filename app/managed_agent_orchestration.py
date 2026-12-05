@@ -308,17 +308,26 @@ def persist_provider_child_execution_snapshot(
                 status = CASE
                     WHEN provider_child_executions.status = 'terminated'
                         THEN 'terminated'
+                    WHEN provider_child_executions.status IN ('running', 'idle', 'rescheduled')
+                         AND EXCLUDED.status = 'created'
+                        THEN provider_child_executions.status
                     ELSE EXCLUDED.status
                 END,
                 last_provider_event_id = CASE
                     WHEN provider_child_executions.status = 'terminated'
                          AND EXCLUDED.status != 'terminated'
                         THEN provider_child_executions.last_provider_event_id
+                    WHEN provider_child_executions.status IN ('running', 'idle', 'rescheduled')
+                         AND EXCLUDED.status = 'created'
+                        THEN provider_child_executions.last_provider_event_id
                     ELSE EXCLUDED.last_provider_event_id
                 END,
                 last_provider_event_type = CASE
                     WHEN provider_child_executions.status = 'terminated'
                          AND EXCLUDED.status != 'terminated'
+                        THEN provider_child_executions.last_provider_event_type
+                    WHEN provider_child_executions.status IN ('running', 'idle', 'rescheduled')
+                         AND EXCLUDED.status = 'created'
                         THEN provider_child_executions.last_provider_event_type
                     ELSE EXCLUDED.last_provider_event_type
                 END,
