@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
@@ -101,7 +102,13 @@ def purge_due_retention_data(
         db.query(Artifact)
         .filter(
             Artifact.content_inspected_at.is_not(None),
-            Artifact.content_inspected_at <= artifact_content_cutoff,
+            or_(
+                Artifact.content_inspected_at <= artifact_content_cutoff,
+                and_(
+                    Artifact.retention_until.is_not(None),
+                    Artifact.retention_until <= now,
+                ),
+            ),
             Artifact.legal_hold.is_(False),
             Artifact.content_inspection_status == "inspected",
             Artifact.extracted_text.is_not(None),
