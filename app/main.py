@@ -1135,7 +1135,7 @@ def create_evaluation(
 
     expected = dict(body.expected)
     actual = dict(body.actual)
-    if body.pack_name == "completion_verification":
+    if str(body.pack_name).strip().lower() == "completion_verification":
         if task is None:
             raise HTTPException(422, "completion_verification requires a workspace-scoped task_id")
 
@@ -1153,9 +1153,16 @@ def create_evaluation(
             raise HTTPException(422, "required_artifact_ids must contain at most 100 unique artifact IDs")
         expected["workspace_id"] = body.workspace_id
         actual["task_status"] = task.status
-        actual["task_completed_at"] = (
-            task.completed_at.isoformat() if task.completed_at is not None else None
-        )
+        completed_at = task.completed_at
+        if completed_at is not None:
+            # SQLite does not preserve timezone metadata for DateTime(timezone=True).
+            # Treat its naive value as UTC; PostgreSQL values are normalized to UTC.
+            completed_at = (
+                completed_at.replace(tzinfo=timezone.utc)
+                if completed_at.tzinfo is None
+                else completed_at.astimezone(timezone.utc)
+            )
+        actual["task_completed_at"] = completed_at.isoformat() if completed_at is not None else None
         actual["active_execution_count"] = (
             db.query(Execution.id)
             .filter(
