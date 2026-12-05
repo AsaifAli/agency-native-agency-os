@@ -161,14 +161,14 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 media_type="text/plain",
                 byte_size=10,
                 created_by_principal="test:retention",
-                retention_until=now - timedelta(days=1),
+                
                 content_inspection_status="inspected",
                 extracted_text=content,
                 extracted_text_sha256=digest,
                 content_redaction_counts={"EMAIL": 1},
                 content_parser="utf8",
                 content_parser_version="1",
-                content_inspected_at=now - timedelta(days=2),
+                content_inspected_at=now - timedelta(days=91),
             )
             held = Artifact(
                 org_id=org.id,
@@ -183,14 +183,14 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 byte_size=10,
                 created_by_principal="test:retention",
                 legal_hold=True,
-                retention_until=now - timedelta(days=30),
+                
                 content_inspection_status="inspected",
                 extracted_text="Legal hold text",
                 extracted_text_sha256=hashlib.sha256(b"Legal hold text").hexdigest(),
                 content_redaction_counts={},
                 content_parser="utf8",
                 content_parser_version="1",
-                content_inspected_at=now - timedelta(days=31),
+                content_inspected_at=now - timedelta(days=91),
             )
             db.add_all([expired, held])
             db.flush()
@@ -210,7 +210,7 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
             assert expired.content_parser_version is None
             # Retention scrubbing is not physical object deletion or a lifecycle transition.
             assert expired.status == "rejected"
-            assert expired.retention_until.date() == (now - timedelta(days=1)).date()
+            assert expired.content_inspected_at.date() == (now - timedelta(days=91)).date()
             assert held.content_inspection_status == "inspected"
             assert held.extracted_text == "Legal hold text"
 
