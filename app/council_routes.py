@@ -121,7 +121,17 @@ def _refresh_wave(db: Session, participants: list[CouncilParticipant]) -> tuple[
         if participant.status in {"failed", "cancelled"}:
             failed = True
         if state == "succeeded":
-            detail = _execution_detail(execution, maximum=12000)
+            try:
+                detail = _execution_detail(execution, maximum=12000)
+            except HTTPException:
+                # A provider success without a usable persisted result is not a
+                # successful Council contribution. Fail the wave closed so the
+                # existing cancellation path stops the other participants.
+                participant.status = "failed"
+                participant.result_sha256 = None
+                all_done = False
+                failed = True
+                continue
             participant.result_sha256 = hashlib.sha256(detail.encode("utf-8")).hexdigest()
     return all_done, failed
 
@@ -355,7 +365,7 @@ def advance_council(
             )
             for participant, _detail in outputs:
                 prompt = (
-                    f"Decision question:\\n{council.decision_question}\\n\\n"
+                    f"Decision question:\n{council.decision_question}\n\n"
                     "Review these anonymized independent Council responses. Do not infer identities. "
                     "Identify the strongest response and why, the largest blind spot, shared omissions, "
                     "and factual claims requiring verification. Assess reasoning and evidence, not labels.\n\n"
@@ -373,8 +383,8 @@ def advance_council(
             advisor_outputs = _ordered_outputs(db, council, "advisor")
             review_outputs = _ordered_outputs(db, council, "peer_review")
             question_context = (
-                f"Decision question:\\n{council.decision_question}\\n\\n"
-                f"Authorized source references: {json.dumps(council.source_references or [])}\\n\\n"
+                f"Decision question:\n{council.decision_question}\n\n"
+                f"Authorized source references: {json.dumps(council.source_references or [])}\n\n"
                 "Prepare the chairman synthesis for this decision. Distinguish verified evidence, "
                 "judgment and assumptions; explain agreement and disagreement; surface peer-review "
                 "blind spots; assess risk, reversibility and what evidence changes the recommendation. "
