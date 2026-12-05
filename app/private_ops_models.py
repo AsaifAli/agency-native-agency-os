@@ -102,6 +102,7 @@ class LearningOutcome(Base):
     __tablename__ = "learning_outcomes"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_learning_outcome_idempotency"),
+        UniqueConstraint("org_id", "workspace_id", "candidate_id", "execution_id", "outcome_key", name="uq_learning_outcome_execution_metric"),
         ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"], ondelete="CASCADE", name="fk_learning_outcome_workspace_scope"),
         ForeignKeyConstraint(["org_id", "workspace_id", "candidate_id"], ["learning_candidates.org_id", "learning_candidates.workspace_id", "learning_candidates.id"], ondelete="CASCADE", name="fk_learning_outcome_candidate_scope"),
         ForeignKeyConstraint(["org_id", "workspace_id", "execution_id"], ["executions.org_id", "executions.workspace_id", "executions.id"], ondelete="RESTRICT", name="fk_learning_outcome_execution_scope"),

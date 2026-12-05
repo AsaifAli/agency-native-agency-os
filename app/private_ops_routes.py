@@ -313,7 +313,16 @@ def record_learning_outcome(candidate_id: str, body: LearningOutcomeCreate, org_
     if data_class not in {"synthetic", "public", "internal"}:
         raise HTTPException(403, "Outcome evidence from commercial or regulated execution is not admitted")
     safe_evidence = _safe(body.evidence_reference, 240)
+    role = require_membership(org_id, p, db)
+    if role != Role.reviewer and not has_founder_authority(db, org_id, p.user.id):
+        raise HTTPException(403, "Founder or reviewer authority is required to record learning outcomes")
     db.query(Workspace).filter_by(id=body.workspace_id, org_id=org_id).with_for_update().first()
+    same_metric = db.query(LearningOutcome).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, candidate_id=candidate_id,
+        execution_id=body.execution_id, outcome_key=body.outcome_key,
+    ).one_or_none()
+    if same_metric is not None and same_metric.idempotency_key != body.idempotency_key:
+        raise HTTPException(409, "This execution already has an outcome for the selected metric")
     existing = db.query(LearningOutcome).filter_by(
         org_id=org_id, workspace_id=body.workspace_id, idempotency_key=body.idempotency_key).one_or_none()
     if existing is not None:

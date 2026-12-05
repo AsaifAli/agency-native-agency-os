@@ -31,6 +31,7 @@ def upgrade() -> None:
         sa.Column("observed_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("created_by", sa.String(36), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False),
         sa.UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_learning_outcome_idempotency"),
+        sa.UniqueConstraint("org_id", "workspace_id", "candidate_id", "execution_id", "outcome_key", name="uq_learning_outcome_execution_metric"),
         sa.CheckConstraint("score >= 0 AND score <= 1", name="ck_learning_outcome_score"),
         sa.ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"],
             ondelete="CASCADE", name="fk_learning_outcome_workspace_scope"),
