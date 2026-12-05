@@ -309,7 +309,7 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
                 MachineSessionCredential.credential_version.asc(),
                 MachineSessionCredential.id.asc(),
             )
-            .with_for_update(skip_locked=True)
+            .with_for_update()
             .all()
         )
         for credential in credentials:
