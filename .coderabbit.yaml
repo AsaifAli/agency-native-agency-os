@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
 # CodeRabbit configuration for the internal Agency OS repository.
 # Findings are advisory; deterministic CI and founder approval govern merges.
 reviews:
@@ -41,7 +42,7 @@ reviews:
       - "[skip-review]"
   tools:
     ast-grep:
-      essential: true
+      essential_rules: true
     shellcheck:
       enabled: true
     markdownlint:
