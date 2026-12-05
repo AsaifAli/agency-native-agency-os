@@ -1,5 +1,5 @@
 """Private AI business workflows: durable OS records, no model/runtime ownership."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,6 +13,7 @@ from app.models import Role, Approval, Workspace, Execution, ExecutionStatus
 from app.domain_models import Client, Lead, Opportunity, Project
 from app.operations_models import Proposal, InvoiceRecord
 from app.private_ops_models import KnowledgeItem, BusinessDraft, LearningCandidate
+from app.business_workflows import verify_business_sources
 
 router = APIRouter(prefix="/v1/orgs/{org_id}", tags=["private-operations"])
 WRITERS = {Role.owner, Role.admin, Role.operator}
@@ -261,13 +262,8 @@ def review_learning_candidate(candidate_id: str, body: LearningCandidateReview, 
     db.commit(); db.refresh(candidate)
     return _learning_candidate_out(candidate)
 
-def _verify_sources(db: Session, org_id: str, workspace_id: str, refs: list[dict]) -> None:
-    allowed = {"lead": Lead, "opportunity": Opportunity, "invoice": InvoiceRecord, "project": Project, "proposal": Proposal}
-    for ref in refs:
-        if set(ref) != {"type", "id"} or ref["type"] not in allowed or not isinstance(ref["id"], str):
-            raise HTTPException(422, "Each source reference must contain a supported type and id")
-        exists = db.query(allowed[ref["type"]].id).filter_by(id=ref["id"], org_id=org_id, workspace_id=workspace_id).first()
-        if not exists: raise HTTPException(404, "A referenced source record was not found in this workspace")
+def _verify_sources(db: Session, org_id: str, workspace_id: str, kind: str, refs: list[dict]) -> None:
+    verify_business_sources(db, org_id, workspace_id, kind, refs)
 
 def _draft_out(d):
     return {"id": d.id, "workspace_id": d.workspace_id, "kind": d.kind, "source_refs": d.source_refs,
@@ -277,7 +273,7 @@ def _draft_out(d):
 @router.post("/business-drafts", status_code=201)
 def create_business_draft(body: DraftCreate, org_id: str, db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
     _access(db, org_id, body.workspace_id, p, write=True)
-    _verify_sources(db, org_id, body.workspace_id, body.source_refs)
+    _verify_sources(db, org_id, body.workspace_id, body.kind, body.source_refs)
     if body.kind == "front_desk" and not any(x["type"] == "lead" for x in body.source_refs):
         raise HTTPException(422, "Front-desk drafts must reference a lead")
     if body.kind == "meeting_proposal" and not any(x["type"] in {"opportunity", "project"} for x in body.source_refs):
@@ -344,20 +340,104 @@ def receivables_aging(org_id: str, workspace_id: str = Query(min_length=1), as_o
 @router.get("/founder-brief")
 def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
                   db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    """Read-only source-backed founder snapshot; it never executes the suggested actions."""
     _access(db, org_id, workspace_id, p)
     today = datetime.now(timezone.utc)
-    overdue = db.query(InvoiceRecord).filter(InvoiceRecord.org_id == org_id, InvoiceRecord.workspace_id == workspace_id,
-        InvoiceRecord.status.in_(["issued", "partially_paid"]), InvoiceRecord.due_date < today,
-        InvoiceRecord.paid_minor < InvoiceRecord.amount_minor).count()
-    return {"generated_at": today, "workspace_id": workspace_id,
-        "signals": {
-            "new_leads": db.query(Lead).filter_by(org_id=org_id, workspace_id=workspace_id, stage="new").count(),
-            "open_opportunities": db.query(Opportunity).filter(Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id,
-                Opportunity.stage.notin_(["won", "lost"])).count(),
-            "proposals_pending": db.query(Proposal).filter_by(org_id=org_id, workspace_id=workspace_id, status="pending_approval").count(),
-            "overdue_invoices": overdue,
-            "active_projects": db.query(Project).filter(Project.org_id == org_id, Project.workspace_id == workspace_id,
-                Project.status.in_(["active", "in_progress"])).count(),
-            "pending_approvals": db.query(Approval).filter_by(org_id=org_id, workspace_id=workspace_id, status="pending").count(),
-        },
-        "note": "Read-only operational count snapshot. Open the corresponding OS modules for source records; no model-generated claims or external actions are performed."}
+    overdue_rows = db.query(InvoiceRecord).filter(
+        InvoiceRecord.org_id == org_id,
+        InvoiceRecord.workspace_id == workspace_id,
+        InvoiceRecord.status.in_(["issued", "partially_paid"]),
+        InvoiceRecord.due_date < today,
+        InvoiceRecord.paid_minor < InvoiceRecord.amount_minor,
+    ).order_by(InvoiceRecord.due_date.asc()).limit(25).all()
+    overdue_actions = []
+    overdue_by_currency: dict[str, int] = {}
+    for invoice in overdue_rows:
+        outstanding = max(0, invoice.amount_minor - invoice.paid_minor)
+        overdue_by_currency[invoice.currency] = overdue_by_currency.get(invoice.currency, 0) + outstanding
+        due = invoice.due_date
+        if due.tzinfo is None:
+            due = due.replace(tzinfo=timezone.utc)
+        client = db.query(Client).filter_by(
+            id=invoice.client_id, org_id=org_id, workspace_id=workspace_id
+        ).first()
+        overdue_actions.append({
+            "type": "invoice", "resource_id": invoice.id,
+            "label": f"{invoice.invoice_number} · {client.name if client else 'Client'}",
+            "priority": "high", "amount_minor": outstanding,
+            "currency": invoice.currency, "due_at": invoice.due_date.isoformat(),
+            "days_overdue": max(1, (today - due).days),
+        })
+
+    pending_proposal_rows = db.query(Proposal).filter_by(
+        org_id=org_id, workspace_id=workspace_id, status="pending_approval"
+    ).order_by(Proposal.created_at.asc()).limit(20).all()
+    proposal_actions = [{
+        "type": "proposal", "resource_id": item.id,
+        "label": item.title, "priority": "normal",
+        "amount_minor": item.amount_minor, "currency": item.currency,
+        "created_at": item.created_at.isoformat(),
+    } for item in pending_proposal_rows]
+
+    approval_rows = db.query(Approval).filter_by(
+        org_id=org_id, workspace_id=workspace_id, status="pending"
+    ).order_by(Approval.created_at.asc()).limit(20).all()
+    approval_actions = [{
+        "type": "approval", "resource_id": item.id,
+        "label": item.action_type, "priority": "normal",
+        "created_at": item.created_at.isoformat(),
+    } for item in approval_rows]
+
+    overdue_projects = db.query(Project).filter(
+        Project.org_id == org_id, Project.workspace_id == workspace_id,
+        Project.status.in_(["active", "in_progress"]),
+        Project.due_date.is_not(None), Project.due_date < today,
+    ).order_by(Project.due_date.asc()).limit(20).all()
+    project_actions = [{
+        "type": "project", "resource_id": item.id,
+        "label": item.name, "priority": "high",
+        "due_at": item.due_date.isoformat() if item.due_date else None,
+    } for item in overdue_projects]
+
+    stale_cutoff = today - timedelta(days=7)
+    stale_leads = db.query(Lead).filter(
+        Lead.org_id == org_id, Lead.workspace_id == workspace_id,
+        Lead.stage == "new", Lead.created_at <= stale_cutoff,
+    ).order_by(Lead.created_at.asc()).limit(20).all()
+    lead_actions = [{
+        "type": "lead", "resource_id": item.id,
+        "label": item.company_name, "priority": "normal",
+        "created_at": item.created_at.isoformat(),
+    } for item in stale_leads]
+
+    action_items = (overdue_actions + project_actions + proposal_actions + approval_actions + lead_actions)[:50]
+    signals = {
+        "new_leads": db.query(Lead).filter_by(
+            org_id=org_id, workspace_id=workspace_id, stage="new"
+        ).count(),
+        "open_opportunities": db.query(Opportunity).filter(
+            Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id,
+            Opportunity.stage.notin_(["won", "lost"]),
+        ).count(),
+        "proposals_pending": len(pending_proposal_rows),
+        "overdue_invoices": len(overdue_rows),
+        "active_projects": db.query(Project).filter(
+            Project.org_id == org_id, Project.workspace_id == workspace_id,
+            Project.status.in_(["active", "in_progress"]),
+        ).count(),
+        "overdue_projects": len(overdue_projects),
+        "stale_new_leads": len(stale_leads),
+        "pending_approvals": len(approval_rows),
+    }
+    return {
+        "generated_at": today,
+        "workspace_id": workspace_id,
+        "signals": signals,
+        "receivables_outstanding_by_currency_minor": overdue_by_currency,
+        "action_items": action_items,
+        "note": (
+            "Read-only operational snapshot derived from current OS records. "
+            "Action items link to source records and are recommendations for founder review; "
+            "no model-generated claims, communications, approvals or external actions are performed."
+        ),
+    }

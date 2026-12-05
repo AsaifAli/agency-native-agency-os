@@ -1,3 +1,5 @@
+from alembic import op
+
 """Converge evaluation attestation and artifact inspection migration heads.
 
 Revision ID: td20261205e5
@@ -11,7 +13,12 @@ depends_on = None
 
 
 def upgrade() -> None:
-    pass
+    if op.get_bind().dialect.name != "postgresql":
+        return
+    op.execute(
+        "GRANT UPDATE (created_at) ON TABLE public.agents "
+        "TO agency_os_worker"
+    )
 
 
 def downgrade() -> None:

@@ -302,3 +302,121 @@ def test_learning_candidate_is_idempotent_and_rejectable(private_ops_client):
     rejected = c.post(f"/v1/orgs/{c.org_id}/learning/candidates/{first.json()['id']}/review",
                       json={"workspace_id": c.ws_id, "decision": "reject"})
     assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"
+
+
+def test_managed_agent_business_workflow_tools_are_registered_and_commercial_only():
+    from app.tool_registry import get_tool, managed_agent_custom_tool_definitions
+
+    context = get_tool("business.workflow.context.read")
+    save = get_tool("business.workflow.draft.save")
+    assert context is not None and save is not None
+    assert context.allowed_data_classes == ("commercial",)
+    assert save.allowed_data_classes == ("commercial",)
+    assert context.requires_approval is False
+    assert save.risk_level == "write_draft"
+    provider_names = {item["name"] for item in managed_agent_custom_tool_definitions()}
+    assert "os_business_workflow_context_read" in provider_names
+    assert "os_business_workflow_draft_save" in provider_names
+
+
+def test_managed_agent_business_context_is_workspace_scoped_and_uses_approved_knowledge(private_ops_client):
+    from types import SimpleNamespace
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    meeting = c.post(f"/v1/orgs/{c.org_id}/knowledge", json={
+        "workspace_id": c.ws_id, "key": "meeting.discovery",
+        "title": "Discovery meeting notes",
+        "content": "The prospect needs a governed document processing workflow and an audit trail.",
+        "source_type": "meeting", "source_reference": "meeting:synthetic-001",
+        "classification": "internal",
+    })
+    assert meeting.status_code == 201, meeting.text
+    approved = c.post(
+        f"/v1/orgs/{c.org_id}/knowledge/{meeting.json()['id']}/approve",
+        json={"workspace_id": c.ws_id},
+    )
+    assert approved.status_code == 200, approved.text
+
+    identity = SimpleNamespace(
+        id="machine-business-read", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.context.read")
+    payload = validate_tool_input(spec, {
+        "kind": "meeting_proposal",
+        "source_refs": [{"type": "opportunity", "id": c.opportunity_id}],
+        "knowledge_query": "discovery",
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-context-001",
+        )
+    finally:
+        db.close()
+    assert result["kind"] == "meeting_proposal"
+    assert any(row["type"] == "opportunity" for row in result["source_records"])
+    assert any(row["key"] == "meeting.discovery" for row in result["approved_knowledge"])
+    assert "service_catalog" in result and "guardrails" in result
+
+
+def test_managed_agent_business_context_never_returns_contact_email(private_ops_client):
+    from types import SimpleNamespace
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    identity = SimpleNamespace(
+        id="machine-business-read", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.context.read")
+    payload = validate_tool_input(spec, {
+        "kind": "front_desk",
+        "source_refs": [{"type": "lead", "id": c.lead_id}],
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-context-002",
+        )
+    finally:
+        db.close()
+    rendered = str(result)
+    assert "buyer@example.test" not in rendered
+    assert "Northwind" in rendered
+
+
+def test_managed_agent_business_draft_save_persists_only_a_founder_reviewable_draft(private_ops_client):
+    from types import SimpleNamespace
+    from app.private_ops_models import BusinessDraft
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    identity = SimpleNamespace(
+        id="machine-business-write", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.draft.save")
+    payload = validate_tool_input(spec, {
+        "kind": "front_desk",
+        "source_refs": [{"type": "lead", "id": c.lead_id}],
+        "content": {
+            "summary": "A prospect asked about a document automation workflow.",
+            "suggested_reply": "Thank you for contacting us. We can arrange a discovery call.",
+            "open_questions": ["Which document systems are in scope?"],
+        },
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-draft-001",
+        )
+        db.commit()
+        draft = db.query(BusinessDraft).filter_by(id=result["draft_id"]).one()
+        assert draft.status == "draft"
+        assert draft.created_by == c.user_id
+        assert draft.kind == "front_desk"
+        assert draft.source_refs == [{"type": "lead", "id": c.lead_id}]
+    finally:
+        db.close()

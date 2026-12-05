@@ -281,6 +281,16 @@ def test_qa_issue_requires_a_passing_task_linked_retest_before_closure(client):
     )
     assert wrong_task_evidence.status_code == 409
 
+    # Make the self-reported evaluation otherwise eligible so this assertion
+    # isolates the independent-attestation gate rather than timestamp ordering.
+    db = client.session_factory()
+    try:
+        evaluation = db.get(EvaluationRun, client.passing_eval_id)
+        evaluation.created_at = datetime.now(timezone.utc) + timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
     # A self-reported pass is insufficient for a critical issue.
     self_reported = client.patch(
         url, headers=headers(),
@@ -558,7 +568,7 @@ def test_qa_issue_cannot_close_while_linked_critical_red_team_finding_is_unresol
 
     db = client.session_factory()
     try:
-        evaluation = db.get(EvaluationRun, client.passing_eval_id)
+        evaluation = db.get(EvaluationRun, client.trusted_passing_eval_id)
         evaluation.created_at = datetime.now(timezone.utc)
         db.commit()
     finally:
@@ -566,7 +576,7 @@ def test_qa_issue_cannot_close_while_linked_critical_red_team_finding_is_unresol
 
     response = client.patch(
         url, headers=headers(),
-        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+        json={"status": "closed", "retest_evaluation_run_id": client.trusted_passing_eval_id},
     )
     assert response.status_code == 409
     assert "Red Team" in response.json()["detail"]
@@ -585,7 +595,7 @@ def test_qa_issue_cannot_close_while_linked_critical_red_team_finding_is_unresol
 
     status_only = client.patch(
         url, headers=headers(),
-        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+        json={"status": "closed", "retest_evaluation_run_id": client.trusted_passing_eval_id},
     )
     assert status_only.status_code == 409
     assert "independently verified" in status_only.json()["detail"]

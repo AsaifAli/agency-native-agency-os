@@ -12,6 +12,11 @@ from sqlalchemy.orm import Session
 from app.domain_models import LeadResearchDraft
 from app.private_ops_models import KnowledgeItem
 from app.revenue_scoring import score_research_evidence
+from app.business_workflows import (
+    BusinessContextReadInput, BusinessContextReadOutput,
+    BusinessDraftSaveInput, BusinessDraftSaveOutput,
+    build_business_context, save_business_draft,
+)
 
 
 class HealthReadInput(BaseModel):
@@ -258,6 +263,32 @@ TOOLS = {
         input_model=WorkspaceKnowledgeSearchInput,
         output_model=WorkspaceKnowledgeSearchOutput,
     ),
+    "business.workflow.context.read": ToolSpec(
+        key="business.workflow.context.read",
+        provider_name="os_business_workflow_context_read",
+        version="1.0.0",
+        description="Read minimized, exact-workspace CRM, opportunity, project, proposal or invoice facts plus approved same-client knowledge for a private business workflow. Commercial data only; never returns contact email/phone. No external side effects.",
+        risk_level="read_only",
+        allowed_data_classes=("commercial",),
+        required_action="business.context.read",
+        minimum_scope="workspace",
+        requires_approval=False,
+        input_model=BusinessContextReadInput,
+        output_model=BusinessContextReadOutput,
+    ),
+    "business.workflow.draft.save": ToolSpec(
+        key="business.workflow.draft.save",
+        provider_name="os_business_workflow_draft_save",
+        version="1.0.0",
+        description="Persist a source-validated front-desk, meeting-to-proposal or receivables follow-up draft for founder review. Creates only a draft record; never sends, approves, prices, issues invoices or reconciles payments.",
+        risk_level="write_draft",
+        allowed_data_classes=("commercial",),
+        required_action="business.draft.create",
+        minimum_scope="workspace",
+        requires_approval=False,
+        input_model=BusinessDraftSaveInput,
+        output_model=BusinessDraftSaveOutput,
+    ),
     "system.health.read": ToolSpec(
         key="system.health.read",
         provider_name="os_system_health_read",
@@ -333,6 +364,10 @@ def execute_tool(
     idempotency_key: str,
 ) -> dict:
     """Execute only a registered in-process adapter; never dispatch arbitrary URLs."""
+    if spec.key == "business.workflow.context.read":
+        return build_business_context(db, payload, identity)
+    if spec.key == "business.workflow.draft.save":
+        return save_business_draft(db, payload, identity)
     if spec.key == "revenue.lead.research.source.fetch":
         from app.revenue_research_provider import (
             ResearchSourceUnavailable, fetch_public_research_source,

@@ -311,17 +311,6 @@ def transition_qa_issue(
             raise HTTPException(409, "Retest evaluation must reference the QA issue's task")
         if not evaluation.passed:
             raise HTTPException(409, "A failed evaluation cannot close a QA issue")
-        # Evidence provenance is a stronger gate than timestamp ordering: a
-        # self-reported pass must receive the actionable attestation error
-        # even when its timestamp is also stale.
-        if (
-            issue.severity in {"blocker", "critical"}
-            and evaluation.evidence_trust != "trusted_runner"
-        ):
-            raise HTTPException(
-                409,
-                "Blocker and critical QA issues require independently attested runner evidence before closure",
-            )
         if issue.fixed_at is None or _utc(evaluation.created_at) <= _utc(issue.fixed_at):
             raise HTTPException(409, "Retest evaluation must be created after the issue was marked fixed")
         passed_verification_exists = db.query(RedTeamFindingVerification.id).filter(
@@ -342,6 +331,17 @@ def transition_qa_issue(
             raise HTTPException(
                 409,
                 "Linked critical/high Red Team findings require an independently verified remediation before QA issue closure",
+            )
+        # A valid timestamp and resolved Red Team findings are necessary but
+        # not sufficient: blocker/critical closure also requires independently
+        # attested evidence from the trusted runner registry.
+        if (
+            issue.severity in {"blocker", "critical"}
+            and evaluation.evidence_trust != "trusted_runner"
+        ):
+            raise HTTPException(
+                409,
+                "Blocker and critical QA issues require independently attested runner evidence before closure",
             )
     elif previous == "retest" and body.status == "in_progress" and body.retest_evaluation_run_id:
         evaluation = db.query(EvaluationRun).filter_by(
