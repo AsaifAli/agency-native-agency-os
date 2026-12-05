@@ -457,7 +457,9 @@ def current_execution_authorization_error(
 
     if execution.data_class == DataClass.commercial:
         if not execution.client_runtime_authorization_id:
-            return ("CLIENT_AUTHORIZATION_REQUIRED", "Commercial execution requires a client-specific founder authorization.")
+            if execution.client_authorized:
+                return ("CLIENT_AUTHORIZATION_REQUIRED", "Commercial execution requires a client-specific founder authorization.")
+            return ("CLIENT_AUTHORIZATION_INVALID", "Commercial execution has no client-specific founder authorization.")
         now = datetime.now(timezone.utc)
         task = db.query(Task).filter_by(
             id=execution.task_id, org_id=execution.org_id, workspace_id=execution.workspace_id,
