@@ -419,7 +419,7 @@ def run_worker(
 
         if now >= next_maintenance_at:
             cursor_workspace_id = None
-            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            totals = [0] * 17
             while not stop_event.is_set():
                 # The database chooses exactly one workspace. The worker never
                 # receives an unscoped tenant inventory or chooses a tenant ID.
@@ -446,6 +446,7 @@ def run_worker(
                     # returns. The capability is still released in finally.
                     promoted = recovered = queued = 0
                     expired_sessions = 0
+                    deletion_requests = 0
                     retention = {
                         "agent_sessions_scrubbed": 0,
                         "tool_payloads_purged": 0,

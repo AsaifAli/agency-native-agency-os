@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
 
 from app.auth import Principal, get_principal, require_membership, require_role, require_workspace_access
 from app.db import get_db
-from app.models import Role, AgentSession
+from app.models import Role
+from app.security_models import AgentSession
 from app.security_models import DataDeletionRequest, ToolInvocation
 from app.action_policy import require_approved_action
 from app.audit import record_event

@@ -75,7 +75,7 @@ def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sand
             detach=True,auto_remove=False)
         container.start()
         if not container.put_archive("/workspace",archive(req.code)): raise RuntimeError("source staging failed")
-        result=container.exec_run(["python","-I","-B","/workspace/main.py"],stdout=True,stderr=True,demux=True,user="65532:65532",workdir="/workspace",environment={"PYTHONDONTWRITEBYTECODE":"1"},privileged=False,tty=False,timeout=req.timeout_seconds)
+        result=container.exec_run(["timeout","-k","1s",f"{req.timeout_seconds}s","python","-I","-B","/workspace/main.py"],stdout=True,stderr=True,demux=True,user="65532:65532",workdir="/workspace",environment={"PYTHONDONTWRITEBYTECODE":"1"},privileged=False,tty=False)
         stdout,stderr=result.output or (b"",b"")
         return {"execution_id":req.execution_id,"workspace_id":req.workspace_id,"classification":req.classification,"exit_code":result.exit_code,"stdout":(stdout or b"")[:16000].decode("utf-8","replace"),"stderr":(stderr or b"")[:16000].decode("utf-8","replace"),"runtime":RUNTIME}
     except HTTPException: raise

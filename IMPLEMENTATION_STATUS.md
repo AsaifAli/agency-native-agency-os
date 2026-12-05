@@ -229,3 +229,10 @@
 ### Verification status
 - New governance and readiness regression tests are committed but have not been executed here.
 - Alembic upgrade, PostgreSQL RLS/FK behavior, full pytest/CI, Docker Compose startup, local resource enforcement and live Anthropic operations remain unverified. No production or compliance claim is made.
+
+
+## Final boundary implementation update (2026-12-06)
+
+- Added an opt-in dedicated sandbox controller and minimal Python runtime image. It fixes the gVisor `runsc` runtime, denies network, runs non-root with read-only root, dropped capabilities, no-new-privileges and bounded CPU/memory/PIDs/files/output/time. It is isolated from API/worker Docker sockets. The controller alone receives the host Docker socket; this remains a high-privilege boundary requiring host review. Compose profile: `sandbox`. The broker fails closed unless `runsc`, the local image and a 32+ character HMAC secret are available. It is not enabled as an agent tool because a worker execution-lease/audit adapter is still required before safe agent access.
+- Added a durable, founder-approved workspace deletion ledger for agent-session metadata and tool-invocation payloads. Approval consumption, request persistence and audit share one transaction; worker processing runs under workspace capability and records a completion receipt. Artifact deletion continues through its existing exact-object-version workflow.
+- Not implemented/verified: provider-side deletion receipts, backup expiry and restore replay, generic deletion of arbitrary business records, actual gVisor host installation/runtime tests, and the sandbox OS execution-lease adapter. These remain explicit external/host or further integration work; no global-erasure or hostile-code-isolation claim is made.
