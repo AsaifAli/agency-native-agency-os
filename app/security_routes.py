@@ -366,6 +366,8 @@ def revoke_machine_session(
     if not {"sessions:create", "tools:invoke"}.issubset(set(identity.scopes or [])):
         raise HTTPException(403, "Machine identity cannot revoke MCP sessions")
     now = datetime.now(timezone.utc)
+    cleanup_queued = 0
+    cleanup_manual_review = 0
     if db.get_bind().dialect.name == "postgresql":
         revoked_count = db.execute(
             text("""
@@ -396,17 +398,34 @@ def revoke_machine_session(
         for credential in credentials:
             if credential.revoked_at is None:
                 credential.revoked_at = now
+                credential.revocation_reason = "machine_session_revoked"
                 revoked_count += 1
+                if credential.provider_credential_status == "active":
+                    if credential.provider_vault_id and credential.provider_credential_id:
+                        credential.provider_credential_status = "delete_pending"
+                        cleanup_queued += 1
+                    else:
+                        credential.provider_credential_status = "failed"
+                        cleanup_manual_review += 1
     if session.status == "active":
         session.status = "cancelled"
         session.ended_at = now
     record_event(
         db, identity.org_id, None, "agent_session.revoked",
         "agent_session", session.id, identity.workspace_id,
-        {"revoked_count": revoked_count},
+        {
+            "revoked_count": revoked_count,
+            "provider_cleanup_queued": cleanup_queued,
+            "provider_cleanup_manual_review": cleanup_manual_review,
+        },
     )
     db.commit()
-    return {"session_id": session.id, "revoked": True, "credentials_revoked": revoked_count}
+    return {
+        "session_id": session.id, "revoked": True,
+        "credentials_revoked": revoked_count,
+        "provider_cleanup_queued": cleanup_queued,
+        "provider_cleanup_manual_review": cleanup_manual_review,
+    }
 
 
 
