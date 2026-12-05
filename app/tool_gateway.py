@@ -517,6 +517,12 @@ def invoke_registered_tool(
             validated_result,
             trusted_internal_id_keys={"draft_id", "lead_id", "research_record_id"},
         )
+    except LookupError:
+        _deny(
+            db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+            tool_key=spec.key, reason_code="ARTIFACT_NOT_AVAILABLE",
+            status_code=404, message="Artifact is not available to this workspace session.",
+        )
     except DataProtectionBlocked:
         _deny(
             db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
