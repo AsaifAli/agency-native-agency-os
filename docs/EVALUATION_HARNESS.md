@@ -90,3 +90,8 @@ This is the deterministic second-pass verifier primitive inspired by Paperclip's
 ## Structured verification reports
 
 Evaluation responses now expose a deterministic `verification_report` projection from the persisted score, gate results and evidence-trust fields. It summarizes passed/failed gates and explicitly lists the missing trusted-runner attestation as a release blocker. The report is derived from persisted fields and adds no duplicate source of truth or schema migration.
+
+
+## Trusted runner evidence
+
+The evaluation API accepts an optional Ed25519-signed runner manifest. The signature is checked against the separately configured `EVALUATION_TRUSTED_RUNNER_KEYS_JSON` public-key registry and binds organization/workspace scope, run ID, pack, commit, environment, data class, suite/dataset revisions, deterministic evidence digest, outcome, approved runner image/toolchain digests and execution time window. Private signing keys remain inside the isolated runner. Unattested submissions remain `self_reported`; valid signatures are stored as `trusted_runner`. A trusted runner signature does **not** authorize deployment: `release_eligible` remains false until the production release approval transaction explicitly consumes the required trusted evaluations.

@@ -106,6 +106,8 @@ class Settings(BaseSettings):
     red_team_runner_image_digest: str = ""
     red_team_toolchain_digest: str = ""
     red_team_trusted_runner_keys_json: str = "{}"
+    # Separate Ed25519 public-key registry for the general Evaluation Harness.
+    evaluation_trusted_runner_keys_json: str = "{}"
 
     # Separate Ed25519 key for signed Red Team reports; never reuse runner keys.
     red_team_report_signing_key_id: str = ""

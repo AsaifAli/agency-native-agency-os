@@ -34,8 +34,11 @@ def build_verification_report(
         },
         "failed_gates": failed_gates,
         "evidence_trust": evidence_trust,
-        # User-submitted evaluations are never promoted to release evidence.
-        # A signed runner/commit/environment binding is not implemented yet.
+        # Trusted runner evidence is necessary, but release approval is separate.
         "release_eligible": False,
-        "release_blockers": ["trusted_runner_attestation_missing"],
+        "release_blockers": (
+            ["release_gate_not_integrated"]
+            if evidence_trust == "trusted_runner"
+            else ["trusted_runner_attestation_missing"]
+        ),
     }

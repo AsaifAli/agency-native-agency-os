@@ -89,6 +89,8 @@ from app.evaluation_service import (
     evaluate as evaluate_pack,
     catalog as evaluation_catalog,
 )
+from app.evaluation.attestation import verify_evaluation_runner_manifest
+from app.red_team_attestation import trusted_runner_keys_from_json
 from app.execution_service import (
     create_execution,
     ResourceNotFound,
@@ -1239,18 +1241,46 @@ def create_evaluation(
     except KeyError as exc:
         raise HTTPException(404, str(exc)) from exc
 
-    run = EvaluationRun(
-        org_id=org_id,
-        workspace_id=body.workspace_id,
-        task_id=body.task_id,
-        pack_name=result["pack_name"],
-        score=result["score"],
-        passed=result["passed"],
-        metrics=result["metrics"],
-        gate_results=result["gate_results"],
-        evidence_trust="self_reported",
-        created_by=p.user.id,
-    )
+    runner_manifest = None
+    evidence_trust = "self_reported"
+    run_id = None
+    if body.runner_manifest is not None:
+        if str(body.pack_name).strip().lower() == "completion_verification":
+            raise HTTPException(422, "OS-enriched completion verification cannot be signed by a caller-supplied runner manifest")
+        manifest = body.runner_manifest.model_dump(mode="python")
+        run_id = str(manifest["run_id"])
+        trusted_keys = trusted_runner_keys_from_json(settings.evaluation_trusted_runner_keys_json)
+        if not trusted_keys:
+            raise HTTPException(503, "No trusted Evaluation Harness runner is configured")
+        if not verify_evaluation_runner_manifest(
+            manifest, org_id=org_id, workspace_id=body.workspace_id,
+            pack_name=result["pack_name"], expected=dict(body.expected),
+            actual=dict(body.actual), result=result, trusted_runner_keys=trusted_keys,
+        ):
+            raise HTTPException(422, "Evaluation runner attestation is invalid or does not match this evidence")
+        signed_payload = manifest["attestation"].get("payload", {})
+        runner_manifest = {
+            "run_id": run_id, "commit_sha": manifest["commit_sha"],
+            "environment": manifest["environment"], "data_class": manifest["data_class"],
+            "suite_revision": manifest["suite_revision"], "dataset_revision": manifest["dataset_revision"],
+            "runner_id": signed_payload.get("runner_id"), "key_id": signed_payload.get("key_id"),
+            "started_at": manifest["started_at"].isoformat(), "finished_at": manifest["finished_at"].isoformat(),
+            "evidence_references": manifest["evidence_references"], "attestation": manifest["attestation"],
+        }
+        evidence_trust = "trusted_runner"
+        if db.query(EvaluationRun.id).filter_by(id=run_id).first():
+            raise HTTPException(409, "Evaluation run ID has already been used")
+
+    run_fields = {
+        "org_id": org_id, "workspace_id": body.workspace_id, "task_id": body.task_id,
+        "pack_name": result["pack_name"], "score": result["score"], "passed": result["passed"],
+        "metrics": result["metrics"], "gate_results": result["gate_results"],
+        "evidence_trust": evidence_trust, "runner_manifest": runner_manifest,
+        "created_by": p.user.id,
+    }
+    if run_id is not None:
+        run_fields["id"] = run_id
+    run = EvaluationRun(**run_fields)
 
     db.add(run)
     db.flush()
@@ -1267,6 +1297,9 @@ def create_evaluation(
             "pack": run.pack_name,
             "score": run.score,
             "passed": run.passed,
+            "evidence_trust": run.evidence_trust,
+            "runner_id": runner_manifest.get("runner_id") if runner_manifest else None,
+            "commit_sha": runner_manifest.get("commit_sha") if runner_manifest else None,
         },
     )
 
