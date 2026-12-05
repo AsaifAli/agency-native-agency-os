@@ -98,6 +98,31 @@ def test_provider_child_execution_snapshot_persists_tenant_scoped_thread_event()
     assert params["provider_session_id"] == "sesn_parent_001"
 
 
+def test_provider_child_execution_snapshot_rejects_stale_created_transition_after_start():
+    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+
+    class FakeDB:
+        def execute(self, statement, params):
+            self.statement = str(statement)
+            self.params = params
+
+    db = FakeDB()
+    snapshot = _thread_snapshot(
+        event_type="session.thread_created",
+        status="created",
+    )
+    assert persist_provider_child_execution_snapshot(
+        db, org_id="org-1", workspace_id="workspace-1",
+        execution_id="execution-1", snapshot=snapshot,
+    )
+    # The upsert must not let a delayed created event roll a running/idle
+    # child backwards, and must keep the last accepted event attribution.
+    assert "provider_child_executions.status IN ('running', 'idle', 'rescheduled')" in db.statement
+    assert "EXCLUDED.status = 'created'" in db.statement
+    assert "THEN provider_child_executions.last_provider_event_id" in db.statement
+    assert db.params["status"] == "created"
+
+
 def test_provider_child_execution_snapshot_does_not_resurrect_terminated_thread():
     from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
 
