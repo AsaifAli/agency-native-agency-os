@@ -1992,6 +1992,9 @@ def recover_expired_execution_leases(
             )
         else:
             execution.status = ExecutionStatus.failed
+            metadata = dict(execution.request_metadata or {})
+            metadata.pop("sandbox_code", None)
+            execution.request_metadata = metadata
             execution.next_retry_at = None
             execution.finished_at = now
             _sync_task_delegation(db, execution, "failed", error_code)

@@ -114,6 +114,9 @@ def request_execution_cancel(
                 # No worker attempt remains to reconcile an earlier provider call.
                 # Do not falsely report a successful cancellation.
                 execution.status = ExecutionStatus.failed
+                metadata = dict(execution.request_metadata or {})
+                metadata.pop("sandbox_code", None)
+                execution.request_metadata = metadata
                 execution.finished_at = now
                 execution.error_code = "CANCEL_REQUIRES_MANUAL_REVIEW"
                 execution.error_message = (
