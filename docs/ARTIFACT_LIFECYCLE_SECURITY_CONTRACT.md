@@ -260,6 +260,23 @@ The older inspection findings above predate the current upload and worker integr
 - These code paths passed CI on a previously tested commit, not the current main revision. Live AWS bucket/IAM policy, private ClamAV endpoint, PDF/OCR, retention scheduling/erasure drills, cross-workspace end-to-end verification and production deployment remain external or unverified gates.
 
 
+## 10. Derived-content retention implementation
+
+The existing workspace-scoped retention maintenance now also scrubs extracted text
+when the configured number of days since `content_inspected_at` has elapsed or an earlier
+`retention_until` deadline has passed. The query is bounded per workspace, ordered by
+inspection time, and uses row locks with
+`SKIP LOCKED` so concurrent maintenance workers do not process the same row.
+Artifacts under legal hold are excluded. The scrub changes inspection status to
+`erased`, clears extracted text, its digest, parser identifiers and redaction
+counts, and appends a minimized audit event with a fixed reason code.
+
+This is derived-content minimization, not physical artifact deletion. It does not
+remove source bytes, scan evidence, artifact identity, or the retention deadline.
+Physical deletion remains founder-approved, exact-version, asynchronous, and
+separately reconciled. The regression suite covers expiry and legal-hold behavior;
+execution on the current main revision is pending.
+
 ## 11. Managed Agent artifact handoff
 
 The registered `workspace.artifact.read` custom tool provides a bounded,
@@ -284,18 +301,3 @@ closed instead of returning a stale copy. Provider-side session retention and
 deletion remain external/unverified; this feature must remain restricted to
 eligible public/synthetic data until provider retention controls are verified.
 
-## 10. Derived-content retention implementation
-
-The existing workspace-scoped retention maintenance now also scrubs extracted text
-when the configured number of days since `content_inspected_at` has elapsed. The query is
-bounded per workspace, ordered by inspection time, and uses row locks with
-`SKIP LOCKED` so concurrent maintenance workers do not process the same row.
-Artifacts under legal hold are excluded. The scrub changes inspection status to
-`erased`, clears extracted text, its digest, parser identifiers and redaction
-counts, and appends a minimized audit event with a fixed reason code.
-
-This is derived-content minimization, not physical artifact deletion. It does not
-remove source bytes, scan evidence, artifact identity, or the retention deadline.
-Physical deletion remains founder-approved, exact-version, asynchronous, and
-separately reconciled. The regression suite covers expiry and legal-hold behavior;
-execution on the current main revision is pending.
