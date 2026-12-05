@@ -409,13 +409,51 @@ def invoke_registered_tool(
                 status_code=410,
                 detail="IDEMPOTENCY_RESULT_EXPIRED",
             )
+        replay_result = existing.result
+        if spec.key == "workspace.artifact.read":
+            # Artifact text is returned to the active runtime but never copied
+            # into the durable ToolInvocation result. Re-read the exact scoped
+            # artifact on replay, after all current session/tool/workforce checks.
+            try:
+                replay_raw = execute_tool(
+                    db, spec, validated_input, identity=identity, session=session,
+                    idempotency_key=idempotency_key,
+                )
+                replay_validated = validate_tool_output(spec, replay_raw)
+                replay_result, _ = protect_untrusted_payload(replay_validated)
+            except LookupError:
+                raise HTTPException(
+                    status_code=410, detail="ARTIFACT_CONTENT_EXPIRED_OR_UNAVAILABLE",
+                ) from None
+            except (DataProtectionBlocked, ValidationError):
+                _deny(
+                    db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+                    tool_key=spec.key, reason_code="ARTIFACT_REPLAY_REJECTED",
+                    status_code=410, message="Artifact content is no longer eligible.",
+                )
+            persisted_replay = {
+                "artifact_id": replay_result["artifact_id"],
+                "source_sha256": replay_result["source_sha256"],
+                "page_sha256": hashlib.sha256(replay_result["content"].encode("utf-8")).hexdigest(),
+                "offset": replay_result["offset"],
+                "next_offset": replay_result["next_offset"],
+                "content_length": replay_result["content_length"],
+                "returned_chars": len(replay_result["content"]),
+                "truncated": replay_result["truncated"],
+            }
+            if persisted_replay != existing.result:
+                _deny(
+                    db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+                    tool_key=spec.key, reason_code="ARTIFACT_REPLAY_CONTENT_CHANGED",
+                    status_code=409, message="Artifact content changed since the original read.",
+                )
         db.commit()
         return {
             "id": existing.id,
             "tool_key": existing.tool_key,
             "tool_version": existing.tool_version,
             "status": existing.status,
-            "result": existing.result,
+            "result": replay_result,
             "replayed": True,
         }
 
@@ -501,6 +539,21 @@ def invoke_registered_tool(
             redaction_counts=input_report.redaction_counts,
         )
 
+    persisted_result = safe_result
+    if spec.key == "workspace.artifact.read":
+        # Extracted text is ephemeral runtime output. Persist only identifiers,
+        # digests and pagination metadata in the idempotency record.
+        persisted_result = {
+            "artifact_id": safe_result["artifact_id"],
+            "source_sha256": safe_result["source_sha256"],
+            "page_sha256": hashlib.sha256(safe_result["content"].encode("utf-8")).hexdigest(),
+            "offset": safe_result["offset"],
+            "next_offset": safe_result["next_offset"],
+            "content_length": safe_result["content_length"],
+            "returned_chars": len(safe_result["content"]),
+            "truncated": safe_result["truncated"],
+        }
+
     invocation = ToolInvocation(
         org_id=identity.org_id,
         workspace_id=identity.workspace_id,
@@ -511,7 +564,7 @@ def invoke_registered_tool(
         idempotency_key=idempotency_key,
         request_hash=request_hash,
         request_payload=validated_input,
-        result=safe_result,
+        result=persisted_result,
         status="succeeded",
         finished_at=datetime.now(timezone.utc),
     )
@@ -540,6 +593,6 @@ def invoke_registered_tool(
         "tool_key": invocation.tool_key,
         "tool_version": invocation.tool_version,
         "status": invocation.status,
-        "result": invocation.result,
+        "result": safe_result,
         "replayed": False,
     }
