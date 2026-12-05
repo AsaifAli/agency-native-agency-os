@@ -1,6 +1,6 @@
 # Artifact Lifecycle Security Contract
 
-Status: core lifecycle code implemented; external activation and extracted-content inspection remain incomplete. The artifact model/database require exact object-version-bound scan evidence before `available`. Authenticated bounded upload, private workspace-scoped S3/STS storage, outbox-backed scan/delete handlers, ClamAV INSTREAM adapter, integrity-checked download, and approval-gated exact-version deletion are implemented and covered by the current CI suite. Live bucket/IAM/ClamAV deployment, PDF/image/text extraction through the Data Protection Gateway, retention/erasure reconciliation, and target-environment isolation proof remain unverified.
+Status: core lifecycle code implemented; external activation and full-format extraction remain incomplete. The artifact model/database require exact object-version-bound scan evidence before `available`. Authenticated bounded upload, private workspace-scoped S3/STS storage, outbox-backed scan/delete handlers, ClamAV INSTREAM adapter, integrity-checked download, approval-gated exact-version deletion, and retention-deadline scrubbing of derived extracted text are implemented in source. Upload classification is assigned server-side and restricted to synthetic data in development/test; staging and production fail closed pending trusted workspace/client classification policy. Live bucket/IAM/ClamAV deployment, PDF/image/OCR extraction through the Data Protection Gateway, physical object-retention reconciliation, and target-environment isolation proof remain unverified.
 Scope: workspace-owned files used by Revenue and Delivery workflows. Public website intake remains a separate, signed lead-only integration and does not accept file uploads.
 
 ## 1. Security invariants
@@ -258,3 +258,20 @@ The older inspection findings above predate the current upload and worker integr
 - The worker uses the scoped artifact metadata capability and lease-fenced PostgreSQL completion functions. Clean text/CSV artifacts pass through the Data Protection Gateway; only sanitized extracted text, its digest and bounded redaction counts are persisted. Secret-bearing content is blocked. PDF and image content remains unsupported for model ingestion pending isolated parsers/OCR.
 - The API database role cannot insert or modify inspection evidence. The worker completion function is the only normal path that writes it. Approved artifact deletion clears the derived text, digest and redaction metadata in the same transaction as the exact leased deletion receipt and marks the content state `erased`.
 - These code paths have passed the current CI suite on the tested commit; live AWS bucket/IAM policy, private ClamAV endpoint, PDF/OCR, retention scheduling/erasure drills, cross-workspace end-to-end verification and production deployment remain external or unverified gates.
+
+
+## 10. Derived-content retention implementation
+
+The existing workspace-scoped retention maintenance now also scrubs extracted text
+when the artifact's OS-owned `retention_until` deadline has elapsed. The query is
+bounded per workspace, ordered by deadline, and uses row locks with
+`SKIP LOCKED` so concurrent maintenance workers do not process the same row.
+Artifacts under legal hold are excluded. The scrub changes inspection status to
+`erased`, clears extracted text, its digest, parser identifiers and redaction
+counts, and appends a minimized audit event with a fixed reason code.
+
+This is derived-content minimization, not physical artifact deletion. It does not
+remove source bytes, scan evidence, artifact identity, or the retention deadline.
+Physical deletion remains founder-approved, exact-version, asynchronous, and
+separately reconciled. The regression suite covers expiry and legal-hold behavior;
+execution on the current main revision is pending.
