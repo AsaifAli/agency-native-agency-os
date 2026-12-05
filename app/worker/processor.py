@@ -726,6 +726,8 @@ def process_one_execution(
             "RUNTIME_NOT_CONFIGURED", "The requested runtime is unavailable.", False,
         )
     except RuntimeManualReviewRequired as exc:
+        if settings.claude_managed_mcp_enabled and "revoke_terminal_mcp_credential" in locals():
+            revoke_terminal_mcp_credential("MCP_EXECUTION_REQUIRES_REVIEW")
         if isinstance(exc.usage, dict):
             runtime_failure_usage = exc.usage
         runtime_error = (
