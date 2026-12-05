@@ -272,6 +272,9 @@ def create_execution(
     else:
         effective_capability_action = required_capability_action or "task.execute"
 
+    if agent.runtime == "mock" and agent.data_class != DataClass.synthetic:
+        raise PolicyViolation("The mock runtime is restricted to synthetic data")
+
     client_id = None
     client_authorization = None
     if agent.data_class == DataClass.commercial:
@@ -453,6 +456,8 @@ def current_execution_authorization_error(
         return ("AGENT_DISABLED", "Agent was disabled or removed after this execution was queued.")
 
     if execution.data_class == DataClass.commercial:
+        if not execution.client_runtime_authorization_id:
+            return ("CLIENT_AUTHORIZATION_REQUIRED", "Commercial execution requires a client-specific founder authorization.")
         now = datetime.now(timezone.utc)
         task = db.query(Task).filter_by(
             id=execution.task_id, org_id=execution.org_id, workspace_id=execution.workspace_id,
