@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.domain_models import LeadResearchDraft
 from app.private_ops_models import KnowledgeItem
+from app.revenue_scoring import score_research_evidence
 
 
 class HealthReadInput(BaseModel):
@@ -355,6 +356,21 @@ def execute_tool(
             safe_signal, _ = sanitize_text(signal)
             buying_signals.append(f"Unverified agent hypothesis: {safe_signal}")
         safe_risks = [sanitize_text(value)[0] for value in payload["risks"]]
+        # The agent-provided fit score is advisory only. CRM prioritization is
+        # recomputed from timestamped, source-linked evidence and explicit risks.
+        score_evidence = []
+        for evidence in payload.get("signal_evidence", []):
+            observed_at = evidence["observed_at"]
+            if not isinstance(observed_at, datetime):
+                observed_at = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+            score_evidence.append({
+                "signal_type": evidence["signal_type"],
+                "confidence_score": evidence["confidence_score"],
+                "observed_at": observed_at,
+            })
+        computed_score = score_research_evidence(
+            score_evidence, risks=safe_risks
+        )
         draft = LeadResearchDraft(
             org_id=identity.org_id,
             workspace_id=identity.workspace_id,
@@ -363,7 +379,7 @@ def execute_tool(
             company_name=payload["company_name"],
             summary=safe_summary,
             source_references=payload["source_references"],
-            fit_score=payload["fit_score"],
+            fit_score=computed_score.score,
             confidence_score=payload["confidence_score"],
             buying_signals=buying_signals,
             risks=safe_risks,
