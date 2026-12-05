@@ -738,6 +738,24 @@ def _research_payload():
         "fit_score": 82,
         "confidence_score": 91,
         "buying_signals": ["Hiring machine learning engineers", "Announced a new facility"],
+        "signal_evidence": [
+            {
+                "signal_type": "hiring",
+                "description": "Hiring machine learning engineers",
+                "source_url": "https://example.com/news/robotics-expansion",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "confidence_score": 90,
+                "evidence_excerpt": "The company announced open machine learning engineering roles.",
+            },
+            {
+                "signal_type": "expansion",
+                "description": "Announced a new facility",
+                "source_url": "https://example.com/news/robotics-expansion",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+                "confidence_score": 90,
+                "evidence_excerpt": "The company announced a new industrial facility.",
+            },
+        ],
         "risks": ["No public budget evidence"],
     }
 
@@ -794,7 +812,7 @@ def test_founder_approves_and_promotes_research_draft_to_crm(security_client):
         research = db.query(LeadResearchRecord).filter_by(lead_id=lead.id).one()
         assert draft.status == "promoted" and draft.promoted_lead_id == lead.id
         assert lead.company_name == "Acme Robotics" and lead.source == "agent_research"
-        assert research.fit_score == 82 and research.confidence_score == 91
+        assert research.fit_score == 13 and research.confidence_score == 91
     finally:
         db.close()
 

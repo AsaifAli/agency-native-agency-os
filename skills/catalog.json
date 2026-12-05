@@ -782,7 +782,7 @@
       "name": "llm-council",
       "path": "decision-intelligence/llm-council/SKILL.md",
       "category": "decision-intelligence",
-      "description": "Use a governed five-lens independent review, anonymous peer critique and chairman synthesis for consequential uncertain decisions.",
+      "description": "Pressure-test consequential Agency OS architecture, security, engineering, commercial, and operating decisions through five independent thinking lenses, anonymous peer review, and a chairman synthesis. Use only when there is a real decision with uncertainty, meaningful trade-offs, and material cost of error; do not use for simple factual lookups, routine implementation, or straightforward writing.",
       "sources": [
         "llm-council"
       ],

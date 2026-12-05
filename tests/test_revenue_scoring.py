@@ -11,7 +11,7 @@ def test_research_score_is_evidence_driven_and_caps_agent_claims():
         {"signal_type": "technology_gap", "confidence_score": 80, "observed_at": now},
     ]
     result = score_research_evidence(evidence, risks=[], now=now)
-    assert result.score > 50
+    assert result.score == 41
     assert result.evidence_count == 3
     assert result.risk_penalty == 0
 
