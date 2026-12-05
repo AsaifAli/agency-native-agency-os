@@ -216,3 +216,17 @@ def test_outreach_webhook_keyring_rejects_invalid_or_oversized_entries():
             _env_file=None,
             outreach_email_webhook_keyring_json=" " * 65537,
         )
+
+
+def test_outbound_email_dispatch_is_disabled_by_default_and_requires_resend_credentials():
+    assert Settings(_env_file=None).outreach_email_dispatch_enabled is False
+    assert Settings(_env_file=None).outreach_email_provider == "unconfigured"
+    with pytest.raises(ValidationError, match="RESEND_API_KEY"):
+        Settings(_env_file=None, outreach_email_dispatch_enabled=True, outreach_email_provider="resend")
+    with pytest.raises(ValidationError, match="OUTREACH_EMAIL_PROVIDER=resend"):
+        Settings(_env_file=None, outreach_email_dispatch_enabled=True, outreach_email_provider="unconfigured")
+    configured = Settings(
+        _env_file=None, outreach_email_dispatch_enabled=True,
+        outreach_email_provider="resend", resend_api_key="re_" + "x" * 32,
+    )
+    assert configured.outreach_email_dispatch_enabled is True

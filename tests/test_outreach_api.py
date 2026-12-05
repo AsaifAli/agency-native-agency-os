@@ -887,3 +887,83 @@ def test_email_webhook_rejects_non_ascii_authentication_headers_without_raising(
             pass
         else:
             raise AssertionError(f"non-ASCII authentication header accepted: {name}")
+
+
+def test_outbound_dispatch_revalidates_approval_and_persists_provider_acceptance(client):
+    from app.outbox_service import OutboxMessage
+    from app.outreach.dispatch import create_outreach_message_handler
+    from app.outreach.providers.base import EmailSendResult
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+    message_id = _create_message(client, sender_id, "Approved dispatch")
+    approval_id = _queue_message(client, message_id)
+    db = client.session_factory()
+    try:
+        event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="outreach.message_queued", aggregate_id=message_id,
+        ).one()
+        queued = OutboxMessage(
+            id=event.id, org_id=event.org_id, workspace_id=event.workspace_id,
+            event_type=event.event_type, schema_version=event.schema_version,
+            aggregate_type=event.aggregate_type, aggregate_id=event.aggregate_id,
+            idempotency_key=event.idempotency_key, payload=dict(event.payload), attempts=1,
+        )
+    finally:
+        db.close()
+    class FakeProvider:
+        name = "test_mail"
+        def __init__(self): self.requests = []
+        def send(self, request):
+            self.requests.append(request)
+            return EmailSendResult(provider=self.name, provider_message_id="provider-message-accepted")
+    provider = FakeProvider()
+    handler = create_outreach_message_handler(session_factory=client.session_factory, provider=provider)
+    handler(queued)
+    handler(queued)
+    db = client.session_factory()
+    try:
+        item = db.query(OutboundMessage).filter_by(id=message_id).one()
+        approval = db.query(Approval).filter_by(id=approval_id).one()
+        assert item.status == "sent"
+        assert item.provider_message_id == "provider-message-accepted"
+        assert item.sent_at is not None
+        assert approval.consumed_at is not None
+        assert len(provider.requests) == 1
+        assert provider.requests[0].idempotency_key == event.idempotency_key
+    finally:
+        db.close()
+
+
+def test_outbound_dispatch_refuses_send_after_contact_opt_out(client):
+    from app.outbox_service import OutboxMessage
+    from app.outreach.dispatch import create_outreach_message_handler
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+    message_id = _create_message(client, sender_id, "Do not send after opt-out")
+    _queue_message(client, message_id)
+    db = client.session_factory()
+    try:
+        event = db.query(OutboxEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            event_type="outreach.message_queued", aggregate_id=message_id,
+        ).one()
+        queued = OutboxMessage(
+            id=event.id, org_id=event.org_id, workspace_id=event.workspace_id,
+            event_type=event.event_type, schema_version=event.schema_version,
+            aggregate_type=event.aggregate_type, aggregate_id=event.aggregate_id,
+            idempotency_key=event.idempotency_key, payload=dict(event.payload), attempts=1,
+        )
+        from app.outreach.routes import _activate_block
+        _activate_block(db, client.org_id, client.ws_id, client.contact_id,
+            "email", "opt_out", "test", "Opted out before worker dispatch", client.user_id)
+        db.commit()
+    finally:
+        db.close()
+    class FakeProvider:
+        name = "test_mail"
+        def send(self, request):
+            raise AssertionError("Provider must not be called after an opt-out")
+    handler = create_outreach_message_handler(session_factory=client.session_factory, provider=FakeProvider())
+    with pytest.raises(Exception):
+        handler(queued)

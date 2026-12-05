@@ -74,3 +74,18 @@ def test_artifact_outbox_handlers_register_only_with_explicit_private_storage():
 
     assert "artifact.store.requested" not in handlers
     assert handlers["artifact.scan.requested"] is handlers["artifact.delete.requested"]
+
+
+def test_outreach_dispatch_handler_is_not_registered_by_default(monkeypatch):
+    from app.config import settings
+    from app.outbox_handlers import build_outbox_handlers
+    monkeypatch.setattr(settings, "outreach_email_dispatch_enabled", False)
+    assert "outreach.message_queued" not in build_outbox_handlers(session_factory=lambda: None)
+
+
+def test_enabled_outreach_dispatch_requires_workspace_scoped_session_factory(monkeypatch):
+    from app.config import settings
+    from app.outbox_handlers import build_outbox_handlers
+    monkeypatch.setattr(settings, "outreach_email_dispatch_enabled", True)
+    with pytest.raises(ValueError, match="workspace-scoped"):
+        build_outbox_handlers(session_factory=None)

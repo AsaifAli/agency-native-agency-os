@@ -201,8 +201,21 @@ class Settings(BaseSettings):
     # Secrets are configuration-only and never returned by the webhook API.
     outreach_email_webhook_keyring_json: str | None = Field(default=None, repr=False)
 
+    # Outbound email is disabled by default and enabled only in the worker environment.
+    outreach_email_dispatch_enabled: bool = False
+    outreach_email_provider: str = "unconfigured"
+    resend_api_key: str | None = Field(default=None, repr=False)
+    resend_timeout_seconds: float = Field(default=10.0, ge=1, le=30)
+
     @model_validator(mode="after")
     def validate_retry_settings(self):
+        if self.outreach_email_provider not in {"unconfigured", "resend"}:
+            raise ValueError("OUTREACH_EMAIL_PROVIDER must be unconfigured or resend")
+        if self.outreach_email_dispatch_enabled:
+            if self.outreach_email_provider != "resend":
+                raise ValueError("OUTREACH_EMAIL_PROVIDER=resend is required when email dispatch is enabled")
+            if not self.resend_api_key or len(self.resend_api_key) < 20:
+                raise ValueError("RESEND_API_KEY is required when outbound email dispatch is enabled")
         if self.red_team_evidence_s3_enabled:
             bucket = self.red_team_evidence_s3_bucket
             if not isinstance(bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket):

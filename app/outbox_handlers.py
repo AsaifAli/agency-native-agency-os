@@ -69,6 +69,7 @@ def build_outbox_handlers(
     artifact_session_factory=None,
     artifact_storage=None,
     artifact_scanner=None,
+    email_provider=None,
 ) -> dict[str, OutboxHandler]:
     """Build process-local handlers without enabling unconfigured artifact effects.
 
@@ -77,6 +78,20 @@ def build_outbox_handlers(
     at execution time for scan events and fails closed when absent.
     """
     handlers = dict(OUTBOX_HANDLERS)
+    if settings.outreach_email_dispatch_enabled:
+        if session_factory is None:
+            raise ValueError("A workspace-scoped session factory is required for outbound email")
+        if email_provider is None:
+            from app.outreach.providers.resend import ResendEmailProvider
+            email_provider = ResendEmailProvider(
+                api_key=settings.resend_api_key or "",
+                timeout_seconds=settings.resend_timeout_seconds,
+            )
+        from app.outreach.dispatch import create_outreach_message_handler
+        handlers["outreach.message_queued"] = create_outreach_message_handler(
+            session_factory=session_factory,
+            provider=email_provider,
+        )
     if session_factory is not None:
         from app.integrations.managed_agent_webhooks import create_managed_agent_webhook_handler
         handlers["claude.managed_agent.webhook_received"] = create_managed_agent_webhook_handler(
