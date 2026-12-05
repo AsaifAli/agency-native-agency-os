@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.config import settings
 from app.tool_gateway import _persisted_tool_result
 from app.tool_registry import (
     execute_tool, get_tool, managed_agent_custom_tool_definitions,
@@ -35,7 +36,7 @@ class _Query:
             return None
         if any(getattr(self.artifact, key) != value for key, value in self.filters.items()):
             return None
-        if self.artifact.content_inspected_at <= datetime.now(timezone.utc) - timedelta(days=90):
+        if self.artifact.content_inspected_at <= datetime.now(timezone.utc) - timedelta(days=settings.artifact_extracted_text_retention_days):
             return None
         return self.artifact
 
