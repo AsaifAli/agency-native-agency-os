@@ -39,6 +39,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
     expected.pop("learning_candidates", None)
+    expected.pop("learning_outcomes", None)
+    expected.pop("skill_evolution_proposals", None)
     # Provider usage observations use a dedicated additive RLS migration.
     expected.pop("red_team_assessments", None)
     expected.pop("red_team_scenario_attempts", None)
@@ -140,6 +142,7 @@ def test_requirement_traceability_migration_enforces_tenant_and_workspace_rls():
 
     requirement_tables = {
         "project_requirements", "project_requirement_revisions",
+        "learning_outcomes", "skill_evolution_proposals",
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
     }
