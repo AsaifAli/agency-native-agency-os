@@ -284,7 +284,7 @@ def advance_council(
             has_failure = any(
                 _status(db.query(Execution).filter_by(
                     id=participant.execution_id, org_id=org_id, workspace_id=workspace_id,
-                ).one().status) in {"failed", "cancelled"}
+                ).one().status) == "failed"
                 for participant in all_participants
             )
             council.status = "partial" if has_failure else "cancelled"
@@ -467,7 +467,7 @@ def cancel_council(
         participant.status = _status(execution.status)
         if _status(execution.status) not in {"succeeded", "failed", "cancelled"}:
             all_terminal = False
-    has_failure = any(p.status in {"failed", "cancelled"} for p in participants)
+    has_failure = any(p.status == "failed" for p in participants)
     council.status = (
         ("partial" if (was_partial or has_failure) else "cancelled")
         if all_terminal else "cancelling"
