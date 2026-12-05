@@ -265,6 +265,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
         limit=10,
         agent_session_days=runner.settings.agent_session_metadata_retention_days,
         tool_invocation_payload_days=runner.settings.tool_invocation_payload_retention_days,
+        artifact_extracted_text_days=runner.settings.artifact_extracted_text_retention_days,
     )
     assert sessions[6].committed  # outbox reconciliation
     assert sessions[7].committed  # provider-usage reconciliation
