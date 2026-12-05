@@ -384,6 +384,16 @@ def revoke_machine_session(
         ).scalar_one()
         if revoked_count < 0:
             raise HTTPException(403, "Session revocation was denied by OS policy")
+        cleanup_queued = db.query(MachineSessionCredential.id).filter_by(
+            org_id=identity.org_id, workspace_id=identity.workspace_id,
+            machine_identity_id=identity.id, session_id=session.id,
+            provider_credential_status="delete_pending",
+        ).count()
+        cleanup_manual_review = db.query(MachineSessionCredential.id).filter_by(
+            org_id=identity.org_id, workspace_id=identity.workspace_id,
+            machine_identity_id=identity.id, session_id=session.id,
+            provider_credential_status="failed",
+        ).count()
     else:
         credentials = (
             db.query(MachineSessionCredential)
