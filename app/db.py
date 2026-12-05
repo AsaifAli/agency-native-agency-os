@@ -134,7 +134,7 @@ REQUIRED_RLS_TABLES = frozenset({
     "workforce_members", "workforce_positions", "workforce_units", "workspaces",
     "workspace_grants",
     "organizations", "browser_sessions", "execution_attempts",
-    "knowledge_items", "business_drafts", "learning_candidates", "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
+    "knowledge_items", "business_drafts", "learning_candidates", "learning_outcomes", "skill_evolution_proposals", "lead_attribution_touchpoints", "lead_qualification_assessments", "lead_qualification_evidence",
 })
 
 
