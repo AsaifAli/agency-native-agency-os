@@ -125,7 +125,7 @@ def test_workspace_artifact_read_returns_only_bounded_inspected_text_pages():
     assert db.query_obj.filters["scope_type"] == "workspace"
     assert db.query_obj.filters["scope_id"] == "workspace-1"
     assert db.query_obj.filters["classification"] == "public"
-    assert len(db.query_obj.conditions) == 5
+    assert len(db.query_obj.conditions) == 6
 
 
 def test_workspace_artifact_read_fails_closed_for_unavailable_or_expired_content():
