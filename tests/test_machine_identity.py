@@ -2581,3 +2581,11 @@ def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client
         }
     finally:
         db.close()
+
+
+def test_security_route_normalizes_naive_identity_expiry():
+    from app.security_routes import _utc_datetime
+    naive = datetime(2026, 12, 5, 12, 0, 0)
+    aware = datetime(2026, 12, 5, 12, 0, 0, tzinfo=timezone.utc)
+    assert _utc_datetime(naive) == aware
+    assert _utc_datetime(aware) == aware

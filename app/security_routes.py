@@ -25,6 +25,13 @@ from app.session_credentials import MCPVaultCapacityError, issue_session_credent
 router = APIRouter(tags=["machine-security"])
 
 
+def _utc_datetime(value: datetime) -> datetime:
+    """Normalize database timestamps (SQLite may return naive values) before comparisons."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 class MachineIdentityCreate(BaseModel):
     workspace_id: str
     name: str = Field(min_length=2, max_length=160)
@@ -359,7 +366,7 @@ def create_client_runtime_authorization(
         id=body.machine_identity_id, org_id=org_id, workspace_id=body.workspace_id,
         subject_type="agent", revoked_at=None,
     ).with_for_update().first()
-    if identity is None or identity.expires_at <= now:
+    if identity is None or _utc_datetime(identity.expires_at) <= now:
         raise HTTPException(404, "Active agent machine identity not found")
     agent = db.query(Agent).filter_by(
         id=identity.subject_id, org_id=org_id, workspace_id=body.workspace_id,
