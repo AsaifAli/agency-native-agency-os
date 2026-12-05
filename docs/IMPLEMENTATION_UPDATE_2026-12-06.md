@@ -42,3 +42,6 @@ Still incomplete: trusted workspace/client classification policy, full PDF/image
 - Cowork is not a runtime integration in this OS. It remains an optional human-operated workflow, not a privileged service.
 - PDF/image/OCR parsing and malware scanning remain constrained to existing safe adapters; no unisolated parser or scanner was added.
 - Physical object deletion/reconciliation remains distinct from extracted-text retention and requires the existing founder-approved exact-version deletion flow.
+
+- Dead-letter diagnostics now expose only an explicit allowlist of known exception categories; arbitrary legacy prefixes and secret-like text collapse to `DeliveryError`.
+- MCP session credentials are revoked and queued for provider cleanup when a Managed Agents execution enters manual-review state, as well as on cancellation and terminal provider failure. Transient failures retain credentials for the authorized retry/resume path.
