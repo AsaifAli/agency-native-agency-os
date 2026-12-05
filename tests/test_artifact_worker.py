@@ -165,21 +165,33 @@ def test_postgres_artifact_repository_uses_exact_event_attempt_for_scan_completi
     context = SimpleNamespace(
         outbox_event_id="event-1", attempts=4,
         object_version="version-7", sha256="a" * 64, byte_size=128,
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
     )
     repository = PostgresArtifactLifecycleRepository(lambda: db)
     evidence = {
         "status": "clean", "scanner": "scanner", "version": "1.0",
         "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+        "content_inspection_status": "inspected",
+        "extracted_text": "sanitized synthetic report",
+        "extracted_text_sha256": __import__("hashlib").sha256(b"sanitized synthetic report").hexdigest(),
+        "redaction_counts": {"EMAIL": 1},
+        "content_parser": "utf8-text", "content_parser_version": "1",
     }
 
     repository.mark_scan_result(context, evidence)
 
     sql, params = db.executed[0]
-    assert "agency_os_private.complete_artifact_scan" in sql
+    assert "agency_os_private.complete_artifact_scan_with_inspection" in sql
     assert params == {
         "event_id": "event-1", "attempt": 4, "scan_status": "clean",
         "scanner_name": "scanner", "scanner_version": "1.0",
         "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+        "content_status": "inspected",
+        "extracted_text": "sanitized synthetic report",
+        "extracted_sha256": __import__("hashlib").sha256(b"sanitized synthetic report").hexdigest(),
+        "redaction_counts": '{"EMAIL":1}',
+        "parser_name": "utf8-text", "parser_version": "1",
+        "org_id": "org-1", "workspace_id": "workspace-1", "artifact_id": "artifact-1",
     }
     assert db.commits == 1
 
@@ -193,11 +205,17 @@ def test_postgres_artifact_repository_rejects_stale_scan_completion():
     context = SimpleNamespace(
         outbox_event_id="event-1", attempts=4,
         object_version="version-7", sha256="a" * 64, byte_size=128,
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
     )
     repository = PostgresArtifactLifecycleRepository(lambda: db)
     evidence = {
         "status": "clean", "scanner": "scanner", "version": "1.0",
         "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+        "content_inspection_status": "inspected",
+        "extracted_text": "sanitized synthetic report",
+        "extracted_text_sha256": __import__("hashlib").sha256(b"sanitized synthetic report").hexdigest(),
+        "redaction_counts": {"EMAIL": 1},
+        "content_parser": "utf8-text", "content_parser_version": "1",
     }
 
     with pytest.raises(ArtifactWorkerCapabilityError, match="lease"):

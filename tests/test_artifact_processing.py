@@ -23,6 +23,7 @@ class _Context:
     byte_size: int = 0
     legal_hold: bool = False
     artifact_status: str = "scanning"
+    media_type: str = "text/plain"
 
 
 class _Scanner:
@@ -270,3 +271,38 @@ def test_scan_rejects_oversized_artifact_before_loading_private_bytes():
         )
     assert scanner.calls == []
     assert repository.scans == []
+
+
+def test_clean_scan_runs_data_protection_inspection_before_completion(monkeypatch):
+    from app.artifact_content_inspection import ArtifactContentInspection
+
+    storage, context, content, digest = _stored()
+    scanner = _Scanner(_scan_result(context, digest, len(content)))
+    repository = _Repository()
+    inspection = ArtifactContentInspection(
+        status="inspected", extracted_text="sanitized text",
+        extracted_text_sha256=hashlib.sha256(b"sanitized text").hexdigest(),
+        redaction_counts={"EMAIL": 1}, parser="utf8-text", parser_version="1",
+    )
+    monkeypatch.setattr("app.artifact_processing.inspect_artifact_content", lambda **_kwargs: inspection)
+    result = process_artifact_operation(context, storage=storage, scanner=scanner, repository=repository)
+    assert result.outcome == "available"
+    evidence = repository.scans[0][1]
+    assert evidence["content_inspection_status"] == "inspected"
+    assert evidence["extracted_text"] == "sanitized text"
+    assert evidence["extracted_text_sha256"] == inspection.extracted_text_sha256
+
+
+def test_infected_artifact_never_extracts_or_persists_text(monkeypatch):
+    storage, context, content, digest = _stored()
+    scanner = _Scanner(_scan_result(context, digest, len(content), status="infected"))
+    repository = _Repository()
+    monkeypatch.setattr(
+        "app.artifact_processing.inspect_artifact_content",
+        lambda **_kwargs: pytest.fail("infected content must not be extracted"),
+    )
+    result = process_artifact_operation(context, storage=storage, scanner=scanner, repository=repository)
+    assert result.outcome == "rejected"
+    evidence = repository.scans[0][1]
+    assert evidence["content_inspection_status"] == "blocked"
+    assert evidence["extracted_text"] is None

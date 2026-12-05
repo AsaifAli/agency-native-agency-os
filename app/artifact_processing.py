@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Mapping, Protocol
 
+from app.artifact_content_inspection import inspect_artifact_content, ArtifactContentInspection
 from app.artifact_storage import (
     ObjectNotFound,
     PrivateObjectReceipt,
@@ -197,6 +198,21 @@ def _process_scan(context, *, storage, scanner, repository) -> ArtifactProcessin
         digest=digest,
         byte_size=byte_size,
     )
+    if evidence["status"] == "clean":
+        inspection = inspect_artifact_content(content=content, media_type=context.media_type)
+    else:
+        inspection = ArtifactContentInspection(
+            status="blocked", extracted_text=None, extracted_text_sha256=None,
+            redaction_counts={}, parser="none", parser_version="none",
+        )
+    evidence.update({
+        "content_inspection_status": inspection.status,
+        "extracted_text": inspection.extracted_text,
+        "extracted_text_sha256": inspection.extracted_text_sha256,
+        "redaction_counts": inspection.redaction_counts,
+        "content_parser": inspection.parser,
+        "content_parser_version": inspection.parser_version,
+    })
     repository.mark_scan_result(context, evidence)
     return ArtifactProcessingResult(
         outcome="available" if evidence["status"] == "clean" else "rejected",

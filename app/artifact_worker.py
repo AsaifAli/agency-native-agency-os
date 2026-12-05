@@ -8,6 +8,7 @@ workspace capability established by scoped_worker_workspace_session_factory.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -68,6 +69,8 @@ class PostgresArtifactLifecycleRepository:
     def mark_scan_result(self, context, evidence) -> None:
         required = {
             "status", "scanner", "version", "object_version", "sha256", "byte_size",
+            "content_inspection_status", "extracted_text", "extracted_text_sha256",
+            "redaction_counts", "content_parser", "content_parser_version",
         }
         if not isinstance(evidence, dict) or set(evidence) != required:
             raise ArtifactWorkerCapabilityError("Invalid artifact scan completion evidence")
@@ -83,6 +86,33 @@ class PostgresArtifactLifecycleRepository:
             or isinstance(evidence["byte_size"], bool)
             or not isinstance(evidence["byte_size"], int)
             or evidence["byte_size"] != context.byte_size
+            or evidence["content_inspection_status"] not in {"inspected", "unsupported", "blocked", "failed"}
+            or (
+                evidence["content_inspection_status"] == "inspected"
+                and (
+                    not isinstance(evidence["extracted_text"], str)
+                    or not evidence["extracted_text"]
+                    or len(evidence["extracted_text"]) > 200000
+                    or not isinstance(evidence["extracted_text_sha256"], str)
+                    or re.fullmatch(r"[a-f0-9]{64}", evidence["extracted_text_sha256"]) is None
+                )
+            )
+            or (
+                evidence["content_inspection_status"] != "inspected"
+                and (evidence["extracted_text"] is not None or evidence["extracted_text_sha256"] is not None)
+            )
+            or not isinstance(evidence["redaction_counts"], dict)
+            or len(evidence["redaction_counts"]) > 16
+            or any(
+                key not in {"EMAIL", "PHONE", "GOVERNMENT_ID", "PAYMENT_CARD", "IBAN"}
+                or not isinstance(value, int) or isinstance(value, bool)
+                or value < 0 or value > 1000000
+                for key, value in evidence["redaction_counts"].items()
+            )
+            or not isinstance(evidence["content_parser"], str)
+            or not evidence["content_parser"] or len(evidence["content_parser"]) > 100
+            or not isinstance(evidence["content_parser_version"], str)
+            or not evidence["content_parser_version"] or len(evidence["content_parser_version"]) > 100
         ):
             raise ArtifactWorkerCapabilityError(
                 "Artifact scan completion evidence does not match its leased context"
@@ -90,9 +120,12 @@ class PostgresArtifactLifecycleRepository:
         with self._session_factory() as db:
             completed = db.execute(
                 text("""
-                    SELECT agency_os_private.complete_artifact_scan(
+                    SELECT agency_os_private.complete_artifact_scan_with_inspection(
                         :event_id, :attempt, :scan_status, :scanner_name,
-                        :scanner_version, :object_version, :sha256, :byte_size
+                        :scanner_version, :object_version, :sha256, :byte_size,
+                        :content_status, :extracted_text, :extracted_sha256,
+                        CAST(:redaction_counts AS jsonb), :parser_name, :parser_version,
+                        :org_id, :workspace_id, :artifact_id
                     )
                 """),
                 {
@@ -104,6 +137,15 @@ class PostgresArtifactLifecycleRepository:
                     "object_version": evidence["object_version"],
                     "sha256": evidence["sha256"],
                     "byte_size": evidence["byte_size"],
+                    "content_status": evidence["content_inspection_status"],
+                    "extracted_text": evidence["extracted_text"],
+                    "extracted_sha256": evidence["extracted_text_sha256"],
+                    "redaction_counts": json.dumps(evidence["redaction_counts"], separators=(",", ":")),
+                    "parser_name": evidence["content_parser"],
+                    "parser_version": evidence["content_parser_version"],
+                    "org_id": context.org_id,
+                    "workspace_id": context.workspace_id,
+                    "artifact_id": context.artifact_id,
                 },
             ).scalar_one()
             if completed is not True:

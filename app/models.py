@@ -151,6 +151,10 @@ class Artifact(Base):
             name="ck_artifacts_scanner_byte_size_nonnegative",
         ),
         CheckConstraint("version > 0", name="ck_artifacts_version_positive"),
+        CheckConstraint("content_inspection_status IN ('pending', 'inspected', 'unsupported', 'blocked', 'failed')", name="ck_artifacts_content_inspection_status"),
+        CheckConstraint("extracted_text IS NULL OR length(extracted_text) <= 200000", name="ck_artifacts_extracted_text_size"),
+        CheckConstraint("content_inspection_status != 'inspected' OR (extracted_text IS NOT NULL AND extracted_text_sha256 IS NOT NULL AND content_parser IS NOT NULL AND content_parser_version IS NOT NULL AND content_inspected_at IS NOT NULL)", name="ck_artifacts_inspection_evidence"),
+        CheckConstraint("content_inspection_status = 'inspected' OR (extracted_text IS NULL AND extracted_text_sha256 IS NULL)", name="ck_artifacts_uninspected_content_empty"),
         CheckConstraint(
             "status != 'available' OR (object_version IS NOT NULL "
             "AND scanner_sha256 IS NOT NULL AND scanner_byte_size IS NOT NULL "
@@ -184,6 +188,13 @@ class Artifact(Base):
     scanner_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     scan_result: Mapped[str | None] = mapped_column(String(40), nullable=True)
     retention_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    content_inspection_status: Mapped[str] = mapped_column(String(20), default="pending", server_default="pending", nullable=False)
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    extracted_text_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_redaction_counts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    content_parser: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    content_parser_version: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    content_inspected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
 
