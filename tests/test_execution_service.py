@@ -557,7 +557,7 @@ def test_worker_reauthorization_blocks_commercial_rows_even_with_boolean_flag(ex
     db.flush()
     error = current_execution_authorization_error(db, execution, agent)
     assert error is not None
-    assert error[0] == "CLIENT_AUTHORIZATION_REQUIRED"
+    assert error[0] == "CLIENT_AUTHORIZATION_INVALID"
 
     # A bare boolean is not evidence of a client-specific authorization grant.
     execution.client_authorized = True

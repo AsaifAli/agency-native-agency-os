@@ -36,7 +36,7 @@ class ResendEmailProvider:
         ):
             raise ValueError("Invalid email send request or idempotency key")
         headers = (request.sender_name, request.sender_email, request.recipient, request.subject)
-        if any(not isinstance(value, str) or not value.strip() or "\r" in value or "\n" in value for value in headers):
+        if any(not isinstance(value, str) or not value.strip() or "\r" in value or "\n" in value or r"\r" in value or r"\n" in value for value in headers):
             raise ValueError("Invalid email header value")
         if not isinstance(request.text_body, str) or not request.text_body.strip():
             raise ValueError("Email body must not be empty")

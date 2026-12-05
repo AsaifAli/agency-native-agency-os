@@ -11,7 +11,7 @@ def test_child_execution_migration_extends_the_canonical_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("td20261205b2")
     assert revision.down_revision == "td20261205a1"
-    assert script.get_heads() == ["td20261205e5"]
+    assert script.get_heads() == ["w3e5f7a9b1c2"]
 
 
 def test_child_execution_schema_is_workspace_scoped_and_idempotent():

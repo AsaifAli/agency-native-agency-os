@@ -242,6 +242,8 @@ def _run_outbox_maintenance(
     artifact_scanner: object | None = None,
 ) -> tuple[int, int, int, int]:
     """Reconcile and dispatch only events visible in the selected workspace."""
+    dead_lettered = 0
+    requeued = 0
     telephony_provider = None
     automation_provider = None
     email_provider = None

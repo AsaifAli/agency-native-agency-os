@@ -46,8 +46,8 @@ def test_session_and_execution_models_bind_the_same_client_authorization():
     executions = Base.metadata.tables["executions"]
     for table in (sessions, executions):
         assert {"client_id", "client_runtime_authorization_id"} <= set(table.columns.keys())
-        assert any(c.name.endswith("_client_authorization_scope") for c in table.constraints)
-        assert any(c.name.endswith("_client_scope") for c in table.constraints)
+        assert any(c.name and c.name.endswith("_client_authorization_scope") for c in table.constraints)
+        assert any(c.name and c.name.endswith("_client_scope") for c in table.constraints)
     authorization = Base.metadata.tables["client_runtime_authorizations"]
     assert any(c.name == "uq_client_runtime_auth_client_binding" for c in authorization.constraints)
 

@@ -1587,6 +1587,7 @@ def test_worker_public_table_grants_are_least_privilege():
     expected_select = {
         "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
         "knowledge_items", "provider_usage_observations", "provider_child_executions",
+        "client_runtime_authorizations",
         "executions", "lead_research_drafts", "machine_identities",
         "operational_alerts", "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",

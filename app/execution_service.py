@@ -275,6 +275,8 @@ def create_execution(
     client_id = None
     client_authorization = None
     if agent.data_class == DataClass.commercial:
+        if agent.runtime != "claude_managed_agents":
+            raise PolicyViolation("Only Claude Managed Agents can process commercial data with synthetic data controls")
         if not client_runtime_authorization_id:
             raise PolicyViolation("Commercial execution requires a founder-approved client runtime authorization")
         if not task.milestone_id:

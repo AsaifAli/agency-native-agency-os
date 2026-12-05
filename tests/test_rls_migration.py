@@ -75,6 +75,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("requirement_task_links", None)
     expected.pop("requirement_qa_issue_links", None)
     expected.pop("requirement_evaluation_links", None)
+    expected.pop("client_runtime_authorizations", None)  # dedicated client-runtime RLS migration
     assert MIGRATION.ORG_TABLES == expected
 
 
@@ -171,7 +172,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links",
     }
-    assert REQUIRED_RLS_TABLES == expected | {"workspace_grants"}
+    assert REQUIRED_RLS_TABLES == expected | {"workspace_grants", "client_runtime_authorizations"}
 
 
 def test_workspace_authorization_migration_uses_exact_grants_and_audited_functions():
@@ -218,6 +219,7 @@ def test_workspace_authorization_migration_covers_every_workspace_owned_table():
         "requirement_task_links", "requirement_qa_issue_links",
         "requirement_evaluation_links", "provider_child_executions",
     })
+    expected.discard("client_runtime_authorizations")  # dedicated client-runtime RLS migration
     assert set(migration.WORKSPACE_TABLES) == expected
 
 

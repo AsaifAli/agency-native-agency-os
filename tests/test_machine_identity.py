@@ -2414,7 +2414,8 @@ def test_commercial_session_is_bound_to_founder_grant_and_rechecks_revocation(se
         assert session.client_id == client.id
         assert session.client_runtime_authorization_id == grant.id
         assert session.purpose == grant.purpose
-        assert session.expires_at <= grant.expires_at
+        from app.machine_identity import _as_utc
+        assert _as_utc(session.expires_at) <= _as_utc(grant.expires_at)
 
         authorized = authorize_tool_session(
             db, principal, session_id=session.id,

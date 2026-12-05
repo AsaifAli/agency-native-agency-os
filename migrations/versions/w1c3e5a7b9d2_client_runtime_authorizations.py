@@ -60,7 +60,8 @@ def upgrade() -> None:
                 )
             )
         """)
-        op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.client_runtime_authorizations TO agency_os_app, agency_os_worker")
+        op.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.client_runtime_authorizations TO agency_os_app")
+        op.execute("GRANT SELECT ON public.client_runtime_authorizations TO agency_os_worker")
 
 
 def downgrade() -> None:
