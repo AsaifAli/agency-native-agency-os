@@ -148,3 +148,11 @@
 - Added default-off worker settings for mock telephony, automation and email dispatch. The worker injects the corresponding adapters into the normal outbox handler registry.
 - All three switches fail closed outside development/test. Mock email continues through the existing sender/approval/consent checks; mock telephony continues through call approval/consent/suppression checks; mock automation uses the minimized lead event contract.
 - Added worker-level tests for default-off configuration, production rejection and adapter injection. These tests have not been run. GitHub Actions was pending at the last status check.
+
+
+### Persisted workforce position assignment — 2026-12-06
+
+- Added a founder-only workspace-scoped assignment API for the existing durable `workforce_positions` catalogue: `PUT /v1/orgs/{org_id}/workforce/positions/{position_id}/assignment?workspace_id=...`.
+- Assignment validates that the member belongs to the same workspace and department, is not retired or founder-reserved, and does not exceed the position autonomy ceiling. A null member ID explicitly unassigns the position.
+- Assignment is organizational metadata only. It does not activate a member, enable a capability, issue credentials, create a session or grant tools. Changes are audited and repeated identical assignments are idempotent.
+- Added API regression coverage for assignment/unassignment, non-activation and operator denial. Tests are committed but not run; consolidated CI validation remains pending.
