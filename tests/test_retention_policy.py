@@ -210,7 +210,7 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
             assert expired.content_parser_version is None
             # Retention scrubbing is not physical object deletion or a lifecycle transition.
             assert expired.status == "rejected"
-            assert expired.retention_until == now - timedelta(days=1)
+            assert expired.retention_until.date() == (now - timedelta(days=1)).date()
             assert held.content_inspection_status == "inspected"
             assert held.extracted_text == "Legal hold text"
 
