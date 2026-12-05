@@ -460,7 +460,11 @@ def save_business_draft(db: Session, payload: dict, identity) -> dict[str, str]:
         KnowledgeItem.classification.in_(("public", "internal")),
         KnowledgeItem.effective_from <= now,
         or_(KnowledgeItem.effective_until.is_(None), KnowledgeItem.effective_until >= now),
-        or_(KnowledgeItem.retention_until.is_(None), KnowledgeItem.retention_until >= now),
+        or_(
+            KnowledgeItem.retention_policy == "legal_hold",
+            KnowledgeItem.retention_until.is_(None),
+            KnowledgeItem.retention_until >= now,
+        ),
     )
     if client_id:
         knowledge_query = knowledge_query.filter(or_(

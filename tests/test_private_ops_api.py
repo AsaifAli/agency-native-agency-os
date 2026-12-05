@@ -512,3 +512,60 @@ def test_legal_hold_knowledge_remains_available_after_retention_date(private_ops
     finally:
         db.close()
     assert any(row["id"] == item_id for row in result["approved_knowledge"])
+
+
+
+def test_legal_hold_knowledge_can_be_cited_in_business_draft_after_retention_date(private_ops_client):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.private_ops_models import KnowledgeItem
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    db = c.session_factory()
+    try:
+        item = KnowledgeItem(
+            org_id=c.org_id, workspace_id=c.ws_id, client_id=None,
+            key="legal.draft.citation", version=1, title="Retained draft source",
+            content="This source is retained under legal hold.",
+            source_type="policy", source_reference="policy:legal-draft-citation",
+            classification="internal", owner_user_id=c.user_id,
+            retention_policy="legal_hold",
+            retention_until=datetime.now(timezone.utc) - timedelta(days=30),
+            status="approved", approved_by=c.user_id, approved_at=datetime.now(timezone.utc),
+            created_by=c.user_id,
+        )
+        db.add(item)
+        db.commit()
+        item_id, item_key = item.id, item.key
+    finally:
+        db.close()
+
+    identity = SimpleNamespace(
+        id="machine-business-write", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.draft.save")
+    payload = validate_tool_input(spec, {
+        "kind": "front_desk",
+        "source_refs": [
+            {"type": "lead", "id": c.lead_id},
+            {"type": "knowledge_item", "id": item_id},
+        ],
+        "content": {
+            "summary": "A prospect asked about a document workflow.",
+            "suggested_reply": "Thank you for the enquiry.",
+            "recommended_next_step": "Arrange a discovery call after review.",
+            "open_questions": ["Which document systems are in scope?"],
+            "source_citations": [c.lead_id, item_key],
+        },
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-draft-legal-hold-001",
+        )
+        db.commit()
+        assert result["status"] == "draft"
+    finally:
+        db.close()
