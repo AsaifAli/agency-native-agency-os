@@ -311,6 +311,11 @@ def transition_qa_issue(
             raise HTTPException(409, "Retest evaluation must reference the QA issue's task")
         if not evaluation.passed:
             raise HTTPException(409, "A failed evaluation cannot close a QA issue")
+        if issue.severity in {"blocker", "critical"} and evaluation.evidence_trust != "trusted_runner":
+            raise HTTPException(
+                409,
+                "Blocker and critical QA issues require independently attested runner evidence before closure",
+            )
         if issue.fixed_at is None or _utc(evaluation.created_at) <= _utc(issue.fixed_at):
             raise HTTPException(409, "Retest evaluation must be created after the issue was marked fixed")
         passed_verification_exists = db.query(RedTeamFindingVerification.id).filter(

@@ -77,7 +77,14 @@ def client():
         metrics={}, gate_results={}, evidence_trust="self_reported",
         created_by=user.id,
     )
-    db.add_all([passing, failing, wrong_task_eval])
+    trusted_passing = EvaluationRun(
+        org_id=org.id, workspace_id=ws.id, task_id=task.id,
+        pack_name="agent_workflow", score=1.0, passed=True,
+        metrics={}, gate_results={}, evidence_trust="trusted_runner",
+        runner_manifest={"run_id": "trusted-qa-retest"},
+        created_by=user.id,
+    )
+    db.add_all([passing, failing, wrong_task_eval, trusted_passing])
     db.commit()
 
     app = FastAPI()
@@ -101,6 +108,7 @@ def client():
     tc.foreign_project_id, tc.foreign_task_id = foreign_project.id, foreign_task.id
     tc.passing_eval_id, tc.failing_eval_id = passing.id, failing.id
     tc.wrong_task_eval_id = wrong_task_eval.id
+    tc.trusted_passing_eval_id = trusted_passing.id
     tc.session_factory = TestingSession
     yield tc
     db.close()
@@ -273,10 +281,18 @@ def test_qa_issue_requires_a_passing_task_linked_retest_before_closure(client):
     )
     assert wrong_task_evidence.status_code == 409
 
-    # Retest evidence must be generated after the issue was marked fixed.
+    # A self-reported pass is insufficient for a critical issue.
+    self_reported = client.patch(
+        url, headers=headers(),
+        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+    )
+    assert self_reported.status_code == 409
+    assert "independently attested" in self_reported.json()["detail"]
+
+    # Independently attested evidence must also post-date the fixed transition.
     db = client.session_factory()
     try:
-        evaluation = db.get(EvaluationRun, client.passing_eval_id)
+        evaluation = db.get(EvaluationRun, client.trusted_passing_eval_id)
         evaluation.created_at = datetime.now(timezone.utc)
         db.commit()
     finally:
@@ -284,12 +300,12 @@ def test_qa_issue_requires_a_passing_task_linked_retest_before_closure(client):
 
     closed = client.patch(
         url, headers=headers(),
-        json={"status": "closed", "retest_evaluation_run_id": client.passing_eval_id},
+        json={"status": "closed", "retest_evaluation_run_id": client.trusted_passing_eval_id},
     )
     assert closed.status_code == 200, closed.text
     assert closed.json()["status"] == "closed"
-    assert closed.json()["retest_evaluation_run_id"] == client.passing_eval_id
-    assert closed.json()["retest_evidence_trust"] == "self_reported"
+    assert closed.json()["retest_evaluation_run_id"] == client.trusted_passing_eval_id
+    assert closed.json()["retest_evidence_trust"] == "trusted_runner"
 
 
 def test_qa_issue_rejects_skipped_lifecycle_transitions(client):
