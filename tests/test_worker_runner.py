@@ -680,4 +680,5 @@ def test_task_completion_watchdog_commits_inside_the_scoped_session_when_enabled
         org_id="org-1",
         workspace_id="workspace-1",
         limit=20,
+        lookback_hours=runner.settings.task_completion_watchdog_lookback_hours,
     )
