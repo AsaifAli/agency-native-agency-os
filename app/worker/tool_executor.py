@@ -72,6 +72,13 @@ def build_machine_tool_executor(
                 or execution.data_class != request.data_class
             ):
                 raise ToolExecutionRejected("EXECUTION_NOT_ACTIVE")
+            if getattr(execution.data_class, "value", execution.data_class) in {
+                "commercial", "confidential", "regulated",
+            }:
+                # This callback is a second enforcement boundary; a stale or
+                # manually altered execution cannot reach an OS tool with data
+                # classes that have no approved runtime authorization path.
+                raise ToolExecutionRejected("DATA_CLASS_NOT_ELIGIBLE")
 
             control_request = (execution.request_metadata or {}).get("control_request")
             if (

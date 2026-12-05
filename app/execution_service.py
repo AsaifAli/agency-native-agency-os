@@ -369,6 +369,16 @@ def current_execution_authorization_error(
     founder lifecycle path. The worker commits this authorization decision
     before provider I/O, so revocation and dispatch have a clear DB ordering.
     """
+    # Defense in depth: creation currently blocks all commercial, confidential
+    # and regulated executions. Recheck here as persisted rows may outlive policy
+    # changes or be introduced by privileged maintenance. The client_authorized
+    # boolean is not an authorization record and must never grant access by itself.
+    if execution.data_class in {DataClass.commercial, DataClass.confidential, DataClass.regulated}:
+        return (
+            "CLIENT_AUTHORIZATION_REQUIRED" if execution.data_class == DataClass.commercial
+            else "DATA_CLASS_NOT_ELIGIBLE",
+            "No client-scoped runtime authorization is implemented for this execution data class.",
+        )
     locked_agent = (
         db.query(Agent)
         .filter_by(

@@ -540,3 +540,28 @@ def test_worker_rechecks_workforce_authorization_against_locked_live_rows(execut
     error = current_execution_authorization_error(db, execution, agent)
     assert error is not None
     assert error[0] == "AGENT_DISABLED"
+
+
+
+def test_worker_reauthorization_blocks_commercial_rows_even_with_boolean_flag(execution_context):
+    from app.execution_service import current_execution_authorization_error
+
+    ctx = execution_context
+    db = ctx["db"]
+    execution = create_test_execution(ctx)
+    db.commit()
+    agent = db.get(Agent, ctx["agent_id"])
+
+    execution.data_class = DataClass.commercial
+    execution.client_authorized = False
+    db.flush()
+    error = current_execution_authorization_error(db, execution, agent)
+    assert error is not None
+    assert error[0] == "CLIENT_AUTHORIZATION_REQUIRED"
+
+    # A bare boolean is not evidence of a client-specific authorization grant.
+    execution.client_authorized = True
+    db.flush()
+    error = current_execution_authorization_error(db, execution, agent)
+    assert error is not None
+    assert error[0] == "CLIENT_AUTHORIZATION_REQUIRED"

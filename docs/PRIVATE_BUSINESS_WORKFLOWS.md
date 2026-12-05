@@ -80,3 +80,8 @@ No local model or local inference is used. Do not enable external side effects t
 
 - Proposal drafts reject binding financial keys recursively, including nested commercial-terms objects; required problem/scope text, deliverables and acceptance measures must be present and non-empty.
 - Receivables drafts must provide an exact ledger-facts object with no additional unverified fields; each value is compared against the current issued invoice.
+
+
+## Runtime dispatch enforcement
+
+Commercial, confidential and regulated execution rows are rejected again at the worker's live authorization boundary, even if a legacy or manually altered row exists. The legacy `client_authorized` boolean is not treated as evidence of authorization. Tool callbacks repeat the data-class rejection so an execution cannot cross into OS tools after an unsafe persisted-state change. Client-specific authorization remains unimplemented and must be represented by a scoped, auditable authorization record before this gate is relaxed.
