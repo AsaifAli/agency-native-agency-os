@@ -117,8 +117,25 @@ _EMAIL = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 _UUID = re.compile(r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b")
 _AADHAAR = re.compile(r"(?<!\d)(?:\d{4}[ -]?){2}\d{4}(?!\d)")
 _PAN = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b", re.IGNORECASE)
+# High-confidence textual identifiers. SSNs exclude structurally invalid groups;
+# IBANs are redacted only after checksum validation to avoid broad false positives.
+_SSN = re.compile(r"(?<!\d)(?!000|666|9\d{2})\d{3}[- ]?(?!00)\d{2}[- ]?(?!0000)\d{4}(?!\d)")
+_IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b", re.IGNORECASE)
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 _PHONE = re.compile(r"(?<!\w)\+?\d[\d().\s-]{8,17}\d(?!\w)")
+
+
+def _iban_valid(value: str) -> bool:
+    compact = re.sub(r"\s+", "", value).upper()
+    if not 15 <= len(compact) <= 34 or not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]+", compact):
+        return False
+    rearranged = compact[4:] + compact[:4]
+    remainder = 0
+    for char in rearranged:
+        digits = str(ord(char) - 55) if char.isalpha() else char
+        for digit in digits:
+            remainder = (remainder * 10 + int(digit)) % 97
+    return remainder == 1
 
 
 def _luhn_valid(value: str) -> bool:
@@ -162,6 +179,16 @@ def sanitize_text(value: str) -> tuple[str, dict[str, int]]:
 
     redact(_EMAIL, "EMAIL")
     redact(_PAN, "GOVERNMENT_ID")
+    redact(_SSN, "GOVERNMENT_ID")
+
+    def redact_iban(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        if _iban_valid(raw):
+            counts["IBAN"] = counts.get("IBAN", 0) + 1
+            return "[REDACTED_IBAN]"
+        return raw
+
+    text = _IBAN.sub(redact_iban, text)
 
     def redact_card(match: re.Match[str]) -> str:
         raw = match.group(0)

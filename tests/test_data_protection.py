@@ -689,3 +689,13 @@ def test_protect_execution_request_rejects_non_string_provider_event_type():
     protected, _ = protect_execution_request(_request(persist_provider_event=lambda _: None))
     with pytest.raises(DataProtectionBlocked):
         protected.persist_provider_event(snapshot)
+
+
+def test_sanitize_text_redacts_valid_us_ssn_and_iban_but_not_invalid_iban():
+    raw = "SSN 219-09-9999, IBAN GB82 WEST 1234 5698 7654 32, invalid GB00 WEST 1234 5698 7654 32"
+    cleaned, counts = sanitize_text(raw)
+
+    assert "219-09-9999" not in cleaned
+    assert "GB82 WEST 1234 5698 7654 32" not in cleaned
+    assert "GB00 WEST 1234 5698 7654 32" in cleaned
+    assert counts == {"GOVERNMENT_ID": 1, "IBAN": 1}
