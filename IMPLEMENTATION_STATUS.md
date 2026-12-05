@@ -1,5 +1,41 @@
 # Agency OS — authoritative implementation status
 
+## Revenue Engine reference integration checkpoint — 2026-12-05
+
+**Latest code checkpoint:** `1c191fa48b39f7ac339aa7cc1d2d48780a6bd8e7` (`main`). This is a code-change checkpoint, **not a test or release baseline**.
+
+The Sellbird repository was reviewed at `6b118c61ce5a855268708a26264b0288fe2ee258`. Its current release is AGPL-3.0-only per its NOTICE; no upstream source, prompts, assets, scripts or skills were copied. The repository is recorded as a reference in `skills/catalog.json`.
+
+### Code changes committed after the prior validation baseline
+
+- Deterministic outbound email content/integrity gate: plain-text-only, recipient/contact identity match, unresolved-template rejection, 220-word limit, one-link limit and low-quality phrase checks. Applied at draft creation and rechecked at approval/queue time.
+- Provider-neutral email send contract and fail-closed unconfigured provider. No live send handler is registered; no message is sent by this contract.
+- Reply stop behavior now cancels queued follow-ups to other CRM contacts with an exact normalized company-name match in the same workspace. It does not create opt-out blocks for those other contacts; opt-out and bounce remain contact-scoped.
+- Revenue research capture now accepts structured buying-signal evidence with source URL, observation timestamp, confidence and excerpt. Each signal must cite a source included in the same research draft. Legacy free-text buying signals are explicitly stored as unverified agent hypotheses. Research text passes through the Data Protection Gateway before persistence.
+- Skill catalog records Sellbird as a pinned AGPL-3.0-only reference and the LLM Council skill as a separate advisory capability.
+
+### Validation state
+
+Regression tests were added in:
+- `tests/test_outreach_gates.py`
+- `tests/test_outreach_providers.py`
+- `tests/test_outreach_api.py` (company-level reply-stop case)
+- `tests/test_lead_research_evidence.py`
+
+**These new tests have not been run.** The earlier 1,988-test CI result cited in the historical checkpoint below predates these commits and must not be treated as validation of the current code. Do not report the current changes as tested or production-ready.
+
+### Remaining code-side gaps
+
+- No automated public-company discovery/crawler, contact enrichment or email verification adapter is implemented. Current research capture is agent-supplied, source-linked and founder-reviewed.
+- No signed email-provider webhook intake or live outbound dispatch state machine is enabled. The provider interface is a contract only; a race-safe dispatch claim/recovery protocol and provider-event reconciliation must be implemented before live sending.
+- Existing manual stop events remain the active reply/opt-out/bounce path.
+- The LLM Council skill is advisory; a durable multi-wave council orchestration with independent advisor/reviewer tasks is not yet verified.
+- General Evaluation Harness runs remain self-reported; universal signed runner attestation and release blocking remain incomplete.
+- Learning capture/effectiveness automation, full retention coverage, live telephony and payment-provider reconciliation remain incomplete.
+- All hosted credentials, vendor accounts, DNS, mailbox/domain verification, payment configuration and production activation remain outside the current code-only scope.
+
+**Release posture: NO-GO for production.** Consolidated tests, migration/RLS validation, concurrency/failure-injection tests and independent security review are still required.
+
 **Last reconciled:** 2026-12-05
 
 ## Founder-authorized integration continuation — 2026-12-05
