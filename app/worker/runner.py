@@ -264,6 +264,10 @@ def _run_outbox_maintenance(
         from app.outreach.providers.base import MockEmailProvider
         email_provider = MockEmailProvider()
 
+    with session_factory() as db:
+        dead_lettered, requeued = reconcile_outbox_events(db, limit=min(batch_size, 250))
+        db.commit()
+
     handlers = build_outbox_handlers(
         session_factory=session_factory,
         artifact_session_factory=session_factory,
