@@ -133,8 +133,14 @@ def test_mcp_credential_hash_is_not_readable_and_auth_is_database_owned():
                        has_function_privilege(current_user,
                          'agency_os_private.is_mcp_session_credential_active(text,text,text,text,text,text)', 'EXECUTE'),
                        has_function_privilege(current_user,
-                         'agency_os_private.reserve_mcp_vault_credential_slot(text,integer)', 'EXECUTE')
-            """)).one() == (False, True, True, False)
+                         'agency_os_private.reserve_mcp_vault_credential_slot(text,integer)', 'EXECUTE'),
+                       has_function_privilege(current_user,
+                         'agency_os_private.claim_mcp_vault_cleanup(text,integer,integer)', 'EXECUTE'),
+                       has_function_privilege(current_user,
+                         'agency_os_private.complete_mcp_vault_cleanup(text,text,text)', 'EXECUTE'),
+                       has_function_privilege(current_user,
+                         'agency_os_private.fail_mcp_vault_cleanup(text,text,text,text)', 'EXECUTE')
+            """)).one() == (False, True, True, False, False, False, False)
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT token_hash FROM public.machine_session_credentials")).all()
             connection.rollback()
@@ -211,9 +217,15 @@ def test_mcp_credential_hash_is_not_readable_and_auth_is_database_owned():
                     has_function_privilege(current_user,
                       'agency_os_private.mark_mcp_provider_credential_archived(text,text)', 'EXECUTE'),
                     has_function_privilege(current_user,
-                      'agency_os_private.reserve_mcp_vault_credential_slot(text,integer)', 'EXECUTE')
+                      'agency_os_private.reserve_mcp_vault_credential_slot(text,integer)', 'EXECUTE'),
+                    has_function_privilege(current_user,
+                      'agency_os_private.claim_mcp_vault_cleanup(text,integer,integer)', 'EXECUTE'),
+                    has_function_privilege(current_user,
+                      'agency_os_private.complete_mcp_vault_cleanup(text,text,text)', 'EXECUTE'),
+                    has_function_privilege(current_user,
+                      'agency_os_private.fail_mcp_vault_cleanup(text,text,text,text)', 'EXECUTE')
             """)).one()
-            assert tuple(worker_function_privileges) == (True, True, True, True, True)
+            assert tuple(worker_function_privileges) == (True, True, True, True, True, True, True, True)
             assert connection.execute(text("""
                 SELECT agency_os_private.reserve_mcp_vault_credential_slot(
                     'vlt_capacity_test', 1
