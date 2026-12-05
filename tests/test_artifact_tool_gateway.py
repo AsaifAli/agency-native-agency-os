@@ -154,6 +154,7 @@ def test_workspace_artifact_read_rejects_cross_workspace_and_ineligible_classifi
         _artifact(classification="commercial"),
         _artifact(status="quarantined"),
         _artifact(content_inspection_status="unsupported"),
+        _artifact(content_inspected_at=None),
     ):
         with pytest.raises(LookupError):
             execute_tool(
