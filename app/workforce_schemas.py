@@ -18,6 +18,39 @@ class WorkforceCapabilityCreate(BaseModel):
     currency: str = Field(default="INR", pattern="^[A-Z]{3}$")
 
 
+class MachineIdentityProvisionOut(BaseModel):
+    id: str
+    name: str
+    subject_type: str
+    subject_id: str
+    token: str
+    token_prefix: str
+    scopes: list[str]
+    allowed_data_classes: list[str]
+    expires_at: datetime
+
+
+class MachineIdentityOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    subject_type: str
+    subject_id: str
+    token_prefix: str
+    scopes: list
+    allowed_data_classes: list
+    expires_at: datetime
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+    created_at: datetime
+
+
+class MachineIdentityRevokeOut(BaseModel):
+    id: str
+    revoked_at: datetime
+    sessions_cancelled: int
+
+
 class WorkforceMemberOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
