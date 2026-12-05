@@ -699,3 +699,12 @@ def test_sanitize_text_redacts_valid_us_ssn_and_iban_but_not_invalid_iban():
     assert "GB82 WEST 1234 5698 7654 32" not in cleaned
     assert "GB00 WEST 1234 5698 7654 32" in cleaned
     assert counts == {"GOVERNMENT_ID": 1, "IBAN": 1}
+
+
+def test_protect_untrusted_payload_allows_revocation_counters_but_blocks_credentials():
+    protected, _ = protect_untrusted_payload({"session_credentials_revoked": 2})
+    assert protected == {"session_credentials_revoked": 2}
+
+    with pytest.raises(DataProtectionBlocked) as error:
+        protect_untrusted_payload({"session_credentials": [{"secret": "never-persist"}]})
+    assert error.value.code == "SECRET_FIELD_DETECTED"
