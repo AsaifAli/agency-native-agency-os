@@ -76,6 +76,9 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("requirement_qa_issue_links", None)
     expected.pop("requirement_evaluation_links", None)
     expected.pop("client_runtime_authorizations", None)  # dedicated client-runtime RLS migration
+    # Council tables use their own additive FORCE-RLS migration.
+    expected.pop("council_sessions", None)
+    expected.pop("council_participants", None)
     assert MIGRATION.ORG_TABLES == expected
 
 
@@ -155,6 +158,7 @@ def test_startup_rls_inventory_matches_all_migration_tables():
 
     expected = set(MIGRATION.ORG_TABLES) | {
         "organizations", "browser_sessions", "execution_attempts",
+        "council_sessions", "council_participants",
         "project_outcomes", "outcome_measurements",
         "orchestration_plan_delegations", "knowledge_items", "business_drafts",
         "machine_session_credentials", "learning_candidates", "artifacts", "agent_versions",
