@@ -1077,7 +1077,7 @@ class ManagedAgentsRuntime(AgentRuntime):
                         continue
                     if line or not buffered_data:
                         continue
-                    raw_event = "\\n".join(buffered_data)
+                                        raw_event = chr(10).join(buffered_data)
                     buffered_data = []
                     buffered_size = 0
                     try:
