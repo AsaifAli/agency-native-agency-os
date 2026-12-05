@@ -1,6 +1,6 @@
 ## Trusted Evaluation Harness runner evidence — 2026-12-05
 
-**Code commits:** `a60f28f32d707fd9ddd1f1ac68a25bb0e33b581c` (API verifier, trust registry, persistence and migration) and `b045e89a790c830de5bdfea36346b0cce434c5d3` (runner-side manifest builder).
+**Code commits:** `a60f28f32d707fd9ddd1f1ac68a25bb0e33b581c` (API verifier, trust registry and persistence), `b045e89a790c830de5bdfea36346b0cce434c5d3` (runner-side manifest builder), `1b39bfd7020a9ba91bffb9cd7a89de7321043ff8` (unique migration revision), and `bb93ff6e0122c25d0598bfc1cc40abfe24e012c0` (API replay-race handling and endpoint test).
 
 - Added an optional, strict runner manifest to evaluation submissions. Ed25519 verification reuses the existing hardened Red Team runner-attestation verifier and a separate public-key trust registry; there is no second signature implementation.
 - The signature binds organization/workspace, unique run ID, pack, commit, environment, data class, suite and dataset revisions, deterministic digest of exact expected/actual evidence plus evaluator result, outcome, runner identity, approved image/toolchain digests and execution time window.
@@ -8,7 +8,7 @@
 - Added runner-side manifest construction and tests for valid signatures, cross-workspace replay, altered evidence, changed dataset revision, untrusted runner image, API persistence and run-ID replay. **These tests have been added but have not been executed.**
 - A trusted signature does not authorize deployment. Every evaluation remains `release_eligible=false` with `release_gate_not_integrated` until the production release approval transaction consumes the required trusted evaluation set. No automatic release or production action was added.
 - Configure `EVALUATION_TRUSTED_RUNNER_KEYS_JSON` with public keys only. Private signing keys remain in the isolated runner. No provider account, hosted runner or external service activation is included.
-- Migration `aa1b2c3d4e5f` adds nullable manifest storage. Migration graph/upgrade and consolidated tests remain unverified. No CI run was triggered.
+- Migration `e6a2c4f8b0d2` adds nullable manifest storage. A duplicate Alembic revision ID was found during review and corrected in `1b39bfd`; the API now maps concurrent duplicate run-ID inserts to HTTP 409 and has a committed signed-runner endpoint test. Migration graph/upgrade and consolidated tests remain unverified. No CI run was triggered.
 
 # Agency OS — authoritative implementation status
 
