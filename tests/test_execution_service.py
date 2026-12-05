@@ -565,3 +565,142 @@ def test_worker_reauthorization_blocks_commercial_rows_even_with_boolean_flag(ex
     error = current_execution_authorization_error(db, execution, agent)
     assert error is not None
     assert error[0] == "CLIENT_AUTHORIZATION_REQUIRED"
+
+
+def _commercial_execution_scope(ctx, *, authorization_client_id=None, expires_in_seconds=3600):
+    from datetime import timedelta
+    from app.domain_models import Client, Milestone, Project
+    from app.security_models import ClientRuntimeAuthorization, MachineIdentity
+    from app.models import Approval, ApprovalStatus
+
+    db = ctx["db"]
+    agent = db.query(Agent).filter_by(id=ctx["agent_id"]).one()
+    agent.runtime = "claude_managed_agents"
+    agent.data_class = DataClass.commercial
+    client = Client(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        name=f"Commercial Client {uuid.uuid4().hex[:8]}", created_by=ctx["user_id"],
+    )
+    db.add(client)
+    db.flush()
+    project = Project(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        client_id=client.id, name="Client Delivery Project",
+        owner_user_id=ctx["user_id"],
+    )
+    db.add(project)
+    db.flush()
+    milestone = Milestone(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        project_id=project.id, title="Authorized milestone",
+    )
+    db.add(milestone)
+    db.flush()
+    task = Task(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        milestone_id=milestone.id, title="Client task",
+        description="Commercial client execution", created_by=ctx["user_id"],
+    )
+    db.add(task)
+    secret = uuid.uuid4().hex
+    identity = MachineIdentity(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        name=f"Agent identity {secret[:8]}", subject_type="agent",
+        subject_id=agent.id, token_hash=secret * 2, token_prefix="test",
+        scopes=["sessions:create", "tools:invoke", "tool:business.workflow.context.read"],
+        allowed_data_classes=["public", "synthetic"],
+        expires_at=datetime.now(timezone.utc) + timedelta(days=1),
+        created_by_user_id=ctx["user_id"],
+    )
+    db.add(identity)
+    db.flush()
+    approval = Approval(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        action_type="security.permission.change",
+        resource_id=f"client-runtime:{client.id}:{identity.id}",
+        idempotency_key=f"grant-{uuid.uuid4().hex}",
+        request_payload={"operation": "grant_client_runtime"},
+        status=ApprovalStatus.approved, requested_by=ctx["user_id"],
+        decided_by=ctx["user_id"],
+    )
+    db.add(approval)
+    db.flush()
+    grant = ClientRuntimeAuthorization(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        client_id=authorization_client_id or client.id,
+        machine_identity_id=identity.id,
+        runtime="claude_managed_agents", data_class="commercial",
+        purpose="Approved client execution", evidence_reference="contract:scope",
+        approval_id=approval.id, granted_by_user_id=ctx["user_id"],
+        granted_at=datetime.now(timezone.utc),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=expires_in_seconds),
+    )
+    db.add(grant)
+    db.flush()
+    return agent, client, task, identity, grant
+
+
+def test_commercial_execution_requires_a_client_runtime_authorization(execution_context, monkeypatch):
+    ctx = execution_context
+    agent, _, task, _, _ = _commercial_execution_scope(ctx)
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda runtime: True)
+    monkeypatch.setattr("app.execution_service.assert_managed_agents_eligible", lambda data_class, client_authorized: None)
+
+    with pytest.raises(PolicyViolation, match="founder-approved client runtime authorization"):
+        create_execution(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            task_id=task.id, agent_id=agent.id, requested_by=ctx["user_id"],
+            idempotency_key=f"commercial-no-grant-{uuid.uuid4().hex}",
+        )
+
+
+def test_commercial_execution_persists_client_and_grant_binding_and_rechecks_revocation(
+    execution_context, monkeypatch
+):
+    from app.execution_service import current_execution_authorization_error
+
+    ctx = execution_context
+    agent, client, task, _, grant = _commercial_execution_scope(ctx)
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda runtime: True)
+    monkeypatch.setattr("app.execution_service.assert_managed_agents_eligible", lambda data_class, client_authorized: None)
+
+    execution = create_execution(
+        ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        task_id=task.id, agent_id=agent.id, requested_by=ctx["user_id"],
+        idempotency_key=f"commercial-valid-{uuid.uuid4().hex}",
+        client_runtime_authorization_id=grant.id,
+    )
+    ctx["db"].flush()
+    assert execution.client_id == client.id
+    assert execution.client_runtime_authorization_id == grant.id
+    assert current_execution_authorization_error(ctx["db"], execution, agent) is None
+
+    grant.revoked_at = datetime.now(timezone.utc)
+    ctx["db"].flush()
+    error = current_execution_authorization_error(ctx["db"], execution, agent)
+    assert error is not None
+    assert error[0] == "CLIENT_AUTHORIZATION_INVALID"
+
+
+def test_commercial_execution_rejects_grant_for_another_client(execution_context, monkeypatch):
+    ctx = execution_context
+    from app.domain_models import Client
+
+    other_client = Client(
+        org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+        name="Other Client", created_by=ctx["user_id"],
+    )
+    ctx["db"].add(other_client)
+    ctx["db"].flush()
+    agent, _, task, _, grant = _commercial_execution_scope(
+        ctx, authorization_client_id=other_client.id
+    )
+    monkeypatch.setattr("app.execution_service.is_runtime_available", lambda runtime: True)
+    monkeypatch.setattr("app.execution_service.assert_managed_agents_eligible", lambda data_class, client_authorized: None)
+    with pytest.raises(PolicyViolation, match="invalid, expired, revoked, or bound"):
+        create_execution(
+            ctx["db"], org_id=ctx["org_id"], workspace_id=ctx["workspace_id"],
+            task_id=task.id, agent_id=agent.id, requested_by=ctx["user_id"],
+            idempotency_key=f"commercial-cross-client-{uuid.uuid4().hex}",
+            client_runtime_authorization_id=grant.id,
+        )
