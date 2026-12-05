@@ -15,6 +15,7 @@ router = APIRouter(tags=["machine-tools"])
 class ToolInvokeRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=36)
     input: dict = Field(default_factory=dict)
+    approval_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 def _agent_authorized_tool_data_classes(
@@ -108,7 +109,6 @@ def list_machine_tools(
             for spec in list_tools()
             if "tools:invoke" in identity.scopes
             and f"tool:{spec.key}" in identity.scopes
-            and not spec.requires_approval
             and any(value in identity.allowed_data_classes for value in spec.allowed_data_classes)
             and (
                 agent_tool_data_classes is None
@@ -133,4 +133,5 @@ def invoke_machine_tool(
         tool_key=tool_key,
         payload=body.input,
         idempotency_key=idempotency_key,
+        approval_id=body.approval_id,
     )

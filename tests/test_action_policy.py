@@ -16,7 +16,11 @@ from app.models import (
     Role,
     FounderAuthority,
 )
-from app.action_policy import require_approved_action, red_team_assessment_resource_id
+from app.action_policy import (
+    require_approved_action,
+    red_team_assessment_resource_id,
+    tool_invocation_approval_binding,
+)
 
 
 @pytest.fixture
@@ -247,3 +251,55 @@ def test_red_team_resource_is_order_independent_for_valid_scenario_ids():
 def test_red_team_resource_rejects_delimiter_containing_ids():
     with pytest.raises(ValueError, match="comma"):
         _red_team_resource(["a,b", "c"])
+
+
+
+def test_tool_invocation_approval_binding_is_stable_for_exact_request():
+    args = {
+        "workspace_id": "workspace-1",
+        "machine_identity_id": "machine-1",
+        "session_id": "session-1",
+        "tool_key": "security.assessment.execute",
+        "tool_version": "1.2.0",
+        "request_hash": "a" * 64,
+    }
+    first = tool_invocation_approval_binding(**args)
+    second = tool_invocation_approval_binding(**args)
+
+    assert first == second
+    assert first[1] == {
+        "machine_identity_id": "machine-1",
+        "session_id": "session-1",
+        "tool_key": "security.assessment.execute",
+        "tool_version": "1.2.0",
+        "request_hash": "a" * 64,
+    }
+
+
+def test_tool_invocation_approval_binding_changes_when_request_changes():
+    base = {
+        "workspace_id": "workspace-1",
+        "machine_identity_id": "machine-1",
+        "session_id": "session-1",
+        "tool_key": "security.assessment.execute",
+        "tool_version": "1.2.0",
+        "request_hash": "a" * 64,
+    }
+    original = tool_invocation_approval_binding(**base)
+    changed = tool_invocation_approval_binding(**{**base, "request_hash": "b" * 64})
+
+    assert original[0] != changed[0]
+    assert original[1] != changed[1]
+
+
+def test_tool_invocation_approval_binding_rejects_malformed_hash():
+    args = {
+        "workspace_id": "workspace-1",
+        "machine_identity_id": "machine-1",
+        "session_id": "session-1",
+        "tool_key": "security.assessment.execute",
+        "tool_version": "1.2.0",
+        "request_hash": "not-a-digest",
+    }
+    with pytest.raises(ValueError):
+        tool_invocation_approval_binding(**args)

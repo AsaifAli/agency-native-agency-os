@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
+from app.action_policy import require_approved_action, tool_invocation_approval_binding
 from app.data_protection import DataProtectionBlocked, protect_untrusted_payload
 from app.machine_identity import MachinePrincipal, authorize_tool_session
 from app.security_models import AgentSession, ToolInvocation
@@ -113,6 +114,7 @@ def invoke_registered_tool(
     tool_key: str,
     payload: dict,
     idempotency_key: str,
+    approval_id: str | None = None,
     idempotency_context: dict | None = None,
     allowed_tool_keys: set[str] | frozenset[str] | None = None,
     max_calls_per_session: int | None = None,
@@ -156,11 +158,17 @@ def invoke_registered_tool(
             tool_key=tool_key, reason_code="TOOL_NOT_REGISTERED",
             status_code=404, message="Tool invocation was denied by OS policy.",
         )
-    if spec.requires_approval:
+    if spec.requires_approval and not approval_id:
         _deny(
             db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
-            tool_key=spec.key, reason_code="APPROVAL_ADAPTER_REQUIRED",
-            status_code=403, message="Tool invocation was denied by OS policy.",
+            tool_key=spec.key, reason_code="APPROVAL_REQUIRED",
+            status_code=403, message="A founder-approved action is required for this tool.",
+        )
+    if not spec.requires_approval and approval_id is not None:
+        _deny(
+            db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+            tool_key=spec.key, reason_code="UNEXPECTED_APPROVAL",
+            status_code=422, message="Approval was supplied for a tool that does not require it.",
         )
 
     session = (
@@ -327,6 +335,36 @@ def invoke_registered_tool(
                 db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
                 tool_key=spec.key, reason_code="SESSION_TOOL_CALL_LIMIT_REACHED",
                 status_code=429, message="Tool invocation was denied by OS policy.",
+            )
+
+    # A replay returns the already-persisted result without consuming a second
+    # approval. New protected executions consume approval in this transaction.
+    if spec.requires_approval:
+        resource_id, approval_payload = tool_invocation_approval_binding(
+            workspace_id=identity.workspace_id,
+            machine_identity_id=identity.id,
+            session_id=session.id,
+            tool_key=spec.key,
+            tool_version=spec.version,
+            request_hash=request_hash,
+        )
+        try:
+            require_approved_action(
+                db,
+                approval_id=approval_id,
+                org_id=identity.org_id,
+                workspace_id=identity.workspace_id,
+                action_type="tool.invoke",
+                resource_id=resource_id,
+                actor_user_id=identity.created_by_user_id,
+                expected_request_payload=approval_payload,
+            )
+        except HTTPException as exc:
+            _deny(
+                db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+                tool_key=spec.key, reason_code="APPROVAL_NOT_AUTHORIZED",
+                status_code=exc.status_code,
+                message="Tool invocation was denied by OS approval policy.",
             )
 
     try:

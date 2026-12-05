@@ -52,6 +52,7 @@ MANDATORY_APPROVAL_ACTIONS = {
     "security.red_team.release_clearance",
     "scope.change.accept",
     "telephony.outbound_call",
+    "tool.invoke",
 }
 
 
@@ -147,6 +148,42 @@ def red_team_release_resource_id(
     }, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"agency-os:red-team-release:v2:{digest}"))
+
+def tool_invocation_approval_binding(
+    *,
+    workspace_id: str,
+    machine_identity_id: str,
+    session_id: str,
+    tool_key: str,
+    tool_version: str,
+    request_hash: str,
+) -> tuple[str, dict]:
+    """Bind one founder approval to an exact, immutable machine tool request."""
+    if not all(isinstance(value, str) and value.strip() for value in (
+        workspace_id, machine_identity_id, session_id, tool_key, tool_version,
+    )):
+        raise ValueError("Tool approval scope fields must be non-empty strings")
+    if len(request_hash) != 64 or any(c not in "0123456789abcdef" for c in request_hash):
+        raise ValueError("Tool approval request hash must be a lowercase SHA-256 digest")
+    payload = {
+        "machine_identity_id": machine_identity_id,
+        "session_id": session_id,
+        "tool_key": tool_key,
+        "tool_version": tool_version,
+        "request_hash": request_hash,
+    }
+    canonical = json.dumps(
+        {"workspace_id": workspace_id, **payload},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    resource_id = str(uuid.uuid5(
+        uuid.NAMESPACE_URL, f"agency-os:tool-invocation:v1:{digest}",
+    ))
+    return resource_id, payload
+
 
 def machine_identity_provision_resource_id(
     workspace_id: str, subject_type: str, subject_id: str, name: str,
