@@ -10,12 +10,12 @@ deletion or override client contracts, legal holds, or founder approval gates.
 |---|---:|---|---|
 | Browser sessions | 30 days after expiry/revocation | Delete through the existing audited worker-only PostgreSQL function | Audit events |
 | Agent sessions | 90 days after terminal state | Replace the free-text purpose with a fixed marker | Session ID, workspace, machine identity, status, data class, timestamps, execution references, audit |
-| Tool invocation payloads | 180 days after completion | Replace request payload with an empty object and clear result | Invocation ID, workspace, machine identity, session reference, tool/version, idempotency key, request hash, status, error code, timestamps, audit |
+| Tool invocation payloads | 180 days after completion | Replace request payload with an empty object and clear result | Invocation ID, workspace, machine identity, session reference, tool/version, idempotency key, request hash, status, error code, timestamps, audit |\n| Artifact extracted text | 90 days after inspection | Set inspection status to `erased`; clear extracted text, digest, parser identifiers and redaction counts | Original object bytes, artifact identity, lifecycle state, scan evidence, content-inspected timestamp, retention metadata and audit |
 | Machine identities | No automatic deletion | Retain revoked/expired identity metadata | Credential digest, prefix, scopes, revocation/expiry and usage metadata |
 
 The 90-day and 180-day values are initial internal defaults and can be
 overridden with AGENT_SESSION_METADATA_RETENTION_DAYS and
-TOOL_INVOCATION_PAYLOAD_RETENTION_DAYS. Bounds are 1–3650 days.
+TOOL_INVOCATION_PAYLOAD_RETENTION_DAYS, and\nARTIFACT_EXTRACTED_TEXT_RETENTION_DAYS. Bounds are 1–3650 days.
 
 ## Replay and execution safety
 
@@ -27,7 +27,7 @@ A request with a different hash remains an idempotency conflict.
 
 ## Execution boundary
 
-Session and tool-payload scrubbing runs only after the worker has claimed the
+Session, tool-payload and artifact-derived-text scrubbing runs only after the worker has claimed the
 exact workspace maintenance capability. Each table is processed in a separate
 bounded batch with row locks and SKIP LOCKED. Changes and their minimal audit
 events commit in the same transaction. The worker does not enumerate tenant
