@@ -4,7 +4,7 @@
 
 The OS ships a curated, version-pinned library of reusable agent instructions in the open Agent Skills directory format. Skills are operating procedures and specialist knowledge; they are not identities, permissions, tools, workflows, or runtime sessions.
 
-The curated set contains 24 cross-functional skills for planning, engineering, Revenue, Delivery, finance, communication, governance and quality. It adapts useful patterns from Superpowers, Matt Pocock's skills, Everything Claude Code (ECC), Karpathy Guidelines, Ponytail, Anthropic's Agent Skills, and CodeRabbit's skills. The Claude Skills Hub is treated as a discovery index only. See skills/catalog.json for exact source revisions, licenses, intended use, and role recommendations.
+The curated set contains 25 cross-functional skills for planning, engineering, Revenue, Delivery, finance, communication, governance and quality. It adapts useful patterns from Superpowers, Matt Pocock's skills, Everything Claude Code (ECC), Karpathy Guidelines, Ponytail, Anthropic's Agent Skills, and CodeRabbit's skills. The Claude Skills Hub is treated as a discovery index only. See skills/catalog.json for exact source revisions, licenses, intended use, and role recommendations.
 
 ## What is included
 
@@ -16,7 +16,7 @@ The curated set contains 24 cross-functional skills for planning, engineering, R
 - Delivery: project-delivery-coordination.
 - Learning and knowledge work: operational-learning-capture and agency-learning-loop define scoped evidence capture and controlled improvement; cowork-hybrid-operations defines the safe Cowork handoff surface.
 
-These are curated adaptations written for this repository, not wholesale mirrors of upstream skill repositories. Source revisions are pinned in the catalog. Review upstream licenses and notices again before importing any original scripts, hooks, assets, or verbatim skill content.
+The CI Cost and Reliability Governance skill adapts gstack's CI-audit concepts without importing its scripts or workflow. agency-agents is used only as a role-catalogue reference; existing OS departments and capability grants remain authoritative. skills.sh is a discovery CLI, not a trust or approval layer.\n\nThese are curated adaptations written for this repository, not wholesale mirrors of upstream skill repositories. Source revisions are pinned in the catalog. Review upstream licenses and notices again before importing any original scripts, hooks, assets, or verbatim skill content.
 
 The 16 department charters and leadership/specialist profiles link to role-relevant skill recommendations. These recommendations guide selection but are not persisted assignments and do not activate any workforce member.
 
