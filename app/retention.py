@@ -20,6 +20,7 @@ def purge_due_retention_data(
     limit: int = 100,
     agent_session_days: int = 90,
     tool_invocation_payload_days: int = 180,
+    artifact_extracted_text_days: int = 90,
     now: datetime | None = None,
 ) -> dict[str, int]:
     """Scrub old terminal-session descriptions and completed invocation payloads.
@@ -27,7 +28,7 @@ def purge_due_retention_data(
     The caller must provide a workspace-scoped worker or authorized human
     session. This function never deletes rows, keys, hashes, statuses or audit.
     Each table is independently bounded by limit. Artifact extracted text is
-    scrubbed only after its OS-assigned retention deadline and never under legal hold.
+    scrubbed after its configured age from inspection and never under legal hold.
     """
     if not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
@@ -35,10 +36,13 @@ def purge_due_retention_data(
         raise ValueError("agent_session_days must be between 1 and 3650")
     if not 1 <= tool_invocation_payload_days <= 3650:
         raise ValueError("tool_invocation_payload_days must be between 1 and 3650")
+    if not 1 <= artifact_extracted_text_days <= 3650:
+        raise ValueError("artifact_extracted_text_days must be between 1 and 3650")
 
     now = now or datetime.now(timezone.utc)
     session_cutoff = now - timedelta(days=agent_session_days)
     invocation_cutoff = now - timedelta(days=tool_invocation_payload_days)
+    artifact_content_cutoff = now - timedelta(days=artifact_extracted_text_days)
 
     sessions = (
         db.query(AgentSession)
@@ -95,13 +99,13 @@ def purge_due_retention_data(
     artifacts = (
         db.query(Artifact)
         .filter(
-            Artifact.retention_until.is_not(None),
-            Artifact.retention_until <= now,
+            Artifact.content_inspected_at.is_not(None),
+            Artifact.content_inspected_at <= artifact_content_cutoff,
             Artifact.legal_hold.is_(False),
             Artifact.content_inspection_status == "inspected",
             Artifact.extracted_text.is_not(None),
         )
-        .order_by(Artifact.retention_until.asc(), Artifact.id.asc())
+        .order_by(Artifact.content_inspected_at.asc(), Artifact.id.asc())
         .with_for_update(skip_locked=True)
         .limit(limit)
         .all()
