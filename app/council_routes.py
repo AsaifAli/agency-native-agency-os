@@ -14,7 +14,8 @@ from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.db import get_db
 from app.execution_service import create_execution, ExecutionServiceError
-from app.models import Agent, CouncilParticipant, CouncilSession, DataClass, Execution, ExecutionStatus, Task
+from app.models import Agent, CouncilParticipant, CouncilSession, Execution, Task
+from app.domain_models import Milestone, Project
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/council", tags=["council"])
 LENSES = ("contrarian", "first_principles", "expansionist", "outsider", "executor")
@@ -172,12 +173,26 @@ def start_council(
         data_classes.add(_status(agent.data_class))
     if len(data_classes) != 1:
         raise HTTPException(422, "All Council agents must use the same data classification")
+    milestone = db.query(Milestone).filter_by(
+        id=source_task.milestone_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).one_or_none() if source_task.milestone_id else None
+    project = db.query(Project).filter_by(
+        id=milestone.project_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).one_or_none() if milestone else None
+    client_id = project.client_id if project else None
+    data_class = next(iter(data_classes))
+    if data_class == "commercial":
+        if not client_id or not body.client_runtime_authorization_id:
+            raise HTTPException(422, "Commercial Council requires a client-owned task and founder-approved client runtime authorization")
+    elif body.client_runtime_authorization_id is not None or client_id is not None:
+        raise HTTPException(422, "Client-owned Council tasks require commercial agents and a client-scoped runtime authorization")
     council = CouncilSession(
         org_id=org_id, workspace_id=body.workspace_id,
         source_task_id=source_task.id, created_by=principal.user.id,
         chairman_agent_id=body.chairman_agent_id, stage="advisor",
         status="running", question_sha256=hashlib.sha256(question.encode("utf-8")).hexdigest(),
-        source_references=references,
+        decision_question=question, source_references=references,
+        client_id=client_id, client_runtime_authorization_id=body.client_runtime_authorization_id,
     )
     db.add(council)
     db.flush()
@@ -201,9 +216,6 @@ def start_council(
             )
             if first_execution is None:
                 first_execution = db.query(Execution).filter_by(id=participant.execution_id).one()
-        if first_execution is not None:
-            council.client_id = first_execution.client_id
-            council.client_runtime_authorization_id = first_execution.client_runtime_authorization_id
         record_event(
             db, org_id, principal.user.id, "council.session.started",
             "council_session", council.id, body.workspace_id,
@@ -271,6 +283,7 @@ def advance_council(
             )
             for participant, _detail in outputs:
                 prompt = (
+                    f"Decision question:\\n{council.decision_question}\\n\\n"
                     "Review these anonymized independent Council responses. Do not infer identities. "
                     "Identify the strongest response and why, the largest blind spot, shared omissions, "
                     "and factual claims requiring verification. Assess reasoning and evidence, not labels.\n\n"
@@ -287,6 +300,8 @@ def advance_council(
             advisor_outputs = _ordered_outputs(db, council, "advisor")
             review_outputs = _ordered_outputs(db, council, "peer_review")
             question_context = (
+                f"Decision question:\\n{council.decision_question}\\n\\n"
+                f"Authorized source references: {json.dumps(council.source_references or [])}\\n\\n"
                 "Prepare the chairman synthesis for this decision. Distinguish verified evidence, "
                 "judgment and assumptions; explain agreement and disagreement; surface peer-review "
                 "blind spots; assess risk, reversibility and what evidence changes the recommendation. "
