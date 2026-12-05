@@ -65,6 +65,25 @@ def _deny(
 DEFAULT_MAX_TOOL_CALLS_PER_SESSION = 100
 
 
+def _persisted_tool_result(spec, result: dict) -> dict:
+    """Keep extracted artifact text out of durable ToolInvocation result payloads."""
+    if spec.key != "workspace.artifact.read":
+        return result
+    content = result.get("content")
+    if not isinstance(content, str):
+        raise ValueError("artifact read result content is invalid")
+    return {
+        "artifact_id": result["artifact_id"],
+        "source_sha256": result["source_sha256"],
+        "page_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "offset": result["offset"],
+        "next_offset": result["next_offset"],
+        "content_length": result["content_length"],
+        "returned_chars": len(content),
+        "truncated": result["truncated"],
+    }
+
+
 def _effective_session_tool_policy(
     identity,
     *,
@@ -431,16 +450,7 @@ def invoke_registered_tool(
                     tool_key=spec.key, reason_code="ARTIFACT_REPLAY_REJECTED",
                     status_code=410, message="Artifact content is no longer eligible.",
                 )
-            persisted_replay = {
-                "artifact_id": replay_result["artifact_id"],
-                "source_sha256": replay_result["source_sha256"],
-                "page_sha256": hashlib.sha256(replay_result["content"].encode("utf-8")).hexdigest(),
-                "offset": replay_result["offset"],
-                "next_offset": replay_result["next_offset"],
-                "content_length": replay_result["content_length"],
-                "returned_chars": len(replay_result["content"]),
-                "truncated": replay_result["truncated"],
-            }
+            persisted_replay = _persisted_tool_result(spec, replay_result)
             if persisted_replay != existing.result:
                 _deny(
                     db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
@@ -545,20 +555,7 @@ def invoke_registered_tool(
             redaction_counts=input_report.redaction_counts,
         )
 
-    persisted_result = safe_result
-    if spec.key == "workspace.artifact.read":
-        # Extracted text is ephemeral runtime output. Persist only identifiers,
-        # digests and pagination metadata in the idempotency record.
-        persisted_result = {
-            "artifact_id": safe_result["artifact_id"],
-            "source_sha256": safe_result["source_sha256"],
-            "page_sha256": hashlib.sha256(safe_result["content"].encode("utf-8")).hexdigest(),
-            "offset": safe_result["offset"],
-            "next_offset": safe_result["next_offset"],
-            "content_length": safe_result["content_length"],
-            "returned_chars": len(safe_result["content"]),
-            "truncated": safe_result["truncated"],
-        }
+    persisted_result = _persisted_tool_result(spec, safe_result)
 
     invocation = ToolInvocation(
         org_id=identity.org_id,
