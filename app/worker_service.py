@@ -1705,6 +1705,9 @@ def expire_due_queued_executions(db: Session, *, limit: int = 100) -> int:
             continue
         status_at_expiry = execution.status.value
         execution.status = ExecutionStatus.failed
+        metadata = dict(execution.request_metadata or {})
+        metadata.pop("sandbox_code", None)
+        execution.request_metadata = metadata
         execution.finished_at = now
         execution.updated_at = now
         execution.next_retry_at = None
