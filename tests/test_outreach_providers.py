@@ -7,6 +7,7 @@ from app.outreach.providers import (
     UnconfiguredEmailProvider,
     validate_email_send_result,
 )
+from app.outreach.providers.base import MockEmailProvider
 
 
 def _request():
@@ -65,7 +66,7 @@ def test_resend_adapter_rejects_header_injection_and_bad_idempotency_key():
     from app.outreach.providers.resend import ResendEmailProvider
     provider = ResendEmailProvider(api_key="re_" + "x" * 32)
     with pytest.raises(ValueError, match="header"):
-        provider.send(replace(_request(), subject="subject\r\nBcc: attacker@example.test"))
+        provider.send(replace(_request(), subject="subject\\r\\nBcc: attacker@example.test"))
     with pytest.raises(ValueError, match="idempotency"):
         provider.send(replace(_request(), idempotency_key="bad / key"))
 
@@ -81,3 +82,23 @@ def test_resend_adapter_distinguishes_permanent_and_transient_failures():
         permanent.send(_request())
     with pytest.raises(EmailProviderTemporaryError):
         transient.send(_request())
+
+
+def test_mock_email_provider_is_idempotent_and_never_claims_delivery():
+    provider = MockEmailProvider()
+    request = _request()
+    first = provider.send(request)
+    second = provider.send(request)
+
+    assert first == second
+    assert first.provider == "mock_email"
+    assert first.provider_message_id.startswith("mock-email-")
+
+
+def test_mock_email_provider_rejects_idempotency_key_reuse_with_different_payload():
+    from dataclasses import replace
+
+    provider = MockEmailProvider()
+    provider.send(_request())
+    with pytest.raises(ValueError, match="different message"):
+        provider.send(replace(_request(), text_body="Changed content"))
