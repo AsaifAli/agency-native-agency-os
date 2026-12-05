@@ -1,3 +1,18 @@
+## Durable LLM Council orchestration — 2026-12-05
+
+**Code commits:** `1a40a924` (durable session/participant schema and first API tranche), `f8d13e4e` (advisor, peer-review and chairman wave orchestration), `70f6d22a` / `8ba5a580` / `479a5074` / `1cc988d3` / `5874519f` / `5c5e3186` / `3cde50bc` / `7de7cd1a` (client grant binding, metadata registration, lifecycle and state fixes).
+
+- Added tenant-scoped `CouncilSession` and `CouncilParticipant` records with forced RLS, append-only history (no DELETE grants), pinned agent versions, source task, stage, anonymous labels, execution IDs and result digests.
+- Added founder-only APIs to start, inspect and advance a Council. The start operation requires five distinct Claude Managed Agents and all five thinking lenses plus a separate chairman. It creates five independent OS Tasks and durable OS Executions; it does not pretend provider child threads are separate executions.
+- Advancement is explicit and durable: after all five advisors succeed, the founder advances to five anonymous peer-review executions; after all reviews succeed, the founder advances to the separate chairman synthesis execution; a final advance marks the Council complete. Failed/cancelled work yields a partial Council; queued, claimed, running, retry-wait and paused executions are not misreported as completed.
+- All six agents must share one data class. Client-owned commercial work requires six separate, founder-approved client runtime grants—one per agent machine identity—and each execution is independently revalidated by the existing execution service. Public/synthetic Council sessions reject client-owned source tasks and any client grant map.
+- Prompts and source references are bounded and sanitized through the Data Protection Gateway. The decision question is persisted only within the founder-requested durable Council record and its execution task inputs. Advisor/reviewer outputs remain in the normal OS Execution result store; participant rows retain result digests, not duplicate transcripts.
+- Existing workspace provider-spend policies and per-execution reservations govern cost. Each Council execution is capped to one attempt; no Council-level aggregate spend cap or cross-execution reservation is yet implemented.
+- **Verification:** focused model/orchestration tests and migration graph tests have been added. They have not yet been executed successfully. CI run [47552333885](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47552333885) is pending at the latest check. An earlier CI run found a naive-vs-aware timestamp comparison in the client grant route (2,128 passed, 1 failed); fixed in `593b9f18`, with a regression test. Do not mark this tranche tested until the current run completes.
+- **Remaining:** automatic wave advancement/reconciliation by a durable worker is not connected; the founder currently advances waves through the API. The five reviewers are the same five advisor agents, with randomized session-local labels; this is anonymized peer review, not cryptographic or strict double-blind review. A dedicated Council UI/dashboard and explicit cancel control are not yet implemented. Commercial Council operation depends on the existing per-agent grant setup. No live provider configuration is included.
+
+---
+
 ## Client-scoped commercial runtime authorization — 2026-12-05
 
 **Latest code commit:** `4fe2d1fa575d7c02e2b9e8c861d2f47fe031a913`.
