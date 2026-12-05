@@ -95,3 +95,21 @@ Evaluation responses now expose a deterministic `verification_report` projection
 ## Trusted runner evidence
 
 The evaluation API accepts an optional Ed25519-signed runner manifest. The signature is checked against the separately configured `EVALUATION_TRUSTED_RUNNER_KEYS_JSON` public-key registry and binds organization/workspace scope, run ID, pack, commit, environment, data class, suite/dataset revisions, deterministic evidence digest, outcome, approved runner image/toolchain digests and execution time window. Private signing keys remain inside the isolated runner. Unattested submissions remain `self_reported`; valid signatures are stored as `trusted_runner`. A trusted runner signature does **not** authorize deployment: `release_eligible` remains false until the production release approval transaction explicitly consumes the required trusted evaluations.
+
+
+### Runner trust registry configuration
+
+Configure only public keys in the API environment. Example shape (replace every value with the reviewed runner's actual identity and digests):
+
+```json
+{
+  "eval-key-2026-01": {
+    "runner_id": "agency-os-evaluation-runner",
+    "public_key_b64": "<32-byte-Ed25519-public-key-base64>",
+    "runner_image_digest": "sha256:<64-lowercase-hex-characters>",
+    "toolchain_digest": "sha256:<64-lowercase-hex-characters>"
+  }
+}
+```
+
+Set this JSON as `EVALUATION_TRUSTED_RUNNER_KEYS_JSON`. The API rejects an empty or malformed registry when a caller submits a runner manifest. The corresponding private key must be held only by the isolated runner and must never be placed in the API environment, source control, task payloads or logs. Rotate by adding a new key ID, deploying the runner and API trust registry together, then removing the old key after in-flight runs have expired. This registry is not provisioned automatically; until it is configured, signed submissions fail closed with HTTP 503.
