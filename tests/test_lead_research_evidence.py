@@ -76,6 +76,9 @@ def test_research_capture_preserves_source_and_observation_evidence_in_founder_d
     )
     assert result == {"draft_id": "draft-test-id", "status": "pending_review"}
     assert db.row.status == "pending_review"
+    # The agent-provided fit_score (82) is advisory; the OS computes the
+    # stored score from current, source-linked evidence (hiring: 12 * 0.91).
+    assert db.row.fit_score == 11
     assert "hiring: Hiring three automation engineers" in db.row.buying_signals[0]
     assert SOURCE in db.row.buying_signals[0]
     assert "confidence: 91/100" in db.row.buying_signals[0]

@@ -2,7 +2,7 @@
 
 ## Revenue Engine reference integration checkpoint — 2026-12-05
 
-**Latest code checkpoint:** `1a144b77fc1210c26343926d59201b6afe471658` (`main` at this checkpoint). This is a code-change checkpoint, **not a test or release baseline**.
+**Latest code checkpoint:** `5bb461125c6287da0d8a69154ee94658976b5578` (`main` at this checkpoint). This is a code-change checkpoint, **not a test or release baseline**.
 
 The Sellbird repository was reviewed at `6b118c61ce5a855268708a26264b0288fe2ee258`. Its current release is AGPL-3.0-only per its NOTICE; no upstream source, prompts, assets, scripts or skills were copied. The repository is recorded as a reference in `skills/catalog.json`.
 
@@ -12,7 +12,7 @@ The Sellbird repository was reviewed at `6b118c61ce5a855268708a26264b0288fe2ee25
 - Provider-neutral email send contract and fail-closed unconfigured provider. No live send handler is registered; no message is sent by this contract.
 - Feature-gated signed inbound email-provider webhook endpoint pinned to one configured org/workspace/provider. It verifies HMAC-SHA256 timestamped signatures and idempotency keys, stores minimized event receipts, applies monotonic stop-state ordering, and cancels company follow-ups on replies. It cannot create leads, grant approvals or send messages.
 - Reply stop behavior now cancels queued follow-ups to other CRM contacts with an exact normalized company-name match in the same workspace. It does not create opt-out blocks for those other contacts; opt-out and bounce remain contact-scoped.
-- Revenue research capture now accepts structured buying-signal evidence with source URL, observation timestamp, confidence and excerpt. Each signal must cite a source included in the same research draft. Legacy free-text buying signals are explicitly stored as unverified agent hypotheses. Research text passes through the Data Protection Gateway before persistence.
+- Revenue research capture now accepts structured buying-signal evidence with source URL, observation timestamp, confidence and excerpt. Each signal must cite a source included in the same research draft. Legacy free-text buying signals are explicitly stored as unverified agent hypotheses. Research text passes through the Data Protection Gateway before persistence. The OS computes stored fit score from signal weights, confidence, 365-day linear freshness decay and risk penalties; agent-provided fit scores are not trusted.
 - Skill catalog records Sellbird as a pinned AGPL-3.0-only reference and the LLM Council skill as a separate advisory capability.
 
 ### Validation state
@@ -27,7 +27,7 @@ Regression tests were added in:
 
 ### Remaining code-side gaps
 
-- No automated public-company discovery/crawler, contact enrichment or email verification adapter is implemented. Current research capture is agent-supplied, source-linked and founder-reviewed.
+- No automated public-company discovery/crawler, contact enrichment or deliverability-verification adapter is implemented. Current research capture is agent-supplied, source-linked, evidence-scored and founder-reviewed. The OS does not fetch submitted URLs.
 - Signed inbound email-provider webhook intake is implemented but disabled until a secret, key ID, provider and fixed workspace mapping are configured. No live outbound dispatch state machine or provider send adapter is enabled; a race-safe dispatch claim/recovery protocol remains required before live sending.
 - Manual stop events remain available; signed provider events can also update delivery/reply/opt-out/bounce state when explicitly configured.
 - The LLM Council skill is advisory; a durable multi-wave council orchestration with independent advisor/reviewer tasks is not yet verified.

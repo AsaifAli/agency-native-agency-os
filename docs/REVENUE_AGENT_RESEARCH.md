@@ -7,7 +7,7 @@ The Revenue Engine can capture public-source company research as a durable draft
 ## Agent tool
 
 - Tool key: `revenue.lead.research.capture`
-- Version: `1.0.0`
+- Version: `1.1.0`
 - Risk: `write_draft`
 - Eligible data class: `public` only
 - Required grants: `tools:invoke` and `tool:revenue.lead.research.capture`
@@ -19,9 +19,9 @@ Required input:
 - Fit and confidence scores (0–100).
 - Optional buying signals and risks.
 
-The schema rejects contact fields and arbitrary extra properties. It rejects non-HTTPS, localhost, private/local hostnames and private/reserved IP source references. The OS stores source URLs supplied by the research agent; it does not fetch or independently verify those sources in this tool.
+The schema rejects contact fields and arbitrary extra properties. It rejects non-HTTPS, localhost, private/local hostnames and private/reserved IP source references. The OS stores source URLs supplied by the research agent; it does not fetch or independently verify those sources in this tool. Each structured buying signal must reference one of the supplied source URLs and include an observation timestamp, confidence score and evidence excerpt. Unstructured buying-signal text is stored as an explicitly unverified agent hypothesis.
 
-All input is passed through the Data Protection Gateway before schema validation and persistence. Secret-like values are blocked and PII patterns are redacted. The draft stores the machine identity, workspace, source references, scores, evidence, idempotency key and review status. It does not store email addresses, phone numbers or contact records.
+All input is passed through the Data Protection Gateway before schema validation and persistence. Secret-like values are blocked and PII patterns are redacted. The draft stores the machine identity, workspace, source references, scores, evidence, idempotency key and review status. The OS ignores the agent-provided fit score for prioritization and computes the stored fit score deterministically from structured signal type, confidence and evidence age, with explicit risk penalties. Evidence freshness decays linearly to zero over 365 days; risk penalties are 10 points per item, capped at 40. With no structured evidence the score is zero. This is a transparent triage heuristic, not a purchase-intent prediction. It does not store email addresses, phone numbers or contact records.
 
 ## Founder-controlled workflow
 
@@ -46,7 +46,7 @@ All three routes require Founder Authority in the target organization. Promotion
 ## Remaining work
 
 - [x] Founder review and promotion UI added at `/research-drafts` in PR #39; frontend build verification remains pending.
-- Add approved public-source research connectors/agent workflows; this tool itself does not browse or verify sources.
+- Add approved public-source research connectors/agent workflows; this tool itself does not browse or independently verify sources. The source-backed capture boundary and deterministic evidence scoring are implemented.
 - Add broader company deduplication across different source references.
 - Add client-specific data policy and runtime eligibility before any commercial/client data is admitted.
 - Add controlled Revenue tools for CRM updates, opportunity creation and proposal preparation.
