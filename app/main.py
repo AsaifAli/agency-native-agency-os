@@ -74,7 +74,7 @@ from app.browser_sessions import (
 from app.log_sanitization import configure_log_redaction
 from app.artifact_gateway import inspect_upload, ArtifactValidationError
 from app.artifact_storage import build_artifact_storage
-from app.artifact_upload_service import persist_uploaded_artifact, ArtifactUploadConflict
+from app.artifact_upload_service import (\n    persist_uploaded_artifact, ArtifactUploadConflict,\n    resolve_artifact_upload_classification,\n)
 from app.artifact_operations import enqueue_artifact_operation, ArtifactOperationError
 from app.artifact_storage import validate_private_object_receipt
 
@@ -1441,18 +1441,23 @@ async def upload_workspace_artifact(
     workspace_id: str,
     request: Request,
     filename: str,
-    classification: str = "synthetic",
     db: Session = Depends(get_db),
     p: Principal = Depends(get_principal),
 ):
     """Accept a bounded raw-byte upload and enqueue an exact-version malware scan.
 
     Send the file bytes as the request body, with Content-Type, filename query
-    parameter, and Idempotency-Key header. The object remains quarantined until
-    the worker records a clean scan verdict for the exact version and digest.
+    parameter, and Idempotency-Key header. Classification is server-assigned:
+    only synthetic uploads are admitted in development/test. Staging and
+    production remain blocked pending trusted workspace/client classification.
+    The object remains quarantined until an exact-version clean scan is recorded.
     """
     require_membership(org_id, p, db)
     require_workspace_access(org_id, workspace_id, p, db)
+    try:
+        classification = resolve_artifact_upload_classification(app_env=settings.app_env)
+    except ArtifactUploadConflict as exc:
+        raise HTTPException(503, str(exc)) from None
     if not settings.artifact_s3_enabled or not settings.artifact_clamav_enabled:
         raise HTTPException(503, "Private artifact storage and malware scanning must be configured")
     if request.headers.get("content-encoding", "identity").lower() != "identity":
