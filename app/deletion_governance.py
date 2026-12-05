@@ -1,10 +1,12 @@
 """Approved, idempotent deletion requests and workspace-scoped erasure worker."""
 from __future__ import annotations
 import hashlib
+import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal, require_membership, require_role, require_workspace_access
@@ -80,10 +82,15 @@ def get_data_deletion_status(org_id: str, workspace_id: str, request_id: str,
     ).one_or_none()
     if row is None:
         raise HTTPException(404, "Deletion request not found")
-    return {"request_id": row.id, "target_kind": row.target_kind, "status": row.status,
-            "attempts": row.attempts, "receipt_ref": row.receipt_ref,
-            "last_error_code": row.last_error_code, "requested_at": row.requested_at,
-            "completed_at": row.completed_at, "policy_version": row.policy_version}
+    return {
+        "request_id": row.id, "target_kind": row.target_kind, "status": row.status,
+        "attempts": row.attempts, "receipt_ref": row.receipt_ref,
+        "receipt_sha256": row.receipt_sha256, "last_error_code": row.last_error_code,
+        "next_attempt_at": row.next_attempt_at, "requested_at": row.requested_at,
+        "completed_at": row.completed_at, "policy_version": row.policy_version,
+        "completion_scope": "application_database_target_only",
+        "external_stores_verified": False,
+    }
 
 @router.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/data-deletions", status_code=202)
 def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestIn,
@@ -156,80 +163,143 @@ def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestI
         raise HTTPException(503, "Deletion request could not be safely persisted") from None
 
 
-def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
-    """Run only under the caller's active worker workspace capability.
+MAX_DELETION_ATTEMPTS = 5
+DELETION_RETRY_BASE_SECONDS = 30
+DELETION_RETRY_MAX_SECONDS = 3600
 
-    Each target mutation and its receipt are atomic. A failed attempt is retried
-    at most five times; persistent failures move to manual review without
-    exposing provider/database exception text.
+
+def _erase_session_metadata(db, row, now):
+    target = db.query(AgentSession).filter_by(
+        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+    ).with_for_update().one_or_none()
+    if target is None:
+        raise LookupError("TARGET_NOT_FOUND")
+    if target.legal_hold:
+        raise PermissionError("LEGAL_HOLD_ACTIVE")
+    target.purpose = "[erased]"
+    target.metadata_purged_at = target.metadata_purged_at or now
+    return {
+        "target_kind": row.target_kind, "target_id": row.target_id,
+        "effect": "session_purpose_erased", "erased_at": target.metadata_purged_at.isoformat(),
+    }
+
+
+def _erase_tool_payload(db, row, now):
+    target = db.query(ToolInvocation).filter_by(
+        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+    ).with_for_update().one_or_none()
+    if target is None:
+        raise LookupError("TARGET_NOT_FOUND")
+    if target.legal_hold:
+        raise PermissionError("LEGAL_HOLD_ACTIVE")
+    target.request_payload = {}
+    target.result = None
+    target.payload_purged_at = target.payload_purged_at or now
+    return {
+        "target_kind": row.target_kind, "target_id": row.target_id,
+        "effect": "tool_request_and_result_erased", "erased_at": target.payload_purged_at.isoformat(),
+    }
+
+
+# Adding a target requires a reviewed adapter; arbitrary table/column deletion
+# is intentionally impossible.
+DELETION_ADAPTERS = {
+    "agent_session_metadata": _erase_session_metadata,
+    "tool_invocation_payload": _erase_tool_payload,
+}
+
+
+def _write_deletion_receipt(row, evidence, now):
+    receipt = {
+        "request_id": row.id, "org_id": row.org_id, "workspace_id": row.workspace_id,
+        "policy_version": row.policy_version, **evidence,
+    }
+    canonical = json.dumps(
+        receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
+    row.receipt_sha256 = hashlib.sha256(canonical).hexdigest()
+    row.status = "completed"
+    row.completed_at = now
+    row.next_attempt_at = None
+    row.last_error_code = None
+
+
+def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
+    """Process registered adapters under the active workspace lease.
+
+    Target mutation, receipt digest and audit event commit atomically. Transient
+    failures use bounded exponential backoff and enter manual review after five
+    attempts. External stores are not implied by this local receipt.
     """
     processed = 0
     for _ in range(min(max(limit, 1), 100)):
         request_id = None
         try:
             with session_factory() as db:
-                row = (db.query(DataDeletionRequest)
-                       .filter(DataDeletionRequest.status == "queued")
-                       .order_by(DataDeletionRequest.created_at)
-                       .with_for_update(skip_locked=True).first())
+                now = datetime.now(timezone.utc)
+                row = (
+                    db.query(DataDeletionRequest)
+                    .filter(
+                        DataDeletionRequest.status == "queued",
+                        or_(
+                            DataDeletionRequest.next_attempt_at.is_(None),
+                            DataDeletionRequest.next_attempt_at <= now,
+                        ),
+                    )
+                    .order_by(DataDeletionRequest.created_at, DataDeletionRequest.id)
+                    .with_for_update(skip_locked=True).first()
+                )
                 if row is None:
                     break
                 request_id = row.id
                 row.status = "running"
                 row.attempts += 1
-                db.flush()
-                target = None
-                if row.target_kind == "agent_session_metadata":
-                    target = db.query(AgentSession).filter_by(
-                        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
-                    ).with_for_update().one_or_none()
-                    if target is not None and target.legal_hold:
-                        row.status = "manual_review"
-                        row.last_error_code = "LEGAL_HOLD_ACTIVE"
-                        target = None
-                    if target is not None:
-                        target.purpose = "[erased]"
-                        target.metadata_purged_at = datetime.now(timezone.utc)
-                elif row.target_kind == "tool_invocation_payload":
-                    target = db.query(ToolInvocation).filter_by(
-                        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
-                    ).with_for_update().one_or_none()
-                    if target is not None and target.legal_hold:
-                        row.status = "manual_review"
-                        row.last_error_code = "LEGAL_HOLD_ACTIVE"
-                        target = None
-                    if target is not None:
-                        target.request_payload = {}
-                        target.result = None
-                        target.payload_purged_at = datetime.now(timezone.utc)
-                if target is None:
+                row.last_attempt_at = now
+                adapter = DELETION_ADAPTERS.get(row.target_kind)
+                if adapter is None:
                     row.status = "manual_review"
-                    if row.last_error_code != "LEGAL_HOLD_ACTIVE":
-                        row.last_error_code = "TARGET_NOT_FOUND"
+                    row.last_error_code = "DELETION_ADAPTER_NOT_REGISTERED"
                 else:
-                    row.status = "completed"
-                    row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
-                    row.completed_at = datetime.now(timezone.utc)
-                    row.last_error_code = None
-                record_event(db, row.org_id, None, "data.deletion.completed" if row.status == "completed" else "data.deletion.manual_review",
-                             "data_deletion_request", row.id, row.workspace_id,
-                             {"target_kind": row.target_kind, "receipt_ref": row.receipt_ref, "status": row.status, "attempt": row.attempts})
+                    try:
+                        evidence = adapter(db, row, now)
+                    except PermissionError as exc:
+                        row.status = "manual_review"
+                        row.last_error_code = "LEGAL_HOLD_ACTIVE" if str(exc) == "LEGAL_HOLD_ACTIVE" else "DELETION_POLICY_BLOCKED"
+                    except LookupError:
+                        row.status = "manual_review"
+                        row.last_error_code = "TARGET_NOT_FOUND"
+                    else:
+                        _write_deletion_receipt(row, evidence, now)
+                record_event(
+                    db, row.org_id, None,
+                    "data.deletion.completed" if row.status == "completed" else "data.deletion.manual_review",
+                    "data_deletion_request", row.id, row.workspace_id,
+                    {
+                        "target_kind": row.target_kind, "receipt_ref": row.receipt_ref,
+                        "receipt_sha256": row.receipt_sha256, "status": row.status,
+                        "attempt": row.attempts, "reason_code": row.last_error_code,
+                    },
+                )
                 db.commit()
                 processed += 1
         except Exception:
             if request_id is None:
                 raise
-            # The original transaction rolled back, leaving the request queued.
-            # Persist a bounded retry counter in a fresh workspace-scoped transaction.
+            # The target transaction rolled back. Record one failed attempt in
+            # a fresh workspace-scoped transaction without persisting exception text.
             with session_factory() as recovery_db:
-                row = (recovery_db.query(DataDeletionRequest)
-                       .filter_by(id=request_id).with_for_update().one_or_none())
+                row = recovery_db.query(DataDeletionRequest).filter_by(
+                    id=request_id,
+                ).with_for_update().one_or_none()
                 if row is None:
                     raise
                 row.attempts += 1
+                row.last_attempt_at = datetime.now(timezone.utc)
                 row.last_error_code = "DELETION_STEP_FAILED"
-                if row.attempts >= 5:
+                if row.attempts >= MAX_DELETION_ATTEMPTS:
                     row.status = "manual_review"
+                    row.next_attempt_at = None
                     record_event(
                         recovery_db, row.org_id, None, "data.deletion.manual_review",
                         "data_deletion_request", row.id, row.workspace_id,
@@ -237,7 +307,18 @@ def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
                          "attempt": row.attempts, "reason_code": row.last_error_code},
                     )
                 else:
+                    delay = min(
+                        DELETION_RETRY_BASE_SECONDS * (2 ** (row.attempts - 1)),
+                        DELETION_RETRY_MAX_SECONDS,
+                    )
                     row.status = "queued"
+                    row.next_attempt_at = row.last_attempt_at + timedelta(seconds=delay)
+                    record_event(
+                        recovery_db, row.org_id, None, "data.deletion.retry_scheduled",
+                        "data_deletion_request", row.id, row.workspace_id,
+                        {"target_kind": row.target_kind, "attempt": row.attempts,
+                         "retry_delay_seconds": delay, "reason_code": row.last_error_code},
+                    )
                 recovery_db.commit()
                 processed += 1
     return processed
