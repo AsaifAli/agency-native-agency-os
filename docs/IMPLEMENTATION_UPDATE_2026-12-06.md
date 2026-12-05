@@ -50,3 +50,10 @@ Still incomplete: trusted workspace/client classification policy, full PDF/image
 
 - Unknown execution states now fail closed and trigger the Council wave's existing cancellation path. This prevents unsupported provider/OS states from leaving a Council permanently waiting for a successful wave.
 - A regression test was added; it has not been executed. Founder-triggered wave advancement remains unchanged.
+
+
+## Council result-integrity hardening — 2026-12-06
+
+- Successful provider status without a usable persisted result now fails the Council wave closed and triggers the existing cancellation path for remaining active participants.
+- Peer-review and chairman prompts now use actual newline separators for readable model context.
+- Added a regression test; it has not been executed. Founder-triggered wave advancement remains intentional because each new wave creates billable executions. Workspace-wide spend controls apply; a Council-specific aggregate cap is not yet implemented.
