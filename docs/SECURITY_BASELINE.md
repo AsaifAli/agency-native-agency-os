@@ -7,7 +7,7 @@
 - Founder authority: an explicit `FounderAuthority` grant is separate from organization `Role.owner`; organization ownership alone cannot approve protected actions. Grants are provisioned through trusted bootstrap/CLI only.
 - Approval enforcement: only an active Founder Authority identity can approve protected side effects. A founder may approve an action they initiated; non-founders cannot approve their own requests. The protected action must consume the scoped approval atomically with its action intent/outbox record.
 - Secrets: vault/KMS-backed encryption, rotation and scoped credentials. Never store `.env`, API keys or tokens in Git, prompts, logs or artifacts.
-- Execution: isolated worker sandboxes, resource quotas, restricted network egress, safe file handling and per-tenant artifact access.
+- Execution: ordinary agency workflows run in bounded, least-privilege workers with scoped capabilities and per-tenant artifact access. Isolate arbitrary untrusted code, exploit execution and live external-target testing behind a separately authorized runner; do not make a sandbox a prerequisite for normal orchestration.
 - Lifecycle: session expiry, retention policy, deletion workflows and cleanup of object-store artifacts.
 - Audit: append-only/tamper-evident records for access, processing, policy, approvals, runtime routing, security events and usage.
 - SDLC: protected branches, CI, unit/integration/E2E tests, SAST, dependency/container/IaC scans, SBOM, backups and restore drills.
