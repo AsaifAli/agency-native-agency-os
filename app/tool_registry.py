@@ -1,7 +1,7 @@
 """Versioned, code-owned allowlist of executable OS tools."""
 from dataclasses import dataclass
 import ipaddress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.domain_models import LeadResearchDraft
+from app.models import Artifact
 from app.private_ops_models import KnowledgeItem
 from app.revenue_scoring import score_research_evidence
 from app.business_workflows import (
@@ -187,6 +189,39 @@ class PublicResearchSourceFetchOutput(BaseModel):
     content_truncated: bool
 
 
+class WorkspaceArtifactReadInput(BaseModel):
+    """Read one bounded page of already inspected workspace artifact text."""
+    model_config = ConfigDict(extra="forbid")
+    artifact_id: str = Field(min_length=36, max_length=36)
+    offset: int = Field(default=0, ge=0, le=200_000)
+    max_chars: int = Field(default=12_000, ge=1_000, le=16_000)
+
+    @field_validator("artifact_id")
+    @classmethod
+    def validate_artifact_uuid(cls, value):
+        import uuid
+        try:
+            if str(uuid.UUID(value)) != value:
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("Artifact ID must be a canonical UUID") from None
+        return value
+
+
+class WorkspaceArtifactReadOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    artifact_id: str
+    filename: str
+    media_type: str
+    source_sha256: str
+    content_sha256: str
+    content: str = Field(max_length=16_000)
+    content_length: int = Field(ge=0, le=200_000)
+    offset: int = Field(ge=0, le=200_000)
+    next_offset: int | None = Field(default=None, ge=0, le=200_000)
+    truncated: bool
+
+
 class WorkspaceKnowledgeSearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str | None = Field(default=None, min_length=2, max_length=160)
@@ -249,6 +284,19 @@ TOOLS = {
         requires_approval=False,
         input_model=PublicResearchSourceFetchInput,
         output_model=PublicResearchSourceFetchOutput,
+    ),
+    "workspace.artifact.read": ToolSpec(
+        key="workspace.artifact.read",
+        provider_name="os_workspace_artifact_read",
+        version="1.0.0",
+        description="Read a bounded page of sanitized extracted text from one available, scanned, workspace-scoped synthetic/public artifact. Returns derived text only; never exposes raw bytes or object-store credentials. Supports offset pagination.",
+        risk_level="read_only",
+        allowed_data_classes=("synthetic", "public"),
+        required_action="artifact.read",
+        minimum_scope="workspace",
+        requires_approval=False,
+        input_model=WorkspaceArtifactReadInput,
+        output_model=WorkspaceArtifactReadOutput,
     ),
     "workspace.knowledge.search": ToolSpec(
         key="workspace.knowledge.search",
@@ -377,6 +425,46 @@ def execute_tool(
             return fetch_public_research_source(payload["url"])
         except ResearchSourceUnavailable as exc:
             raise RuntimeError("Public research source could not be fetched") from exc
+    if spec.key == "workspace.artifact.read":
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(days=settings.artifact_extracted_text_retention_days)
+        artifact = db.query(Artifact).filter_by(
+            id=payload["artifact_id"],
+            org_id=identity.org_id,
+            workspace_id=identity.workspace_id,
+            scope_type="workspace",
+            scope_id=identity.workspace_id,
+            status="available",
+            classification=session.data_class,
+            content_inspection_status="inspected",
+        ).filter(
+            Artifact.classification.in_(("synthetic", "public")),
+            Artifact.extracted_text.is_not(None),
+            Artifact.content_inspected_at.is_not(None),
+            Artifact.content_inspected_at <= now,
+            Artifact.content_inspected_at > cutoff,
+        ).one_or_none()
+        if artifact is None:
+            raise LookupError("Artifact is unavailable or not eligible for this session")
+        full_text = artifact.extracted_text
+        if not isinstance(full_text, str):
+            raise LookupError("Artifact extracted text is unavailable")
+        offset = payload["offset"]
+        max_chars = payload["max_chars"]
+        content = full_text[offset:offset + max_chars]
+        next_offset = offset + len(content) if offset + len(content) < len(full_text) else None
+        return {
+            "artifact_id": artifact.id,
+            "filename": artifact.original_filename,
+            "media_type": artifact.media_type,
+            "source_sha256": artifact.sha256,
+            "content_sha256": artifact.extracted_text_sha256,
+            "content": content,
+            "content_length": len(full_text),
+            "offset": offset,
+            "next_offset": next_offset,
+            "truncated": next_offset is not None,
+        }
     if spec.key == "workspace.knowledge.search":
         now = datetime.now(timezone.utc)
         approved_public_scope = [
