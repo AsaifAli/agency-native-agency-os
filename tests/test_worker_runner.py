@@ -642,3 +642,42 @@ def test_run_red_team_attempts_keeps_synthetic_registry_disabled_by_default(monk
     ) == 0
 
     processor.assert_not_called()
+
+
+def test_task_completion_watchdog_is_disabled_by_default(monkeypatch):
+    monkeypatch.setattr(runner.settings, "task_completion_watchdog_enabled", False)
+    create_reviews = Mock(side_effect=AssertionError("disabled watchdog must not create reviews"))
+    monkeypatch.setattr(runner, "create_completion_review_tasks", create_reviews)
+    factory = Mock(side_effect=AssertionError("disabled watchdog must not open a session"))
+
+    assert runner._run_task_completion_watchdog(
+        factory,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        batch_size=10,
+    ) == 0
+    factory.assert_not_called()
+    create_reviews.assert_not_called()
+
+
+def test_task_completion_watchdog_commits_inside_the_scoped_session_when_enabled(monkeypatch):
+    monkeypatch.setattr(runner.settings, "task_completion_watchdog_enabled", True)
+    create_reviews = Mock(return_value=2)
+    monkeypatch.setattr(runner, "create_completion_review_tasks", create_reviews)
+    session = FakeSession()
+    factory = Mock(return_value=session)
+
+    assert runner._run_task_completion_watchdog(
+        factory,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        batch_size=50,
+    ) == 2
+    assert session.committed is True
+    assert session.closed is True
+    create_reviews.assert_called_once_with(
+        session,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        limit=20,
+    )
