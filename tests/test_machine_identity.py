@@ -2502,7 +2502,9 @@ def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client
     from app.domain_models import Client
     from app.machine_identity import issue_machine_credential
     from app.models import Agent, AuditEvent, DataClass
-    from app.security_models import ClientRuntimeAuthorization
+    from app.security_models import (
+        AgentSession, ClientRuntimeAuthorization, MachineSessionCredential,
+    )
 
     now = datetime.now(timezone.utc)
     secret, digest, prefix = issue_machine_credential()
@@ -2572,6 +2574,44 @@ def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client
     assert response.json()["client_id"] == client_id
     assert response.json()["machine_identity_id"] == identity_id
 
+    # A live provider credential must be revoked locally and queued for the
+    # bounded Vault cleanup worker as part of the same approved grant revoke.
+    db = security_client.factory()
+    try:
+        session = AgentSession(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            machine_identity_id=identity_id,
+            purpose=purpose,
+            client_id=client_id,
+            client_runtime_authorization_id=grant_id,
+            data_class="commercial",
+            status="active",
+            created_at=now,
+            last_seen_at=now,
+            expires_at=expires_at,
+        )
+        db.add(session)
+        db.flush()
+        credential = MachineSessionCredential(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            machine_identity_id=identity_id,
+            session_id=session.id,
+            token_hash="c" * 64,
+            token_prefix="aos_mcp_client_grant",
+            credential_version=1,
+            expires_at=expires_at,
+            provider_vault_id="vlt_client_grant",
+            provider_credential_id="cred_client_grant",
+            provider_credential_status="active",
+        )
+        db.add(credential)
+        db.commit()
+        session_id, credential_id = session.id, credential.id
+    finally:
+        db.close()
+
     reason = "Client scope ended"
     revoke_payload = {
         "operation": "revoke_client_runtime",
@@ -2591,6 +2631,7 @@ def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client
     )
     assert revoked.status_code == 200, revoked.text
     assert revoked.json()["revoked"] is True
+    assert revoked.json()["provider_cleanup_queued"] == 1
 
     db = security_client.factory()
     try:
@@ -2600,6 +2641,11 @@ def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client
         ).one()
         assert grant.revoked_at is not None
         assert grant.revoked_by_user_id == security_client.founder.id
+        stored_session = db.get(AgentSession, session_id)
+        stored_credential = db.get(MachineSessionCredential, credential_id)
+        assert stored_session.status == "cancelled"
+        assert stored_credential.revoked_at is not None
+        assert stored_credential.provider_credential_status == "delete_pending"
         approvals = db.query(Approval).filter(
             Approval.id.in_([grant_approval, revoke_approval])
         ).all()
