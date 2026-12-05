@@ -3,7 +3,7 @@ from app.skills_registry import SkillCatalogError, get_skill, list_skills
 
 def test_skill_catalog_is_curated_disabled_and_tool_free():
     skills = list_skills()
-    assert len(skills) == 26
+    assert len(skills) == 27
     names = {skill["name"] for skill in skills}
     assert {"operational-learning-capture", "agency-learning-loop", "cowork-hybrid-operations", "ai-red-team-assessment", "client-voice-point-of-contact"} <= names
     assert len({skill["name"] for skill in skills}) == len(skills)
