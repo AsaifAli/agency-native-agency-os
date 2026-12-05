@@ -248,3 +248,13 @@ Verification added:
 - Worker-role privilege checks confirming no artifact SELECT privilege and a denied direct query.
 
 This hardening is not a claim that artifact upload/download/scan/indexing is ready. Artifact bytes, storage, retention cleanup and worker processing remain separate implementation gates. The migration and tests must pass CI and a real PostgreSQL test environment before this boundary is considered verified.
+
+
+## Current implementation reconciliation — 2026-12-05
+
+The older inspection findings above predate the current upload and worker integration and should not be read as the current repository state.
+
+- The API has a bounded raw-byte workspace upload route. It stores private, workspace-scoped object versions through an STS role adapter, persists quarantined artifact metadata and a scan outbox event idempotently, and only promotes an artifact after the worker verifies an exact-version malware verdict.
+- The worker uses the scoped artifact metadata capability and lease-fenced PostgreSQL completion functions. Clean text/CSV artifacts pass through the Data Protection Gateway; only sanitized extracted text, its digest and bounded redaction counts are persisted. Secret-bearing content is blocked. PDF and image content remains unsupported for model ingestion pending isolated parsers/OCR.
+- The API database role cannot insert or modify inspection evidence. The worker completion function is the only normal path that writes it. Approved artifact deletion clears the derived text, digest and redaction metadata in the same transaction as the exact leased deletion receipt and marks the content state `erased`.
+- These code paths have passed the current CI suite on the tested commit; live AWS bucket/IAM policy, private ClamAV endpoint, PDF/OCR, retention scheduling/erasure drills, cross-workspace end-to-end verification and production deployment remain external or unverified gates.

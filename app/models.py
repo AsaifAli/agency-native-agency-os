@@ -151,7 +151,7 @@ class Artifact(Base):
             name="ck_artifacts_scanner_byte_size_nonnegative",
         ),
         CheckConstraint("version > 0", name="ck_artifacts_version_positive"),
-        CheckConstraint("content_inspection_status IN ('pending', 'inspected', 'unsupported', 'blocked', 'failed')", name="ck_artifacts_content_inspection_status"),
+        CheckConstraint("content_inspection_status IN ('pending', 'inspected', 'unsupported', 'blocked', 'failed', 'erased')", name="ck_artifacts_content_inspection_status"),
         CheckConstraint("extracted_text IS NULL OR length(extracted_text) <= 200000", name="ck_artifacts_extracted_text_size"),
         CheckConstraint("content_inspection_status != 'inspected' OR (extracted_text IS NOT NULL AND extracted_text_sha256 IS NOT NULL AND content_parser IS NOT NULL AND content_parser_version IS NOT NULL AND content_inspected_at IS NOT NULL)", name="ck_artifacts_inspection_evidence"),
         CheckConstraint("content_inspection_status = 'inspected' OR (extracted_text IS NULL AND extracted_text_sha256 IS NULL)", name="ck_artifacts_uninspected_content_empty"),

@@ -270,6 +270,10 @@ def test_worker_reads_artifact_metadata_only_through_exact_outbox_lease():
             ).one()
             assert deleted.status == "deleted"
             assert deleted.version == 5
+            assert deleted.content_inspection_status == "erased"
+            assert deleted.extracted_text is None
+            assert deleted.extracted_text_sha256 is None
+            assert deleted.content_redaction_counts == {}
             delete_delivery = db.query(OutboxEvent).filter_by(id=delete_event_id).one()
             assert delete_delivery.status == "published"
             assert delete_delivery.claimed_by is None

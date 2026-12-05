@@ -59,3 +59,24 @@ def test_artifact_content_inspection_migration_is_tenant_bound_and_lease_fenced(
     assert "GRANT EXECUTE" in sql
     assert "TO agency_os_worker" in sql
     assert "FROM PUBLIC, agency_os_app" in sql
+
+
+def test_artifact_delete_completion_erases_extracted_text_and_restricts_app_mutation():
+    path = Path("migrations/versions/td20261205d4_artifact_content_delete_cleanup.py")
+    sql = path.read_text(encoding="utf-8")
+    compile(sql, str(path), "exec")
+    assert 'revision = "td20261205d4"' in sql
+    assert 'down_revision = "td20261205c3"' in sql
+    assert "complete_artifact_delete_with_content_cleanup" in sql
+    assert "complete_artifact_delete(" in sql
+    assert "content_inspection_status = 'erased'" in sql
+    assert "extracted_text = NULL" in sql
+    assert "extracted_text_sha256 = NULL" in sql
+    assert "session_user = 'agency_os_app'" in sql
+    assert "BEFORE INSERT OR UPDATE ON public.artifacts" in sql
+    assert "NEW.content_redaction_counts::jsonb IS DISTINCT FROM '{}'::jsonb" in sql
+    assert "NEW.content_redaction_counts::jsonb IS DISTINCT FROM OLD.content_redaction_counts::jsonb" in sql
+    assert "SECURITY DEFINER" in sql
+    assert "worker_has_workspace_context" in sql
+    assert "GRANT EXECUTE" in sql
+    assert "TO agency_os_worker" in sql

@@ -231,16 +231,18 @@ def test_postgres_artifact_repository_uses_exact_event_attempt_for_delete_comple
     context = SimpleNamespace(
         outbox_event_id="event-1", attempts=5,
         object_version="version-7", sha256="b" * 64, byte_size=256,
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
     )
     repository = PostgresArtifactLifecycleRepository(lambda: db)
 
     repository.mark_deleted(context, "version-7")
 
     sql, params = db.executed[0]
-    assert "agency_os_private.complete_artifact_delete" in sql
+    assert "agency_os_private.complete_artifact_delete_with_content_cleanup" in sql
     assert params == {
         "event_id": "event-1", "attempt": 5, "object_version": "version-7",
         "sha256": "b" * 64, "byte_size": 256,
+        "org_id": "org-1", "workspace_id": "workspace-1", "artifact_id": "artifact-1",
     }
     assert db.commits == 1
 

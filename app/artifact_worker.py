@@ -182,8 +182,9 @@ class PostgresArtifactLifecycleRepository:
         with self._session_factory() as db:
             completed = db.execute(
                 text("""
-                    SELECT agency_os_private.complete_artifact_delete(
-                        :event_id, :attempt, :object_version, :sha256, :byte_size
+                    SELECT agency_os_private.complete_artifact_delete_with_content_cleanup(
+                        :event_id, :attempt, :object_version, :sha256, :byte_size,
+                        :org_id, :workspace_id, :artifact_id
                     )
                 """),
                 {
@@ -192,6 +193,9 @@ class PostgresArtifactLifecycleRepository:
                     "object_version": object_version,
                     "sha256": context.sha256,
                     "byte_size": context.byte_size,
+                    "org_id": context.org_id,
+                    "workspace_id": context.workspace_id,
+                    "artifact_id": context.artifact_id,
                 },
             ).scalar_one()
             if completed is not True:
