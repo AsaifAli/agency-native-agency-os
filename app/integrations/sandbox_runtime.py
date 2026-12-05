@@ -69,8 +69,8 @@ class SandboxRuntime(AgentRuntime):
             raise RuntimeExecutionError("Sandbox receipt did not match the active execution.")
         detail = json.dumps({
             "exit_code": result.get("exit_code"),
-            "stdout": result.get("stdout", ""),
-            "stderr": result.get("stderr", ""),
+            "stdout": result.get("stdout", "")[:6000],
+            "stderr": result.get("stderr", "")[:6000],
         }, ensure_ascii=False, separators=(",", ":"))
         if result.get("exit_code") != 0:
             raise RuntimeExecutionError("Sandbox program exited unsuccessfully.")
