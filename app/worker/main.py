@@ -7,6 +7,7 @@ import uuid
 
 from app.db import verify_postgres_role, worker_engine
 from app.artifact_storage import build_red_team_evidence_storage
+from app.clamav_scanner import build_clamav_scanner
 from app.config import settings
 from app.worker.runner import run_worker
 from app.log_sanitization import configure_log_redaction
@@ -50,10 +51,12 @@ def main() -> None:
             toolchain_digest=settings.red_team_toolchain_digest,
         )
         evidence_storage = build_red_team_evidence_storage(settings)
+        artifact_scanner = build_clamav_scanner(settings)
         run_worker(
             stop_event=stop_event,
             worker_id=worker_id,
             red_team_evidence_storage=evidence_storage,
+            artifact_scanner=artifact_scanner,
         )
     except Exception:
         logger.exception("Worker process terminated due to an error")

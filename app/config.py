@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     worker_maintenance_interval_seconds: int = Field(default=15, ge=1, le=3600)
     worker_maintenance_batch_size: int = Field(default=100, ge=1, le=1000)
 
+    # ClamAV scanning is opt-in; the worker connects only to private/internal addresses.
+    artifact_clamav_enabled: bool = False
+    artifact_clamav_host: str = "clamav"
+    artifact_clamav_port: int = Field(default=3310, ge=1, le=65535)
+    artifact_clamav_timeout_seconds: float = Field(default=30.0, ge=1, le=120)
+    artifact_clamav_max_bytes: int = Field(default=26214400, ge=1024, le=104857600)
+
     # Exact-version private S3 evidence storage is opt-in and worker-only.
     red_team_evidence_s3_enabled: bool = False
     # In-process synthetic fixture only; never enables client-target execution.
