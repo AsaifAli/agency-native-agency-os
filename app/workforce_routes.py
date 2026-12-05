@@ -240,8 +240,8 @@ def assign_workforce_position(
         )
         if member is None:
             raise HTTPException(404, "Workforce member not found")
-        if member.is_founder_reserved or member.member_type == "human" and member.department_key == "office_founder":
-            raise HTTPException(403, "Founder authority cannot be assigned to an agent position")
+        if member.is_founder_reserved:
+            raise HTTPException(403, "Founder-reserved members cannot be assigned to operational positions")
         if member.department_key != position.department_key:
             raise HTTPException(422, "Workforce member department does not match the position")
         if member.autonomy_level > position.autonomy_ceiling:
