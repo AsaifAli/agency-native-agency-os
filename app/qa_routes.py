@@ -349,7 +349,15 @@ def transition_qa_issue(
     elif body.retest_evaluation_run_id is not None:
         raise HTTPException(422, "Retest evaluation can only be attached during closure or failed-retest rework")
 
-    if body.status == "closed" and issue.severity in {"blocker", "critical"} and evaluation.evidence_trust != "trusted_runner":
+    # Check evidence provenance before timestamp ordering. A self-reported
+    # evaluation must never be treated as a valid closure candidate, and the
+    # caller receives the actionable attestation requirement even when that
+    # evaluation also predates the fixed transition.
+    if (
+        body.status == "closed"
+        and issue.severity in {"blocker", "critical"}
+        and evaluation.evidence_trust != "trusted_runner"
+    ):
         raise HTTPException(
             409,
             "Blocker and critical QA issues require independently attested runner evidence before closure",
