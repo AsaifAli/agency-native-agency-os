@@ -71,6 +71,7 @@ def build_outbox_handlers(
     artifact_scanner=None,
     email_provider=None,
     automation_provider=None,
+    telephony_provider=None,
 ) -> dict[str, OutboxHandler]:
     """Build process-local handlers without enabling unconfigured artifact effects.
 
@@ -107,6 +108,17 @@ def build_outbox_handlers(
         handlers["outreach.message_queued"] = create_outreach_message_handler(
             session_factory=session_factory,
             provider=email_provider,
+        )
+    if telephony_provider is not None:
+        if not callable(getattr(telephony_provider, "place_call", None)):
+            raise ValueError("Telephony provider must implement place_call(request)")
+        if getattr(telephony_provider, "name", "").startswith("mock_") and settings.app_env.lower() not in {"development", "test"}:
+            raise ValueError("Mock telephony provider is restricted to development/test environments")
+        if session_factory is None:
+            raise ValueError("A workspace-scoped session factory is required for telephony dispatch")
+        from app.telephony.dispatch import create_telephony_dispatch_handler
+        handlers["telephony.call_status_changed"] = create_telephony_dispatch_handler(
+            session_factory=session_factory, provider=telephony_provider,
         )
     if session_factory is not None:
         from app.integrations.managed_agent_webhooks import create_managed_agent_webhook_handler
