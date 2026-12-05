@@ -7,6 +7,7 @@ from .base import (
     EmailProviderNotConfigured,
     EmailSendRequest,
     EmailSendResult,
+    MockEmailProvider,
     UnconfiguredEmailProvider,
     validate_email_send_result,
 )
@@ -16,6 +17,7 @@ __all__ = [
     "EmailProviderNotConfigured",
     "EmailSendRequest",
     "EmailSendResult",
+    "MockEmailProvider",
     "UnconfiguredEmailProvider",
     "validate_email_send_result",
 ]

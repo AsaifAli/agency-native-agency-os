@@ -94,3 +94,11 @@
 - Regression coverage was added for mixed workflow source types, financial-context minimization, legal-hold context retrieval and legal-hold citations.
 - Commercial business tools remain intentionally blocked from Managed Agents until client-specific authorization is implemented end-to-end. Do not change their data class to public/synthetic or widen workspace-level machine identity grants as a workaround.
 - **Verification:** tests were added but have not been run in this implementation pass; consolidated validation remains pending.
+
+
+## Dummy integration adapters — 2026-12-05
+
+- Added idempotent in-memory email and telephony provider adapters. They return clearly marked mock provider IDs and perform no network calls.
+- Added deterministic mock runtime scenarios for success, transient failure, permanent failure, manual review, pause and cancellation. The mock runtime rejects non-synthetic data.
+- Added regression tests for idempotency conflicts and scenario behavior. These tests are written but have not yet been run; consolidated validation remains pending.
+- Existing in-memory private artifact storage remains the storage dummy. Live providers and external account setup remain out of scope for this implementation phase.
