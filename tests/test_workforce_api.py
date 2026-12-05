@@ -1596,7 +1596,8 @@ def test_founder_can_assign_and_unassign_workspace_position_without_enabling_mem
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,
             department_key="ai_engineering_development",
-        ).first()
+            assigned_member_id=None,
+        ).filter(WorkforcePosition.autonomy_ceiling >= 1).first()
         member = db.query(WorkforceMember).filter_by(
             org_id=identity["org"].id,
             workspace_id=identity["workspace"].id,
