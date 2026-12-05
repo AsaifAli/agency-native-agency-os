@@ -41,3 +41,22 @@ def test_council_does_not_treat_missing_execution_result_as_success():
 def test_council_result_output_is_bounded():
     value = "x" * 9000
     assert len(value[:5000]) == 5000
+
+
+def test_council_wave_waits_for_paused_execution_instead_of_marking_it_failed():
+    from app.council_routes import _refresh_wave
+    participant = SimpleNamespace(
+        execution_id="exec-paused", org_id="org-1", workspace_id="ws-1",
+        status="queued", result_sha256=None,
+    )
+    execution = SimpleNamespace(status=SimpleNamespace(value="paused"), result=None)
+    class Query:
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def one_or_none(self): return execution
+    class DB:
+        def query(self, _model): return Query()
+    all_done, failed = _refresh_wave(DB(), [participant])
+    assert all_done is False
+    assert failed is False
+    assert participant.status == "paused"

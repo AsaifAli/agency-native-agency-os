@@ -986,7 +986,7 @@ class CouncilParticipant(Base):
             ["executions.org_id", "executions.workspace_id", "executions.id"],
             ondelete="RESTRICT", name="fk_council_participant_execution_scope"),
         CheckConstraint("wave IN ('advisor', 'peer_review', 'chairman')", name="ck_council_participant_wave"),
-        CheckConstraint("status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')", name="ck_council_participant_status"),
+        CheckConstraint("status IN ('queued', 'claimed', 'running', 'retry_wait', 'paused', 'succeeded', 'failed', 'cancelled')", name="ck_council_participant_status"),
         CheckConstraint("lens IN ('contrarian', 'first_principles', 'expansionist', 'outsider', 'executor', 'peer_reviewer', 'chairman')", name="ck_council_participant_lens"),
         CheckConstraint("anonymous_label IS NULL OR anonymous_label IN ('A','B','C','D','E')", name="ck_council_participant_label"),
         CheckConstraint("result_sha256 IS NULL OR length(result_sha256) = 64", name="ck_council_participant_result_digest"),

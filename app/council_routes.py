@@ -111,7 +111,7 @@ def _refresh_wave(db: Session, participants: list[CouncilParticipant]) -> tuple[
         if execution is None:
             raise HTTPException(409, "Council participant execution is missing")
         state = _status(execution.status)
-        participant.status = state if state in {"queued", "running", "succeeded", "failed", "cancelled"} else "failed"
+        participant.status = state if state in {"queued", "claimed", "running", "retry_wait", "paused", "succeeded", "failed", "cancelled"} else "failed"
         if state != "succeeded":
             all_done = False
         if state in {"failed", "cancelled"}:
