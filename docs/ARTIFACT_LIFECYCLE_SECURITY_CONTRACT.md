@@ -1,6 +1,6 @@
 # Artifact Lifecycle Security Contract
 
-Status: partially implemented contract. The artifact model/database require exact object-version-bound scan evidence before `available`; bounded validation, a provider-neutral private-storage contract with an in-memory test fake, outbox-backed operation enqueue, and lease-bound worker metadata reads exist. A production storage provider, upload/download transport, scanner integration, operation executors, extraction, physical deletion, and retention/reconciliation workers are not implemented or claimed.
+Status: core lifecycle code implemented; external activation and extracted-content inspection remain incomplete. The artifact model/database require exact object-version-bound scan evidence before `available`. Authenticated bounded upload, private workspace-scoped S3/STS storage, outbox-backed scan/delete handlers, ClamAV INSTREAM adapter, integrity-checked download, and approval-gated exact-version deletion are implemented and covered by the current CI suite. Live bucket/IAM/ClamAV deployment, PDF/image/text extraction through the Data Protection Gateway, retention/erasure reconciliation, and target-environment isolation proof remain unverified.
 Scope: workspace-owned files used by Revenue and Delivery workflows. Public website intake remains a separate, signed lead-only integration and does not accept file uploads.
 
 ## 1. Security invariants

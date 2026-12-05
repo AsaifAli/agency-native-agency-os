@@ -1,8 +1,31 @@
 # Agency OS — authoritative implementation status
 
-**Last reconciled:** 2026-12-04
+**Last reconciled:** 2026-12-05
 
-## Founder code-freeze checkpoint — 2026-12-04
+## Founder-authorized integration continuation — 2026-12-05
+
+**Current code baseline:** `033295f13b86e8db99cc7c7b8dbe0db2c76f750d` (`main`). GitHub Actions run [47512124987](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47512124987) passed on this exact commit: **1,988 backend/PostgreSQL tests passed** (one warning); frontend production build passed; hardened runtime image build, PostgreSQL role bootstrap, migration graph checks, disposable PostgreSQL migration upgrade and Python compilation passed.
+
+The founder explicitly reopened implementation to complete code integrations before consolidated validation. This section supersedes the 2026-12-04 freeze statements below where they describe artifact ingress and child-thread persistence as absent. The historical freeze record is retained for audit context.
+
+### Newly integrated code
+
+- **Artifact ingress and lifecycle:** authenticated bounded raw-byte workspace upload; strict file signature/type/filename validation; idempotent metadata and outbox persistence; private S3 storage using per-org/workspace/purpose STS session tags; exact-version ClamAV INSTREAM adapter; worker scan/delete handlers; download only after exact-version clean evidence and byte-integrity verification; approval-gated exact-version deletion with legal-hold enforcement.
+- **Managed Agents child threads:** canonical provider event callback persists tenant-scoped child-thread lifecycle projections. Child threads remain subordinate to the parent execution for lease and billing; per-child provider cost is not fabricated or inferred. Late non-terminal events cannot resurrect a terminated child.
+- **Managed Agents webhooks:** signed bounded webhook intake, provider workspace binding, idempotent outbox receipt, and worker-boundary payload validation/consumption remain integrated.
+- **Review configuration:** repository-local Claude Code `/review` command and CodeRabbit policy configuration exist. CodeRabbit GitHub App installation/authorization is not verified; the local Claude command is not a hosted automated review service.
+
+### Remaining implementation and activation gates
+
+- Artifact text/PDF/image extraction and Data Protection Gateway inspection/redaction of extracted contents are not complete. The upload path does not claim that file content has been classified or sanitized for model use.
+- AWS bucket versioning/public-access controls, purpose/tag-restricted IAM role, external ID, worker credential chain and private-network ClamAV deployment remain external configuration and must be verified before enabling uploads.
+- Live Anthropic Managed Agents provisioning, webhook registration, Code/Cowork smoke tests and Authentik production OIDC/MFA remain unverified.
+- Self-managed Claude Agent SDK and active client-target red-team tool execution remain deferred until isolated sandbox, egress, identity, resource, cancellation and cleanup gates are proven.
+- CodeRabbit App authorization, independent security review, production monitoring, backup/restore and RPO/RTO drills, retention/erasure proof and deployment readiness remain open.
+
+**Release posture: NO-GO for production.** CI success is code-level evidence only. No live provider compatibility, external service activation, compliance or production-readiness claim is made.
+
+## Historical founder code-freeze checkpoint — 2026-12-04 (superseded)
 
 **Code baseline:** `eb17cc9d436078405c582fdad382680e9401adce` (`main`). The founder confirmed local `HEAD` and `origin/main` both matched this SHA and reported `105 passed` for the focused Managed Agents runtime/orchestration tests and `1,895 passed` for `pytest -q`. These are founder-reported local results, not independently executed or CI-attested by this update. The reported working tree contained only an untracked `.venv312/` environment. This documentation-only freeze commit does not change application code; the test report applies to its application-code parent.
 
