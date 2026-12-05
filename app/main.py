@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import secrets
 import tempfile
+from urllib.parse import quote
+import hashlib
 
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -73,6 +75,8 @@ from app.log_sanitization import configure_log_redaction
 from app.artifact_gateway import inspect_upload, ArtifactValidationError
 from app.artifact_storage import build_artifact_storage
 from app.artifact_upload_service import persist_uploaded_artifact, ArtifactUploadConflict
+from app.artifact_operations import enqueue_artifact_operation, ArtifactOperationError
+from app.artifact_storage import validate_private_object_receipt
 
 configure_log_redaction()
 from app.security_models import BrowserSession  # noqa: F401 — register browser session metadata
@@ -1473,3 +1477,102 @@ async def upload_workspace_artifact(
         "sha256": artifact.sha256,
         "message": "Artifact is quarantined pending an exact-version malware scan",
     }
+
+
+@app.get("/v1/orgs/{org_id}/workspaces/{workspace_id}/artifacts/{artifact_id}/download")
+def download_workspace_artifact(
+    org_id: str,
+    workspace_id: str,
+    artifact_id: str,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Download only an available artifact whose clean verdict matches exact bytes."""
+    require_membership(org_id, p, db)
+    require_workspace_access(org_id, workspace_id, p, db)
+    artifact = db.query(Artifact).filter_by(
+        id=artifact_id, org_id=org_id, workspace_id=workspace_id,
+        scope_type="workspace", scope_id=workspace_id,
+    ).one_or_none()
+    if artifact is None:
+        raise HTTPException(404, "Artifact not found")
+    if (
+        artifact.status != "available"
+        or artifact.scan_result != "clean"
+        or artifact.object_version is None
+        or artifact.sha256 is None
+        or artifact.scanner_sha256 != artifact.sha256
+        or artifact.scanner_byte_size != artifact.byte_size
+        or artifact.byte_size <= 0
+    ):
+        raise HTTPException(409, "Artifact is not available with a matching clean scan")
+    storage = build_artifact_storage(settings)
+    if storage is None:
+        raise HTTPException(503, "Private artifact storage is unavailable")
+    try:
+        receipt = storage.head_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id, object_version=artifact.object_version,
+        )
+        validate_private_object_receipt(
+            receipt,
+            expected_object_key=artifact.object_key,
+            expected_sha256=artifact.sha256,
+            expected_byte_size=artifact.byte_size,
+        )
+        content = storage.read_private(
+            org_id=org_id, workspace_id=workspace_id,
+            artifact_id=artifact_id, object_version=artifact.object_version,
+        )
+        if (
+            not isinstance(content, bytes)
+            or len(content) != artifact.byte_size
+            or hashlib.sha256(content).hexdigest() != artifact.sha256
+        ):
+            raise ValueError("stored artifact bytes do not match clean scan evidence")
+    except Exception:
+        raise HTTPException(503, "Artifact integrity verification failed") from None
+    response = Response(
+        content=content,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(artifact.original_filename, safe='')}",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+    return response
+
+
+@app.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/artifacts/{artifact_id}/delete", status_code=202)
+def request_artifact_deletion(
+    org_id: str,
+    workspace_id: str,
+    artifact_id: str,
+    approval_id: str,
+    request_key: str,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Request exact-version deletion; the approval and outbox action share a transaction."""
+    require_membership(org_id, p, db)
+    require_workspace_access(org_id, workspace_id, p, db)
+    try:
+        event = enqueue_artifact_operation(
+            db,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            artifact_id=artifact_id,
+            operation="delete",
+            request_key=request_key,
+            approval_id=approval_id,
+            actor_user_id=p.user.id,
+        )
+        db.commit()
+    except ArtifactOperationError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from None
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "Artifact deletion could not be safely queued") from None
+    return {"artifact_id": artifact_id, "status": "deleting", "outbox_event_id": event.id}

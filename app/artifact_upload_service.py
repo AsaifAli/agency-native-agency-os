@@ -11,6 +11,7 @@ from app.artifact_gateway import build_object_key, validate_private_object_recei
 from app.artifact_operations import enqueue_artifact_operation
 from app.audit import record_event
 from app.artifact_storage import PrivateObjectStorage
+from app.models import Artifact
 
 logger = logging.getLogger(__name__)
 _REQUEST_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,120}$")
@@ -64,6 +65,7 @@ def persist_uploaded_artifact(
         or not isinstance(upload.byte_size, int)
         or upload.byte_size != len(upload.content)
         or not isinstance(upload.sha256, str)
+        or re.fullmatch(r"[a-f0-9]{64}", upload.sha256) is None
     ):
         raise ArtifactUploadConflict("inspected upload is invalid")
 
@@ -71,7 +73,7 @@ def persist_uploaded_artifact(
         uuid.NAMESPACE_URL,
         f"agency-os-artifact:{org_id}:{workspace_id}:{actor_user_id}:{request_key}",
     ))
-    existing = db.query(__import__("app.models", fromlist=["Artifact"]).Artifact).filter_by(
+    existing = db.query(Artifact).filter_by(
         id=artifact_id, org_id=org_id, workspace_id=workspace_id,
     ).one_or_none()
     if existing is not None:
@@ -81,8 +83,6 @@ def persist_uploaded_artifact(
         ):
             raise ArtifactUploadConflict("Idempotency-Key was reused for a different upload")
         return existing
-
-    from app.models import Artifact
 
     object_key = build_object_key(
         org_id=org_id, workspace_id=workspace_id, artifact_id=artifact_id,
