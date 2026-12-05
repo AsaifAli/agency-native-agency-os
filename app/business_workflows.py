@@ -81,7 +81,10 @@ def _contains_forbidden_pricing_field(value: Any) -> bool:
     if isinstance(value, dict):
         for key, nested in value.items():
             normalized = "".join(character for character in key.casefold() if character.isalnum())
-            if normalized in forbidden or _contains_forbidden_pricing_field(nested):
+            if (
+                any(normalized == token or normalized.startswith(token) or normalized.endswith(token) for token in forbidden)
+                or _contains_forbidden_pricing_field(nested)
+            ):
                 return True
     elif isinstance(value, list):
         return any(_contains_forbidden_pricing_field(item) for item in value)
@@ -261,6 +264,24 @@ def _iso(value: Any) -> str | None:
     if value is None:
         return None
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _invoice_ledger_facts_match(facts: Any, invoice: InvoiceRecord) -> bool:
+    expected = {
+        "invoice_id": invoice.id,
+        "invoice_number": invoice.invoice_number,
+        "amount_minor": invoice.amount_minor,
+        "paid_minor": invoice.paid_minor,
+        "outstanding_minor": invoice.amount_minor - invoice.paid_minor,
+        "currency": invoice.currency,
+        "due_date": _iso(invoice.due_date),
+        "status": invoice.status,
+    }
+    return (
+        isinstance(facts, dict)
+        and set(facts) == set(expected)
+        and all(facts.get(key) == value for key, value in expected.items())
+    )
 
 
 def _client_name(db: Session, org_id: str, workspace_id: str, client_id: str | None) -> str | None:
@@ -508,21 +529,7 @@ def save_business_draft(db: Session, payload: dict, identity) -> dict[str, str]:
     if payload["kind"] == "receivable_followup":
         invoice = next((row for ref, row in resolved if ref["type"] == "invoice"), None)
         facts = content.get("ledger_facts")
-        expected = {
-            "invoice_id": invoice.id,
-            "invoice_number": invoice.invoice_number,
-            "amount_minor": invoice.amount_minor,
-            "paid_minor": invoice.paid_minor,
-            "outstanding_minor": invoice.amount_minor - invoice.paid_minor,
-            "currency": invoice.currency,
-            "due_date": _iso(invoice.due_date),
-            "status": invoice.status,
-        }
-        if (
-            not isinstance(facts, dict)
-            or set(facts) != set(expected)
-            or any(facts.get(key) != value for key, value in expected.items())
-        ):
+        if not _invoice_ledger_facts_match(facts, invoice):
             raise HTTPException(422, "Receivables draft ledger_facts must exactly match the current invoice record")
     try:
         safe_content, _ = protect_untrusted_payload(payload["content"])

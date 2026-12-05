@@ -595,20 +595,20 @@ def test_meeting_proposal_draft_rejects_nested_binding_pricing_fields():
         })
 
 
-def test_receivables_draft_rejects_extra_unverified_ledger_fields(private_ops_client):
+def test_receivables_ledger_facts_must_match_exact_invoice_snapshot():
     from types import SimpleNamespace
-    from app.business_workflows import BusinessDraftSaveInput
-    from pydantic import ValidationError
+    from app.business_workflows import _invoice_ledger_facts_match
 
-    c = private_ops_client
-    with pytest.raises(ValidationError):
-        BusinessDraftSaveInput.model_validate({
-            "kind": "receivable_followup",
-            "source_refs": [{"type": "invoice", "id": "invoice-1"}],
-            "content": {
-                "message_draft": "Please review the outstanding invoice.",
-                "ledger_facts": {"invoice_id": "invoice-1", "unexpected_balance": 1},
-                "open_questions": [],
-                "source_citations": ["invoice-1"],
-            },
-        })
+    invoice = SimpleNamespace(
+        id="invoice-1", invoice_number="INV-001", amount_minor=125000,
+        paid_minor=25000, currency="INR", due_date=None, status="issued",
+    )
+    exact = {
+        "invoice_id": "invoice-1", "invoice_number": "INV-001",
+        "amount_minor": 125000, "paid_minor": 25000,
+        "outstanding_minor": 100000, "currency": "INR",
+        "due_date": None, "status": "issued",
+    }
+    assert _invoice_ledger_facts_match(exact, invoice)
+    assert not _invoice_ledger_facts_match({**exact, "unexpected_balance": 1}, invoice)
+    assert not _invoice_ledger_facts_match({**exact, "outstanding_minor": 99999}, invoice)
