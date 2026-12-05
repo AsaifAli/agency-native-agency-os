@@ -1,6 +1,6 @@
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from app.db import Base
+from app.db import Base, REQUIRED_RLS_TABLES
 import app.models  # noqa: F401
 
 
@@ -16,6 +16,7 @@ def test_council_records_are_tenant_scoped_and_reference_os_executions():
     assert any(c.name == "fk_council_participant_execution_scope" for c in participants.constraints)
     assert any(c.name == "fk_council_participant_agent_version_scope" for c in participants.constraints)
     assert any(c.name == "uq_council_participant_wave_agent" for c in participants.constraints)
+    assert {"council_sessions", "council_participants"} <= REQUIRED_RLS_TABLES
 
 
 def test_council_migration_is_the_single_canonical_head():

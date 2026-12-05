@@ -901,3 +901,7 @@ class ProviderChildExecution(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
+
+
+# Register security tables before metadata validation and Alembic autogeneration.
+import app.security_models  # noqa: E402,F401
