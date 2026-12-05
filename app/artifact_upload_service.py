@@ -7,10 +7,10 @@ import uuid
 
 from sqlalchemy.orm import Session
 
-from app.artifact_gateway import build_object_key, validate_private_object_receipt
+from app.artifact_gateway import build_object_key
+from app.artifact_storage import PrivateObjectStorage, validate_private_object_receipt
 from app.artifact_operations import enqueue_artifact_operation
 from app.audit import record_event
-from app.artifact_storage import PrivateObjectStorage
 from app.models import Artifact
 
 logger = logging.getLogger(__name__)
