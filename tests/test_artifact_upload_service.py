@@ -8,7 +8,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
 from app.domain_models import Lead  # Register shared metadata dependencies.
-from app.models import Organization, Workspace, Artifact
+from app.models import Organization, Workspace, Artifact, User
 from app.telephony.models import OutboxEvent
 
 
@@ -42,10 +42,11 @@ def upload_db(tmp_path):
     db.add(org)
     db.flush()
     workspace = Workspace(id=f"upload-ws-{suffix}", org_id=org.id, name="Upload Workspace")
-    db.add(workspace)
+    actor = User(email=f"upload-actor-{suffix}@example.test")
+    db.add_all([workspace, actor])
     db.commit()
     try:
-        yield db, org.id, workspace.id
+        yield db, org.id, workspace.id, actor.id
     finally:
         db.rollback()
         db.close()
@@ -66,11 +67,11 @@ def inspected(content=b"hello artifact"):
 def test_upload_persists_quarantined_artifact_and_scan_outbox_atomically(upload_db):
     from app.artifact_upload_service import persist_uploaded_artifact
 
-    db, org_id, workspace_id = upload_db
+    db, org_id, workspace_id, actor_id = upload_db
     storage = FakePrivateStorage()
     artifact = persist_uploaded_artifact(
         db, org_id=org_id, workspace_id=workspace_id,
-        actor_user_id="user-1", classification="synthetic",
+        actor_user_id=actor_id, classification="synthetic",
         request_key="upload-request-0001", upload=inspected(), storage=storage,
     )
 
