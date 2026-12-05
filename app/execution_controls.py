@@ -90,6 +90,9 @@ def request_execution_cancel(
     if (execution.status in {ExecutionStatus.queued, ExecutionStatus.retry_wait} and execution.attempt_count == 0) or execution.status == ExecutionStatus.paused:
         was_paused = execution.status == ExecutionStatus.paused
         execution.status = ExecutionStatus.cancelled
+        metadata = dict(execution.request_metadata or {})
+        metadata.pop("sandbox_code", None)
+        execution.request_metadata = metadata
         execution.finished_at = now
         execution.error_code = "EXECUTION_CANCELLED"
         execution.error_message = (
@@ -191,6 +194,9 @@ def acknowledge_execution_cancel(
 
     now = datetime.now(timezone.utc)
     execution.status = ExecutionStatus.cancelled
+    metadata = dict(execution.request_metadata or {})
+    metadata.pop("sandbox_code", None)
+    execution.request_metadata = metadata
     execution.finished_at = now
     execution.error_code = "EXECUTION_CANCELLED"
     execution.error_message = "Execution cancelled after worker acknowledgement."
