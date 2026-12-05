@@ -36,6 +36,7 @@ class CouncilStart(BaseModel):
     advisors: list[CouncilAdvisor] = Field(min_length=5, max_length=5)
     chairman_agent_id: str = Field(min_length=36, max_length=36)
     client_runtime_authorizations: dict[str, str] = Field(default_factory=dict)
+    provider_budget_limit_minor: int = Field(default=1500, ge=1, le=1000000)
 
 
 def _status(value) -> str:
@@ -213,8 +214,9 @@ def start_council(
     council = CouncilSession(
         org_id=org_id, workspace_id=body.workspace_id,
         source_task_id=source_task.id, created_by=principal.user.id,
-        chairman_agent_id=body.chairman_agent_id, stage="advisor",
-        status="running", question_sha256=hashlib.sha256(question.encode("utf-8")).hexdigest(),
+        chairman_agent_id=body.chairman_agent_id,
+        provider_budget_limit_minor=body.provider_budget_limit_minor,
+        stage="advisor", status="running", question_sha256=hashlib.sha256(question.encode("utf-8")).hexdigest(),
         decision_question=question, source_references=references,
         client_id=client_id, chairman_client_runtime_authorization_id=auth_map.get(body.chairman_agent_id),
     )

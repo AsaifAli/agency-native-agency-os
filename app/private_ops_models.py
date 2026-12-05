@@ -1,7 +1,7 @@
 """Founder-governed private operations records; model/runtime state stays outside this domain."""
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, Float, ForeignKey, ForeignKeyConstraint, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
@@ -71,6 +71,7 @@ class LearningCandidate(Base):
     """Evidence-backed workspace lesson awaiting founder-controlled promotion."""
     __tablename__ = "learning_candidates"
     __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_learning_candidate_scope_id"),
         UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_learning_candidate_idempotency"),
         Index("ix_learning_candidate_scope_status", "org_id", "workspace_id", "status", "created_at"),
         CheckConstraint("status IN ('pending_review','promoted','rejected')", name="ck_learning_candidate_status"),
@@ -90,6 +91,60 @@ class LearningCandidate(Base):
     idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="pending_review", server_default="pending_review", nullable=False)
     knowledge_item_id: Mapped[str | None] = mapped_column(ForeignKey("knowledge_items.id", ondelete="RESTRICT"))
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class LearningOutcome(Base):
+    """Idempotent, evidence-linked effectiveness observation for a lesson."""
+    __tablename__ = "learning_outcomes"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_learning_outcome_idempotency"),
+        ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"], ondelete="CASCADE", name="fk_learning_outcome_workspace_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "candidate_id"], ["learning_candidates.org_id", "learning_candidates.workspace_id", "learning_candidates.id"], ondelete="CASCADE", name="fk_learning_outcome_candidate_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "execution_id"], ["executions.org_id", "executions.workspace_id", "executions.id"], ondelete="RESTRICT", name="fk_learning_outcome_execution_scope"),
+        CheckConstraint("score >= 0 AND score <= 1", name="ck_learning_outcome_score"),
+        Index("ix_learning_outcome_candidate_observed", "org_id", "workspace_id", "candidate_id", "observed_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    candidate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    outcome_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    evidence_reference: Mapped[str] = mapped_column(String(240), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+
+
+class SkillEvolutionProposal(Base):
+    """Founder-reviewed instruction revision tied to measured learning evidence."""
+    __tablename__ = "skill_evolution_proposals"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_skill_evolution_idempotency"),
+        ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"], ondelete="CASCADE", name="fk_skill_evolution_workspace_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "candidate_id"], ["learning_candidates.org_id", "learning_candidates.workspace_id", "learning_candidates.id"], ondelete="RESTRICT", name="fk_skill_evolution_candidate_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "agent_id"], ["agents.org_id", "agents.workspace_id", "agents.id"], ondelete="RESTRICT", name="fk_skill_evolution_agent_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "base_version_id"], ["agent_versions.org_id", "agent_versions.workspace_id", "agent_versions.agent_id", "agent_versions.id"], ondelete="RESTRICT", name="fk_skill_evolution_base_version_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "resulting_version_id"], ["agent_versions.org_id", "agent_versions.workspace_id", "agent_versions.agent_id", "agent_versions.id"], ondelete="RESTRICT", name="fk_skill_evolution_result_version_scope"),
+        CheckConstraint("status IN ('pending_review','approved','rejected')", name="ck_skill_evolution_status"),
+        Index("ix_skill_evolution_scope_status", "org_id", "workspace_id", "status", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    candidate_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    agent_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    base_version_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    resulting_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    proposed_instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="pending_review", server_default="pending_review", nullable=False)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

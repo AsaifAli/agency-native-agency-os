@@ -16,6 +16,8 @@ from app.auth import (
 from app.db import get_db
 from app.models import ProviderSpendAccount, ProviderSpendPolicy
 from app.provider_spend import lock_provider_spend_policy_scope, _utc_month_bounds
+from app.config import settings
+from app.integrations.runtime_registry import runtime_readiness
 
 
 router = APIRouter(tags=["founder-finance"])
@@ -91,6 +93,18 @@ def _get_policy(db: Session, org_id: str, workspace_id: str) -> ProviderSpendPol
         currency="USD",
         period_kind="calendar_month",
     ).one_or_none()
+
+
+
+@router.get("/v1/orgs/{org_id}/workspaces/{workspace_id}/claude-runtime/readiness")
+def get_claude_runtime_readiness(
+    org_id: str, workspace_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+):
+    _authorize_workspace_read(org_id, workspace_id, principal, db)
+    require_founder_authority(db, org_id, principal.user.id)
+    return runtime_readiness(settings)
 
 
 @router.get("/v1/orgs/{org_id}/workspaces/{workspace_id}/provider-spend/policy")

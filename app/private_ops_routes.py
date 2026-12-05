@@ -10,10 +10,11 @@ from app.auth import Principal, get_principal, has_founder_authority, require_me
 from app.db import get_db
 from app.data_protection import DataProtectionBlocked, sanitize_text, protect_untrusted_payload
 from app.audit import record_event
-from app.models import Role, Approval, Workspace, Execution, ExecutionStatus
+from app.models import Role, Approval, Workspace, Execution, ExecutionStatus, Agent, AgentVersion
 from app.domain_models import Client, Lead, Opportunity, Project
 from app.operations_models import Proposal, InvoiceRecord
-from app.private_ops_models import KnowledgeItem, BusinessDraft, LearningCandidate
+from app.private_ops_models import KnowledgeItem, BusinessDraft, LearningCandidate, LearningOutcome, SkillEvolutionProposal
+from app.agent_registry_service import create_agent_version, activate_agent_version
 from app.business_workflows import verify_business_sources
 
 router = APIRouter(prefix="/v1/orgs/{org_id}", tags=["private-operations"])
@@ -64,6 +65,38 @@ class LearningCandidateCreate(BaseModel):
     confidence: float = Field(ge=0, le=1)
     idempotency_key: str | None = Field(default=None, min_length=8, max_length=160)
 
+
+
+class LearningOutcomeCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    execution_id: str = Field(min_length=36, max_length=36)
+    outcome_key: str = Field(min_length=2, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")
+    score: float = Field(ge=0, le=1)
+    evidence_reference: str = Field(min_length=3, max_length=240)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class SkillEvolutionProposalCreate(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    candidate_id: str = Field(min_length=36, max_length=36)
+    agent_id: str = Field(min_length=36, max_length=36)
+    proposed_instructions: str = Field(min_length=20, max_length=50000)
+    rationale: str = Field(min_length=10, max_length=2000)
+    idempotency_key: str = Field(min_length=8, max_length=160)
+
+
+class SkillEvolutionReview(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    decision: str = Field(pattern=r"^(approve|reject)$")
+
+
+def _skill_evolution_out(item: SkillEvolutionProposal) -> dict:
+    return {
+        "id": item.id, "candidate_id": item.candidate_id, "agent_id": item.agent_id,
+        "base_version_id": item.base_version_id, "resulting_version_id": item.resulting_version_id,
+        "status": item.status, "rationale": item.rationale,
+        "created_at": item.created_at, "reviewed_at": item.reviewed_at,
+    }
 
 class LearningCandidateReview(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=36)
@@ -262,6 +295,144 @@ def review_learning_candidate(candidate_id: str, body: LearningCandidateReview, 
                                                         "classification": knowledge.classification})
     db.commit(); db.refresh(candidate)
     return _learning_candidate_out(candidate)
+
+
+@router.post("/learning/candidates/{candidate_id}/outcomes", status_code=201)
+def record_learning_outcome(candidate_id: str, body: LearningOutcomeCreate, org_id: str,
+                            db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    _access(db, org_id, body.workspace_id, p, write=True)
+    candidate = db.query(LearningCandidate).filter_by(
+        id=candidate_id, org_id=org_id, workspace_id=body.workspace_id).one_or_none()
+    if candidate is None:
+        raise HTTPException(404, "Learning candidate not found")
+    execution = db.query(Execution).filter_by(
+        id=body.execution_id, org_id=org_id, workspace_id=body.workspace_id).one_or_none()
+    if execution is None or execution.status != ExecutionStatus.succeeded:
+        raise HTTPException(409, "Outcome evidence must reference a completed execution in this workspace")
+    data_class = execution.data_class.value if hasattr(execution.data_class, "value") else str(execution.data_class)
+    if data_class not in {"synthetic", "public", "internal"}:
+        raise HTTPException(403, "Outcome evidence from commercial or regulated execution is not admitted")
+    safe_evidence = _safe(body.evidence_reference, 240)
+    db.query(Workspace).filter_by(id=body.workspace_id, org_id=org_id).with_for_update().first()
+    existing = db.query(LearningOutcome).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, idempotency_key=body.idempotency_key).one_or_none()
+    if existing is not None:
+        if (existing.candidate_id, existing.execution_id, existing.outcome_key, existing.score,
+            existing.evidence_reference) != (candidate_id, body.execution_id, body.outcome_key, body.score, safe_evidence):
+            raise HTTPException(409, "Learning outcome idempotency key conflicts with existing evidence")
+        return {"id": existing.id, "candidate_id": existing.candidate_id, "score": existing.score}
+    item = LearningOutcome(org_id=org_id, workspace_id=body.workspace_id, candidate_id=candidate_id,
+        execution_id=execution.id, outcome_key=body.outcome_key, score=body.score,
+        evidence_reference=safe_evidence, idempotency_key=body.idempotency_key, created_by=p.user.id)
+    db.add(item); db.flush()
+    record_event(db, org_id, p.user.id, "learning.outcome.recorded", "learning_candidate",
+                 candidate_id, body.workspace_id, {"outcome_id": item.id, "score": item.score})
+    db.commit()
+    return {"id": item.id, "candidate_id": candidate_id, "score": item.score}
+
+
+@router.get("/learning/candidates/{candidate_id}/effectiveness")
+def get_learning_effectiveness(candidate_id: str, org_id: str,
+        workspace_id: str = Query(min_length=1), db: Session = Depends(get_db),
+        p: Principal = Depends(get_principal)):
+    _access(db, org_id, workspace_id, p)
+    if db.query(LearningCandidate.id).filter_by(
+        id=candidate_id, org_id=org_id, workspace_id=workspace_id).first() is None:
+        raise HTTPException(404, "Learning candidate not found")
+    count, average, minimum, maximum = db.query(
+        func.count(LearningOutcome.id), func.avg(LearningOutcome.score),
+        func.min(LearningOutcome.score), func.max(LearningOutcome.score)).filter_by(
+        org_id=org_id, workspace_id=workspace_id, candidate_id=candidate_id).one()
+    return {"candidate_id": candidate_id, "sample_count": count,
+        "average_score": float(average) if average is not None else None,
+        "minimum_score": float(minimum) if minimum is not None else None,
+        "maximum_score": float(maximum) if maximum is not None else None,
+        "minimum_sample_met": count >= 5,
+        "promotion_threshold_met": count >= 5 and average is not None and float(average) >= 0.7}
+
+
+@router.post("/learning/skill-evolution-proposals", status_code=201)
+def create_skill_evolution_proposal(body: SkillEvolutionProposalCreate, org_id: str,
+        db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    _access(db, org_id, body.workspace_id, p, write=True)
+    candidate = db.query(LearningCandidate).filter_by(
+        id=body.candidate_id, org_id=org_id, workspace_id=body.workspace_id).one_or_none()
+    if candidate is None or candidate.status != "promoted":
+        raise HTTPException(409, "Skill evolution requires founder-promoted learning")
+    count, average = db.query(func.count(LearningOutcome.id), func.avg(LearningOutcome.score)).filter_by(
+        org_id=org_id, workspace_id=body.workspace_id, candidate_id=body.candidate_id).one()
+    if count < 5 or average is None or float(average) < 0.7:
+        raise HTTPException(409, "Skill evolution requires five measured outcomes averaging 0.70 or higher")
+    agent = db.query(Agent).filter_by(id=body.agent_id, org_id=org_id,
+        workspace_id=body.workspace_id).one_or_none()
+    if agent is None or not agent.current_version_id:
+        raise HTTPException(404, "Agent with active immutable version not found")
+    safe_instructions = _safe(body.proposed_instructions, 50000)
+    safe_rationale = _safe(body.rationale, 2000)
+    db.query(Workspace).filter_by(id=body.workspace_id, org_id=org_id).with_for_update().first()
+    existing = db.query(SkillEvolutionProposal).filter_by(org_id=org_id,
+        workspace_id=body.workspace_id, idempotency_key=body.idempotency_key).one_or_none()
+    if existing is not None:
+        if (existing.candidate_id, existing.agent_id, existing.proposed_instructions) != (
+            body.candidate_id, body.agent_id, safe_instructions):
+            raise HTTPException(409, "Skill evolution idempotency key conflicts with existing proposal")
+        return _skill_evolution_out(existing)
+    base = db.query(AgentVersion).filter_by(id=agent.current_version_id, org_id=org_id,
+        workspace_id=body.workspace_id, agent_id=agent.id).one_or_none()
+    if base is None:
+        raise HTTPException(409, "Agent active version pointer is invalid")
+    proposal = SkillEvolutionProposal(org_id=org_id, workspace_id=body.workspace_id,
+        candidate_id=body.candidate_id, agent_id=agent.id, base_version_id=base.id,
+        proposed_instructions=safe_instructions, rationale=safe_rationale,
+        idempotency_key=body.idempotency_key, created_by=p.user.id)
+    db.add(proposal); db.flush()
+    record_event(db, org_id, p.user.id, "agent.skill_evolution.proposed", "agent", agent.id,
+        body.workspace_id, {"proposal_id": proposal.id, "base_version_id": base.id})
+    db.commit()
+    return _skill_evolution_out(proposal)
+
+
+@router.post("/learning/skill-evolution-proposals/{proposal_id}/review")
+def review_skill_evolution_proposal(proposal_id: str, body: SkillEvolutionReview, org_id: str,
+        db: Session = Depends(get_db), p: Principal = Depends(get_principal)):
+    _access(db, org_id, body.workspace_id, p, write=True)
+    if not has_founder_authority(db, org_id, p.user.id):
+        raise HTTPException(403, "Founder authority is required to approve skill evolution")
+    proposal = db.query(SkillEvolutionProposal).filter_by(id=proposal_id, org_id=org_id,
+        workspace_id=body.workspace_id).with_for_update().one_or_none()
+    if proposal is None:
+        raise HTTPException(404, "Skill evolution proposal not found")
+    if proposal.status != "pending_review":
+        raise HTTPException(409, "Skill evolution proposal has already been reviewed")
+    now = datetime.now(timezone.utc)
+    if body.decision == "reject":
+        proposal.status = "rejected"
+        record_event(db, org_id, p.user.id, "agent.skill_evolution.rejected", "agent",
+            proposal.agent_id, body.workspace_id, {"proposal_id": proposal.id})
+    else:
+        agent = db.query(Agent).filter_by(id=proposal.agent_id, org_id=org_id,
+            workspace_id=body.workspace_id).with_for_update().one_or_none()
+        if agent is None or agent.current_version_id != proposal.base_version_id:
+            raise HTTPException(409, "Agent version changed since proposal; submit a new proposal")
+        base = db.query(AgentVersion).filter_by(id=proposal.base_version_id, org_id=org_id,
+            workspace_id=body.workspace_id, agent_id=proposal.agent_id).one()
+        version = create_agent_version(db, org_id=org_id, workspace_id=body.workspace_id,
+            agent_id=agent.id, name=base.name, department=base.department,
+            instructions=proposal.proposed_instructions, runtime=base.runtime,
+            data_class=base.data_class, runtime_config=base.runtime_config or {},
+            change_reason=f"Founder-approved measured skill evolution: {proposal.rationale[:400]}",
+            created_by=p.user.id)
+        activate_agent_version(db, org_id=org_id, workspace_id=body.workspace_id,
+            agent_id=agent.id, version_id=version.id, actor_user_id=p.user.id,
+            operation="skill_evolution")
+        proposal.status = "approved"
+        proposal.resulting_version_id = version.id
+        record_event(db, org_id, p.user.id, "agent.skill_evolution.approved", "agent", agent.id,
+            body.workspace_id, {"proposal_id": proposal.id, "version_id": version.id})
+    proposal.reviewed_by, proposal.reviewed_at = p.user.id, now
+    db.commit()
+    return _skill_evolution_out(proposal)
+
 
 def _verify_sources(db: Session, org_id: str, workspace_id: str, kind: str, refs: list[dict]) -> None:
     verify_business_sources(db, org_id, workspace_id, kind, refs)

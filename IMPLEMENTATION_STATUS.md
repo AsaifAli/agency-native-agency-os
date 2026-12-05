@@ -172,3 +172,34 @@
 - Execution and financial governance: durable provider child-thread lifecycle rows and workspace spend reservations/caps are present. Thread-level usage attribution remains unavailable without provider evidence, and a separate cumulative Council-session budget cap is not implemented.
 - Claude adapter: execution, event handling, MCP credential lifecycle and webhook intake are implemented behind configuration. Live environment/agent provisioning, webhook registration and provider smoke tests require Anthropic credentials and account access.
 - No claim is made that CI, migrations, local tests, provider setup, production isolation or compliance have been verified by this batch.
+
+
+## Consolidated engineering implementation batch — 2026-12-06
+
+### Area 1 — Workforce and specialist governance
+- Implemented in the preceding commit: specialist identities resolve to durable workspace workforce positions by exact stable key; founder-governed position assignment remains the only mutation path.
+
+### Area 2 — Learning effectiveness and controlled skill evolution
+- Added idempotent outcome measurements tied to successful executions in the same workspace, with synthetic/public/internal data-class admission only.
+- Added effectiveness reporting with a five-observation minimum and 0.70 average-score gate.
+- Added version-pinned skill-evolution proposals. Only founder authority can approve; approval rechecks the active base version, creates an immutable AgentVersion and activates it. Rejection does not mutate the agent.
+
+### Area 3 — Retention and deletion
+- Existing bounded worker retention continues to scrub terminal session metadata, old tool invocation payloads and derived artifact text; exact-version artifact deletion and provider Vault cleanup remain separate lifecycle paths.
+- Provider-side copies outside supported provider deletion APIs and full log/trace/backup retention remain conditional/unverified. No broad destructive purge was introduced.
+
+### Area 4 — Runtime isolation
+- Tightened API and worker Compose resource ceilings with no-swap memory caps and file-descriptor limits. Existing non-root execution, read-only root filesystems, dropped capabilities, no-new-privileges, PID/CPU/memory limits and noexec tmpfs remain.
+- This is container/service isolation. A separate per-task hostile-code sandbox is not claimed as implemented.
+
+### Area 5 — Execution and financial governance
+- Added a founder-configurable Council cumulative budget in integer USD cents, defaulting to 1,500 cents and bounded to 1–1,000,000 cents.
+- Each new Claude session reservation for a Council participant locks the Council row and checks all reserved, settled and uncertain participant reservations before authorizing provider dispatch. The existing workspace monthly cap remains an independent upper bound.
+
+### Area 6 — Claude Managed Agents integration
+- Added a founder-only, workspace-authorized runtime-readiness endpoint that reports missing configuration requirements without exposing secrets or calling Anthropic.
+- Existing constrained environment validation, runtime adapter, event/webhook intake, MCP credential lifecycle and mockable HTTP seams remain the integration boundary. Live provisioning and provider smoke tests require Anthropic account credentials and access.
+
+### Verification status
+- New governance and readiness regression tests are committed but have not been executed here.
+- Alembic upgrade, PostgreSQL RLS/FK behavior, full pytest/CI, Docker Compose startup, local resource enforcement and live Anthropic operations remain unverified. No production or compliance claim is made.

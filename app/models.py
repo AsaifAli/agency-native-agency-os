@@ -928,6 +928,7 @@ class CouncilSession(Base):
         CheckConstraint("stage IN ('advisor', 'peer_review', 'chairman', 'completed')", name="ck_council_session_stage"),
         CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelling', 'cancelled', 'failed')", name="ck_council_session_status"),
         CheckConstraint("length(question_sha256) = 64", name="ck_council_question_sha256"),
+        CheckConstraint("provider_budget_limit_minor > 0 AND provider_budget_limit_minor <= 1000000", name="ck_council_provider_budget_positive"),
         CheckConstraint(
             "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "
             "(client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)",
@@ -943,6 +944,7 @@ class CouncilSession(Base):
     chairman_client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     chairman_agent_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider_budget_limit_minor: Mapped[int] = mapped_column(Integer, default=1500, server_default="1500", nullable=False)
     stage: Mapped[str] = mapped_column(String(24), default="advisor", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="running", nullable=False)
     question_sha256: Mapped[str] = mapped_column(String(64), nullable=False)

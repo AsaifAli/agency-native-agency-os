@@ -7,7 +7,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.audit import record_event
@@ -19,6 +19,8 @@ from app.models import (
     ProviderSpendPolicy,
     ProviderSpendReservation,
     ProviderUsageObservation,
+    CouncilParticipant,
+    CouncilSession,
 )
 from app.worker_service import WorkerServiceError, _get_owned_execution_attempt
 
@@ -246,7 +248,40 @@ def reserve_claude_provider_session(
             raise ProviderSpendReservationError(
                 "This attempt already has a terminal or uncertain spend reservation"
             )
+
         return existing
+
+    # Council participants share one founder-configured cumulative budget.
+    # Locking the Council row serializes concurrent participant reservations.
+    council_participant = db.query(CouncilParticipant).filter_by(
+        org_id=execution.org_id, workspace_id=execution.workspace_id,
+        execution_id=execution.id,
+    ).one_or_none()
+    if council_participant is not None:
+        council_session = db.query(CouncilSession).filter_by(
+            id=council_participant.council_session_id,
+            org_id=execution.org_id, workspace_id=execution.workspace_id,
+        ).with_for_update().one_or_none()
+        if council_session is None:
+            raise ProviderSpendReservationError("Council budget owner is missing")
+        council_reserved = (
+            db.query(func.coalesce(func.sum(ProviderSpendReservation.amount_minor), 0))
+            .join(
+                CouncilParticipant,
+                (CouncilParticipant.org_id == ProviderSpendReservation.org_id)
+                & (CouncilParticipant.workspace_id == ProviderSpendReservation.workspace_id)
+                & (CouncilParticipant.execution_id == ProviderSpendReservation.execution_id),
+            )
+            .filter(
+                CouncilParticipant.org_id == execution.org_id,
+                CouncilParticipant.workspace_id == execution.workspace_id,
+                CouncilParticipant.council_session_id == council_session.id,
+                ProviderSpendReservation.status.in_(("reserved", "settled", "unknown")),
+            )
+            .scalar()
+        ) or 0
+        if council_reserved + amount_minor > council_session.provider_budget_limit_minor:
+            raise ProviderSpendLimitExceeded("Council cumulative provider budget would be exceeded")
 
     if db.get_bind().dialect.name == "postgresql":
         db.execute(

@@ -33,3 +33,35 @@ def is_runtime_available(runtime_name: str, config=settings) -> bool:
         isinstance(runtime_name, str)
         and runtime_name in enabled_runtime_names(config)
     )
+
+
+
+def runtime_readiness(config=settings) -> dict:
+    """Return safe configuration readiness without exposing credentials or calling providers."""
+    checks = {
+        "feature_enabled": config.claude_managed_agents_enabled is True,
+        "api_key_present": bool(config.anthropic_api_key),
+        "agent_id_present": bool(config.claude_managed_agent_id),
+        "environment_id_present": bool(config.claude_managed_environment_id),
+    }
+    missing = [name for name, ready in checks.items() if not ready]
+    return {
+        "runtime": "claude_managed_agents",
+        "enabled": not missing,
+        "checks": checks,
+        "missing_requirements": missing,
+        "webhooks_configured": bool(
+            config.claude_managed_webhooks_enabled
+            and config.claude_managed_webhook_secret
+            and config.claude_managed_webhook_org_id
+            and config.claude_managed_webhook_workspace_id
+            and config.claude_managed_webhook_provider_org_id
+            and config.claude_managed_webhook_provider_workspace_id
+        ),
+        "mcp_configured": bool(
+            config.claude_managed_mcp_enabled
+            and config.claude_managed_mcp_public_base_url
+            and config.claude_managed_mcp_vault_id
+        ) if hasattr(config, "claude_managed_mcp_vault_id") else False,
+        "provider_verified": False,
+    }
