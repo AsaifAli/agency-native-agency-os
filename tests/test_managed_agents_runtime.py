@@ -763,6 +763,60 @@ def test_managed_agents_interrupts_and_drains_session_after_worker_lease_loss():
 
 
 
+def test_managed_agents_cancel_archives_idle_child_threads_before_os_cancellation():
+    calls = []
+    controls = iter([None, "cancel"])
+    interrupt_id = "sevt_cancel_children"
+
+    def handler(req):
+        calls.append((req.method, req.url.path))
+        if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
+            return httpx.Response(200, json={
+                "id": "agent_test", "archived_at": None,
+                "tools": [], "mcp_servers": [], "skills": [],
+                "multiagent": {"type": "multiagent_20261001"},
+            })
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_cancel_children/events":
+            assert json.loads(req.content)["events"] == [{"type": "user.interrupt"}]
+            return httpx.Response(200, json={"data": [{"id": interrupt_id}]})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_cancel_children":
+            return httpx.Response(200, json={"id": "sesn_cancel_children", "status": "idle"})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_cancel_children/events":
+            return httpx.Response(200, json={"data": [{
+                "id": interrupt_id, "type": "user.interrupt",
+                "processed_at": "2026-12-06T10:00:00Z",
+            }]})
+        if req.method == "GET" and req.url.path == "/v1/sessions/sesn_cancel_children/threads":
+            return httpx.Response(200, json={"data": [{
+                "id": "sthr_cancel_idle", "parent_thread_id": "sthr_primary",
+                "status": "idle", "archived_at": None, "workflow_run_id": None,
+            }], "next_page": None})
+        if req.method == "POST" and req.url.path == "/v1/sessions/sesn_cancel_children/threads/sthr_cancel_idle/archive":
+            return httpx.Response(200, json={"id": "sthr_cancel_idle", "status": "idle"})
+        return httpx.Response(404)
+
+    runtime = ManagedAgentsRuntime(
+        config(),
+        client_factory=lambda: httpx.Client(
+            base_url="https://api.anthropic.com",
+            transport=httpx.MockTransport(_with_default_limited_environment(handler)),
+        ),
+        sleep=lambda _seconds: None,
+    )
+    with pytest.raises(RuntimeCancelled):
+        runtime.start(request(
+            external_run_id="sesn_cancel_children",
+            attempt_number=2,
+            provider_multiagent={"type": "multiagent_20261001"},
+            provider_agent_roster={},
+            persist_provider_event=lambda _snapshot: None,
+            control_check=lambda: next(controls),
+        ))
+
+    assert ("POST", "/v1/sessions/sesn_cancel_children/threads/sthr_cancel_idle/archive") in calls
+    assert calls.index(("POST", "/v1/sessions/sesn_cancel_children/threads/sthr_cancel_idle/archive")) < len(calls)
+
+
 def test_managed_agents_pause_waits_for_processed_interrupt_and_idle_session():
     calls = []
     controls = iter([None, "pause"])
