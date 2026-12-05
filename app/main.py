@@ -46,6 +46,7 @@ from app.models import (
     EvaluationRun,
     Execution,
     ExecutionAttempt,
+    ProviderChildExecution,
     ExecutionStatus,
     Membership,
     WorkspaceGrant,
@@ -840,6 +841,65 @@ def list_executions(
         .limit(limit)
         .all()
     )
+
+
+@app.get(
+    "/v1/orgs/{org_id}/executions/{execution_id}/provider-children",
+)
+def list_provider_child_executions(
+    org_id: str,
+    execution_id: str,
+    workspace_id: str,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Return minimized provider child-thread lifecycle projections for one execution."""
+    role = require_membership(org_id, p, db)
+    require_role(role, {Role.owner, Role.admin, Role.operator, Role.reviewer})
+    workspace_in_org(db, org_id, workspace_id)
+    if not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be between 1 and 500")
+
+    execution = db.query(Execution).filter_by(
+        id=execution_id,
+        org_id=org_id,
+        workspace_id=workspace_id,
+    ).first()
+    if execution is None:
+        raise HTTPException(404, "Execution not found")
+
+    children = (
+        db.query(ProviderChildExecution)
+        .filter_by(
+            org_id=org_id,
+            workspace_id=workspace_id,
+            parent_execution_id=execution_id,
+        )
+        .order_by(ProviderChildExecution.created_at.asc(), ProviderChildExecution.id.asc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "id": child.id,
+            "parent_execution_id": child.parent_execution_id,
+            "provider_session_id": child.provider_session_id,
+            "provider_thread_id": child.provider_thread_id,
+            "provider_agent_name": child.provider_agent_name,
+            "os_agent_id": child.os_agent_id,
+            "os_agent_version_id": child.os_agent_version_id,
+            "status": child.status,
+            "first_provider_event_id": child.first_provider_event_id,
+            "last_provider_event_id": child.last_provider_event_id,
+            "last_provider_event_type": child.last_provider_event_type,
+            "started_at": child.started_at,
+            "finished_at": child.finished_at,
+            "created_at": child.created_at,
+            "updated_at": child.updated_at,
+        }
+        for child in children
+    ]
 
 
 @app.get(
