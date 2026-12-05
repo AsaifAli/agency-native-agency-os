@@ -481,6 +481,14 @@ def process_one_execution(
                         "execution.provider_orchestration_event", "execution", execution_id,
                         execution_workspace_id, snapshot,
                     )
+                    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+                    persist_provider_child_execution_snapshot(
+                        callback_db,
+                        org_id=execution_org_id,
+                        workspace_id=execution_workspace_id,
+                        execution_id=execution_id,
+                        snapshot=snapshot,
+                    )
                     callback_db.commit()
                 except IntegrityError as exc:
                     callback_db.rollback()
