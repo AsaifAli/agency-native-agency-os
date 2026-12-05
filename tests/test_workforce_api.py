@@ -1580,3 +1580,85 @@ def test_agent_lifecycle_locks_follow_tool_gateway_order(app_client, monkeypatch
         ]
     finally:
         db.close()
+
+
+def test_founder_can_assign_and_unassign_workspace_position_without_enabling_member(app_client):
+    from app.workforce_models import WorkforceMember, WorkforcePosition
+
+    client = app_client
+    identity = client.identity
+    db = client.factory()
+    try:
+        initialize_workforce(
+            db, org_id=identity["org"].id, workspace_id=identity["workspace"].id,
+        )
+        position = db.query(WorkforcePosition).filter_by(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            department_key="ai_engineering_development",
+        ).first()
+        member = db.query(WorkforceMember).filter_by(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+            department_key="ai_engineering_development",
+            member_type="agent",
+        ).first()
+        assert position is not None and member is not None
+        position_id, member_id = position.id, member.id
+        db.commit()
+    finally:
+        db.close()
+
+    response = client.put(
+        f"/v1/orgs/{identity['org'].id}/workforce/positions/{position_id}/assignment",
+        params={"workspace_id": identity["workspace"].id},
+        json={"member_id": member_id},
+    )
+    assert response.status_code == 200
+    assert response.json()["assigned_member_id"] == member_id
+    assert response.json()["capabilities_changed"] is False
+
+    db = client.factory()
+    try:
+        persisted_member = db.query(WorkforceMember).filter_by(id=member_id).one()
+        assert persisted_member.status == "planned"
+        assert db.query(WorkforcePosition).filter_by(id=position_id).one().assigned_member_id == member_id
+    finally:
+        db.close()
+
+    response = client.put(
+        f"/v1/orgs/{identity['org'].id}/workforce/positions/{position_id}/assignment",
+        params={"workspace_id": identity["workspace"].id},
+        json={"member_id": None},
+    )
+    assert response.status_code == 200
+    assert response.json()["assigned_member_id"] is None
+
+
+def test_operator_cannot_assign_workforce_position(app_client):
+    from app.workforce_models import WorkforcePosition
+
+    client = app_client
+    identity = client.identity
+    db = client.factory()
+    try:
+        initialize_workforce(
+            db, org_id=identity["org"].id, workspace_id=identity["workspace"].id,
+        )
+        position = db.query(WorkforcePosition).filter_by(
+            org_id=identity["org"].id,
+            workspace_id=identity["workspace"].id,
+        ).first()
+        position_id = position.id
+        db.commit()
+    finally:
+        db.close()
+
+    client.set_principal(identity["operator"])
+    response = client.put(
+        f"/v1/orgs/{identity['org'].id}/workforce/positions/{position_id}/assignment",
+        params={"workspace_id": identity["workspace"].id},
+        json={"member_id": None},
+    )
+    assert response.status_code == 403
+
