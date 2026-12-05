@@ -64,3 +64,18 @@ def test_deletion_recovery_does_not_rewrite_a_committed_receipt():
     source = Path("app/deletion_governance.py").read_text()
     assert "if row.status != \"queued\":" in source
     assert "Never turn a committed receipt back into" in source
+
+def test_deletion_request_identity_and_receipt_are_database_fenced():
+    migration = Path("migrations/versions/td20261206f6_deletion_request_immutability.py").read_text()
+    assert "REVOKE UPDATE ON public.data_deletion_requests FROM agency_os_app" in migration
+    assert "guard_data_deletion_request" in migration
+    assert "receipt_sha256 IS DISTINCT FROM OLD.receipt_sha256" in migration
+    assert "ck_deletion_request_completed_receipt" in migration
+    model = Path("app/security_models.py").read_text()
+    assert "ck_deletion_request_completed_receipt" in model
+
+
+def test_deletion_receipt_binds_approval_and_reason_digest():
+    source = Path("app/deletion_governance.py").read_text()
+    assert '"approval_id": row.approval_id' in source
+    assert '"reason_sha256": hashlib.sha256(row.reason.encode("utf-8")).hexdigest()' in source

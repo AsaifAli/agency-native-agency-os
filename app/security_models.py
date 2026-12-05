@@ -215,6 +215,10 @@ class DataDeletionRequest(Base):
         UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_deletion_request_idempotency"),
         CheckConstraint("target_kind IN ('agent_session_metadata','tool_invocation_payload')", name="ck_deletion_request_target_kind"),
         CheckConstraint("status IN ('queued','running','completed','manual_review')", name="ck_deletion_request_status"),
+        CheckConstraint(
+            "status != 'completed' OR (receipt_ref IS NOT NULL AND receipt_sha256 IS NOT NULL AND completed_at IS NOT NULL)",
+            name="ck_deletion_request_completed_receipt",
+        ),
         Index("ix_deletion_request_scope_status", "org_id", "workspace_id", "status", "created_at"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)

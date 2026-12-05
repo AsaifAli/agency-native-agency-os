@@ -212,6 +212,8 @@ DELETION_ADAPTERS = {
 def _write_deletion_receipt(row, evidence, now):
     receipt = {
         "request_id": row.id, "org_id": row.org_id, "workspace_id": row.workspace_id,
+        "approval_id": row.approval_id, "requested_by": row.requested_by,
+        "reason_sha256": hashlib.sha256(row.reason.encode("utf-8")).hexdigest(),
         "policy_version": row.policy_version, **evidence,
     }
     canonical = json.dumps(
