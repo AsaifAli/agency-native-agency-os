@@ -742,3 +742,10 @@ def test_sandbox_code_is_only_persisted_for_explicit_sandbox_runtime():
     assert 'agent.runtime == "sandbox"' in service
     assert 'sandbox_code is accepted only for the sandbox runtime' in service
     assert 'sandbox_code=sandbox_code' in service
+
+
+def test_sandbox_source_passes_data_protection_before_persistence():
+    from pathlib import Path
+    service = Path("app/execution_service.py").read_text()
+    assert "normalized_sandbox_code, sandbox_report = sanitize_text(sandbox_code)" in service
+    assert "Sandbox source contains data requiring redaction" in service

@@ -142,6 +142,14 @@ def create_execution(
     This function never dispatches work or calls an AI provider.
     """
 
+    normalized_sandbox_code = None
+    if sandbox_code is not None:
+        try:
+            normalized_sandbox_code, sandbox_report = sanitize_text(sandbox_code)
+        except DataProtectionBlocked as exc:
+            raise PolicyViolation("Sandbox source failed Data Protection Gateway checks") from exc
+        if normalized_sandbox_code != sandbox_code or sandbox_report:
+            raise PolicyViolation("Sandbox source contains data requiring redaction")
     normalized_outcome = None
     if provider_outcome is not None:
         if not isinstance(provider_outcome, dict) or set(provider_outcome) != {"description", "rubric", "max_iterations"}:
@@ -200,7 +208,7 @@ def create_execution(
             required_capability_action=required_capability_action,
             provider_outcome=normalized_outcome,
             client_runtime_authorization_id=client_runtime_authorization_id,
-            sandbox_code=sandbox_code,
+            sandbox_code=normalized_sandbox_code,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
@@ -321,7 +329,7 @@ def create_execution(
     agent_version = ensure_initial_agent_version(db, agent, created_by=requested_by)
     _validate_runtime_policy(agent, client_authorization=client_authorization)
     if agent.runtime == "sandbox":
-        if agent.data_class not in {DataClass.synthetic, DataClass.public} or not isinstance(sandbox_code, str) or not sandbox_code.strip() or len(sandbox_code.encode("utf-8")) > 20000:
+        if agent.data_class not in {DataClass.synthetic, DataClass.public} or not isinstance(normalized_sandbox_code, str) or not normalized_sandbox_code.strip() or len(normalized_sandbox_code.encode("utf-8")) > 20000:
             raise PolicyViolation("Sandbox requires bounded Python code and synthetic/public classification")
     elif sandbox_code is not None:
         raise PolicyViolation("sandbox_code is accepted only for the sandbox runtime")
@@ -373,7 +381,7 @@ def create_execution(
         attempt_count=0,
         max_attempts=max_attempts,
         deadline_at=deadline_at,
-        request_metadata={**({"provider_outcome": normalized_outcome} if normalized_outcome is not None else {}), **({"sandbox_code": sandbox_code} if sandbox_code is not None else {})},
+        request_metadata={**({"provider_outcome": normalized_outcome} if normalized_outcome is not None else {}), **({"sandbox_code": normalized_sandbox_code} if normalized_sandbox_code is not None else {})},
     )
 
     # The database unique constraint is the final protection against
