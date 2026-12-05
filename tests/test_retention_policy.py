@@ -169,6 +169,26 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 content_parser_version="1",
                 content_inspected_at=now - timedelta(days=91),
             )
+            recent = Artifact(
+                org_id=org.id,
+                workspace_id=workspace.id,
+                scope_type="workspace",
+                scope_id=workspace.id,
+                status="rejected",
+                classification="synthetic",
+                storage_provider="pending",
+                original_filename="recent.txt",
+                media_type="text/plain",
+                byte_size=10,
+                created_by_principal="test:retention",
+                content_inspection_status="inspected",
+                extracted_text="Recent text",
+                extracted_text_sha256=hashlib.sha256(b"Recent text").hexdigest(),
+                content_redaction_counts={},
+                content_parser="utf8",
+                content_parser_version="1",
+                content_inspected_at=now - timedelta(days=30),
+            )
             held = Artifact(
                 org_id=org.id,
                 workspace_id=workspace.id,
@@ -190,9 +210,9 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 content_parser_version="1",
                 content_inspected_at=now - timedelta(days=91),
             )
-            db.add_all([expired, held])
+            db.add_all([expired, held, recent])
             db.flush()
-            expired_id, held_id = expired.id, held.id
+            expired_id, held_id, recent_id = expired.id, held.id, recent.id
 
             result = purge_due_retention_data(db, limit=10, now=now)
             assert result["artifact_extracted_content_purged"] == 1
@@ -200,6 +220,7 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
 
             expired = db.get(Artifact, expired_id)
             held = db.get(Artifact, held_id)
+            recent = db.get(Artifact, recent_id)
             assert expired.content_inspection_status == "erased"
             assert expired.extracted_text is None
             assert expired.extracted_text_sha256 is None
@@ -211,6 +232,8 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
             assert expired.content_inspected_at.date() == (now - timedelta(days=91)).date()
             assert held.content_inspection_status == "inspected"
             assert held.extracted_text == "Legal hold text"
+            assert recent.content_inspection_status == "inspected"
+            assert recent.extracted_text == "Recent text"
 
             event = db.query(AuditEvent).filter_by(
                 event_type="artifact.extracted_content.purged",
