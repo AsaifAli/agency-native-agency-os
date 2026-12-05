@@ -48,7 +48,7 @@ def archive(code):
     raw=code.encode()
     out=io.BytesIO()
     with tarfile.open(fileobj=out,mode="w") as tar:
-        item=tarfile.TarInfo("main.py"); item.size=len(raw); item.mode=0o400
+        item=tarfile.TarInfo("main.py"); item.size=len(raw); item.mode=0o400; item.uid=65532; item.gid=65532
         tar.addfile(item,io.BytesIO(raw))
     return out.getvalue()
 
