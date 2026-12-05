@@ -11,7 +11,7 @@ deletion or override client contracts, legal holds, or founder approval gates.
 | Browser sessions | 30 days after expiry/revocation | Delete through the existing audited worker-only PostgreSQL function | Audit events |
 | Agent sessions | 90 days after terminal state | Replace the free-text purpose with a fixed marker | Session ID, workspace, machine identity, status, data class, timestamps, execution references, audit |
 | Tool invocation payloads | 180 days after completion | Replace request payload with an empty object and clear result | Invocation ID, workspace, machine identity, session reference, tool/version, idempotency key, request hash, status, error code, timestamps, audit |
-| Artifact extracted text | 90 days after inspection | Set inspection status to `erased`; clear extracted text, digest, parser identifiers and redaction counts | Original object bytes, artifact identity, lifecycle state, scan evidence, content-inspected timestamp, retention metadata and audit |
+| Artifact extracted text | 90 days after inspection or earlier artifact `retention_until` deadline | Set inspection status to `erased`; clear extracted text, digest, parser identifiers and redaction counts | Original object bytes, artifact identity, lifecycle state, scan evidence, content-inspected timestamp, retention metadata and audit |
 | Machine identities | No automatic deletion | Retain revoked/expired identity metadata | Credential digest, prefix, scopes, revocation/expiry and usage metadata |
 
 The 90-day and 180-day values are initial internal defaults and can be
