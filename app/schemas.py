@@ -43,6 +43,7 @@ class TaskOut(BaseModel):
     status: str
     milestone_id: str | None = None
     created_at: datetime
+    completed_at: datetime | None = None
 
 class ApprovalDecision(BaseModel):
     decision: ApprovalStatus

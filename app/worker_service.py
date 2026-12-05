@@ -163,7 +163,9 @@ def _sync_task_delegation(db: Session, execution: Execution, state: str,
     ).first()
     if task is None:
         return
+    transitioned_at = datetime.now(timezone.utc)
     task.status = state
+    task.completed_at = transitioned_at if state == "succeeded" else None
     row = db.query(Delegation).filter_by(
         org_id=execution.org_id, workspace_id=execution.workspace_id,
         child_task_id=task.id,
@@ -177,7 +179,7 @@ def _sync_task_delegation(db: Session, execution: Execution, state: str,
         row.last_error_code = error_code
     elif state in {"running", "succeeded", "queued", "paused"}:
         row.last_error_code = None
-    row.updated_at = datetime.now(timezone.utc)
+    row.updated_at = transitioned_at
     record_event(
         db, execution.org_id, None, "workforce.delegated_task_state_changed",
         "delegation", row.id, execution.workspace_id,
