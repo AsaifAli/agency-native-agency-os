@@ -134,7 +134,7 @@ def test_retention_scrubbing_runs_only_with_exact_workspace_capability():
                 tool_invocation_payload_days=180,
                 now=now,
             )
-            assert result == {"agent_sessions_scrubbed": 1, "tool_payloads_purged": 1}
+            assert result == {"agent_sessions_scrubbed": 1, "tool_payloads_purged": 1, "artifact_extracted_content_purged": 0}
             db.commit()
 
         with Admin() as db:
