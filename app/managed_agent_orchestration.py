@@ -247,3 +247,87 @@ def resolve_provider_multiagent(
         "advisor": {"type": "enabled", "model": config["advisor_model"]} if config.get("advisor_model") else {"type": "disabled"},
     }
     return provider_config, provider_roster
+
+
+def persist_provider_child_execution_snapshot(
+    db, *, org_id: str, workspace_id: str, execution_id: str, snapshot: dict,
+) -> bool:
+    """Idempotently persist one provider child-thread lifecycle transition.
+
+    The parent execution remains the billing/lease authority. Child rows are
+    independently queryable lifecycle records, not provider-owned executions.
+    Provider messages and content are deliberately excluded; usage is not
+    attributed unless the provider supplies thread-scoped accounting evidence.
+    """
+    from sqlalchemy import text
+
+    snapshot = validate_provider_orchestration_snapshot(
+        snapshot, expected_session_id=snapshot.get("provider_session_id"),
+    )
+    event_type = snapshot["provider_event_type"]
+    if not event_type.startswith("session.thread_"):
+        return False
+    thread_id = snapshot["session_thread_id"]
+    if not isinstance(thread_id, str):
+        raise ValueError("Child execution lifecycle event is missing its provider thread")
+    status = snapshot["status"]
+    if status not in {"created", "running", "idle", "rescheduled", "terminated"}:
+        raise ValueError("Child execution lifecycle status is invalid")
+    if not isinstance(org_id, str) or not org_id or not isinstance(workspace_id, str) or not workspace_id:
+        raise ValueError("Child execution tenant scope is required")
+    if not isinstance(execution_id, str) or not execution_id:
+        raise ValueError("Child execution parent identity is required")
+
+    processed_at = snapshot.get("processed_at")
+    db.execute(
+        text("""
+            INSERT INTO provider_child_executions (
+                id, org_id, workspace_id, parent_execution_id,
+                provider_session_id, provider_thread_id, provider_agent_name,
+                os_agent_id, os_agent_version_id, status,
+                first_provider_event_id, last_provider_event_id,
+                last_provider_event_type, started_at, finished_at,
+                created_at, updated_at
+            )
+            VALUES (
+                :id, :org_id, :workspace_id, :parent_execution_id,
+                :provider_session_id, :provider_thread_id, :provider_agent_name,
+                :os_agent_id, :os_agent_version_id, :status,
+                :event_id, :event_id, :event_type,
+                CASE WHEN :status = 'running' THEN COALESCE(CAST(:processed_at AS timestamptz), now()) ELSE NULL END,
+                CASE WHEN :status = 'terminated' THEN COALESCE(CAST(:processed_at AS timestamptz), now()) ELSE NULL END,
+                now(), now()
+            )
+            ON CONFLICT (org_id, workspace_id, parent_execution_id, provider_thread_id)
+            DO UPDATE SET
+                provider_agent_name = COALESCE(EXCLUDED.provider_agent_name, provider_child_executions.provider_agent_name),
+                os_agent_id = COALESCE(EXCLUDED.os_agent_id, provider_child_executions.os_agent_id),
+                os_agent_version_id = COALESCE(EXCLUDED.os_agent_version_id, provider_child_executions.os_agent_version_id),
+                status = EXCLUDED.status,
+                last_provider_event_id = EXCLUDED.last_provider_event_id,
+                last_provider_event_type = EXCLUDED.last_provider_event_type,
+                started_at = COALESCE(provider_child_executions.started_at, EXCLUDED.started_at),
+                finished_at = CASE
+                    WHEN EXCLUDED.status = 'terminated' THEN COALESCE(EXCLUDED.finished_at, now())
+                    WHEN EXCLUDED.status IN ('running', 'rescheduled') THEN NULL
+                    ELSE provider_child_executions.finished_at
+                END,
+                updated_at = now()
+        """),
+        {
+            "id": str(uuid.uuid4()),
+            "org_id": org_id,
+            "workspace_id": workspace_id,
+            "parent_execution_id": execution_id,
+            "provider_session_id": snapshot["provider_session_id"],
+            "provider_thread_id": thread_id,
+            "provider_agent_name": snapshot["agent_name"],
+            "os_agent_id": snapshot["os_agent_id"],
+            "os_agent_version_id": snapshot["os_agent_version_id"],
+            "status": status,
+            "event_id": snapshot["provider_event_id"],
+            "event_type": event_type,
+            "processed_at": processed_at,
+        },
+    )
+    return True
