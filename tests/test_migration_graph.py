@@ -46,7 +46,7 @@ def test_task_completion_timestamp_migration_extends_the_canonical_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    revision = script.get_revision("td20261205b2")
+    revision = script.get_revision("td20261205a1")
     assert revision.down_revision == "p1q3r5s7t9u1"
     assert script.get_heads() == ["td20261205b2"]
 
