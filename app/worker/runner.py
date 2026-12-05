@@ -413,7 +413,7 @@ def run_worker(
 
         if now >= next_maintenance_at:
             cursor_workspace_id = None
-            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            totals = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
             while not stop_event.is_set():
                 # The database chooses exactly one workspace. The worker never
                 # receives an unscoped tenant inventory or chooses a tenant ID.
@@ -443,6 +443,7 @@ def run_worker(
                     retention = {
                         "agent_sessions_scrubbed": 0,
                         "tool_payloads_purged": 0,
+                        "artifact_extracted_content_purged": 0,
                     }
                     published = retried = dead = requeued = 0
                     usage_reconciled = 0
@@ -547,6 +548,7 @@ def run_worker(
                 totals[12] += evidence_reconciled["checked"]
                 totals[13] += vault_credentials_archived
                 totals[14] += orphan_inventory["observed"]
+                totals[15] += retention["artifact_extracted_content_purged"]
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
                     promoted, recovered, queued, expired_sessions,
@@ -554,6 +556,7 @@ def run_worker(
                     vault_credentials_archived,
                     red_team_recovered, red_team_processed, evidence_reconciled["checked"],
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
+                    retention["artifact_extracted_content_purged"],
                     orphan_inventory["observed"],
                 ))
 
@@ -570,8 +573,8 @@ def run_worker(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
                     "delegated_queued=%s red_team_attempts_recovered=%s red_team_attempts_processed=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
-                    "tool_payloads_purged=%s red_team_evidence_reconciled=%s red_team_orphan_inventory_observed=%s browser_sessions_pruned=%s vault_credentials_archived=%s",
-                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[12], totals[14], pruned_browser_sessions, totals[13],
+                    "tool_payloads_purged=%s artifact_extracted_content_purged=%s red_team_evidence_reconciled=%s red_team_orphan_inventory_observed=%s browser_sessions_pruned=%s vault_credentials_archived=%s",
+                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[15], totals[12], totals[14], pruned_browser_sessions, totals[13],
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 
