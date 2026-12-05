@@ -44,6 +44,19 @@ def test_build_agent_payload_exposes_only_selected_os_tools():
     assert [item["name"] for item in payload["tools"]] == [selected]
 
 
+def test_build_agent_payload_adds_only_read_tool_for_memory_store_access():
+    payload = build_agent_payload(manifest(memory_store_enabled=True))
+    assert payload["tools"] == [{
+        "type": "agent_toolset_20260401",
+        "default_config": {"enabled": False},
+        "configs": [{"type": "read", "name": "read", "enabled": True}],
+    }]
+
+
+def test_build_agent_payload_rejects_non_boolean_memory_store_flag():
+    with pytest.raises(AgentProvisioningError, match="memory_store_enabled"):
+        build_agent_payload(manifest(memory_store_enabled="yes"))
+
 def test_build_agent_payload_adds_only_read_tool_for_pinned_skills():
     from app.skills_registry import get_skill
 

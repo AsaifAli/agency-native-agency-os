@@ -1,0 +1,48 @@
+# CodeRabbit configuration for the internal Agency OS repository.
+# Findings are advisory; deterministic CI and founder approval govern merges.
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  path_instructions:
+    - path: "app/**"
+      instructions: |
+        Prioritize backend authorization, exact organization/workspace isolation, data classification,
+        PII/secrets, audit integrity, approval consumption, transaction boundaries, concurrency,
+        idempotency, retries, worker leases, cancellation and bounded resource use. Trace callers and
+        tests. Never suggest prompt-only security controls or direct provider access to core tables.
+    - path: "migrations/**"
+      instructions: |
+        Review upgrade/downgrade safety, tenant RLS, forced RLS, grants, composite scope constraints,
+        data backfills, migration graph convergence and recovery. Flag destructive or irreversible
+        changes explicitly and require evidence that existing data is preserved.
+    - path: "tests/**"
+      instructions: |
+        Check that tests assert behavior and negative authorization cases, including cross-workspace
+        access, malformed provider data, retries, duplicate delivery and recovery. Avoid weakening
+        assertions or replacing integration tests with mocks where database enforcement matters.
+    - path: "scripts/**"
+      instructions: |
+        Review secret handling, safe file operations, dry-run defaults, idempotency, ambiguous provider
+        writes, private journals and least privilege. Never log credentials or tokens.
+    - path: ".github/workflows/**"
+      instructions: |
+        Review permissions, untrusted input handling, pinned actions, secret exposure, concurrency,
+        CI cost and release gating. Avoid triggering full CI for documentation-only changes.
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - main
+    ignore_title_keywords:
+      - "[skip-review]"
+  tools:
+    ast-grep:
+      essential: true
+    shellcheck:
+      enabled: true
+    markdownlint:
+      enabled: true

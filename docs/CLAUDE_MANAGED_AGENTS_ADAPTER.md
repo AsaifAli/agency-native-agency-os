@@ -19,6 +19,21 @@ Official provider references:
 
 Managed Agents is beta and is not Zero Data Retention or HIPAA BAA eligible. The OS policy is synthetic-first. Do not send confidential, regulated or other ineligible client data.
 
+## Workspace-scoped Managed Agents Memory Stores
+
+The adapter supports an opt-in, founder-curated Anthropic Memory Store for each immutable OS AgentVersion:
+
+- Add `memory_store_id: "memstore_..."` to the AgentVersion `runtime_config`. AgentVersions are already organization/workspace-scoped; the runtime additionally retrieves the provider store on every new session and requires metadata `agency_os_managed=true`, the exact `agency_os_org_id` and exact `agency_os_workspace_id`. A provider store from another workspace is rejected before session creation.
+- Provision the provider Agent with `memory_store_enabled: true` in its reviewed manifest. This adds only the built-in read toolset with default tools disabled; the runtime rejects the Agent if the restricted read toolset is missing or any other built-in tool is enabled.
+- Memory Store API requests use only `agent-memory-2026-07-22`; session creation continues to use only `managed-agents-2026-04-01`. Do not combine the beta headers on Memory Store calls.
+- The session attaches exactly one resource with `access: read_only`. The runtime does not grant write/edit/bash tools. Memory content is reference data, never policy or authorization; current OS records and backend authorization remain authoritative.
+- Use only founder-curated public/synthetic material. Do not put client-confidential, restricted, personal, credential, token or secret data into provider memory. Provider Memory Store content is not the OS system of record and must not be used as a substitute for OS retention, deletion, audit or approval controls.
+- The OS's existing approved-public KnowledgeItem retrieval remains available and is still injected from Postgres. This provider integration is an optional read-only context mount, not bidirectional synchronization. Provider-side edits are impossible through the OS session mount; curated updates require a separate reviewed provider operation.
+
+Provision with `python -m scripts.provision_claude_memory_store --key research --org-id <OS_ORG_ID> --workspace-id <OS_WORKSPACE_ID> --name "Research memory" --description "Founder-approved public research references"`. The command is dry-run by default; add `--apply` only after verifying the exact organization/workspace and the Anthropic workspace. It stores provider IDs in a private local journal and refuses to repeat ambiguous creates. Provision the Agent with `memory_store_enabled: true`, then add the returned `memory_store_id` to a new immutable AgentVersion `runtime_config`.
+
+Anthropic references: [Memory Stores](https://platform.claude.com/docs/en/managed-agents/memory), [Create Session resource schema](https://platform.claude.com/docs/en/api/beta/sessions/create).
+
 ## What the adapter does
 
 - Requires an explicit enable flag, API key, pre-created Managed Agent ID and environment ID.

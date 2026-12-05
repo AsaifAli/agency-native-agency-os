@@ -278,3 +278,40 @@ def test_custom_skill_version_can_use_provider_numeric_version_string():
         "content_sha256": skill["content_sha256"],
     }]})
     assert config["skills"][0]["version"] == "2"
+
+
+def test_managed_agents_accepts_workspace_bound_memory_store_reference():
+    value = {"memory_store_id": "memstore_workspace_01"}
+    assert validate_runtime_config("claude_managed_agents", value) == value
+
+
+@pytest.mark.parametrize("value", ["memstore", "memstore bad", "memstore/other", "", None, 1])
+def test_managed_agents_rejects_invalid_memory_store_reference(value):
+    with pytest.raises(ValueError, match="memory_store_id"):
+        validate_runtime_config("claude_managed_agents", {"memory_store_id": value})
+
+
+def test_non_claude_runtime_cannot_attach_memory_store():
+    with pytest.raises(ValueError, match="memory_store_id"):
+        validate_runtime_config("mock", {"memory_store_id": "memstore_workspace_01"})
+
+
+def test_memory_store_is_restricted_to_public_or_synthetic_agent_data():
+    from app.agent_registry_service import _snapshot
+    from app.models import DataClass
+    with pytest.raises(ValueError, match="public or synthetic"):
+        _snapshot(
+            name="Research Agent", department="Research", instructions="Read curated memory.",
+            runtime="claude_managed_agents", data_class=DataClass.commercial,
+            runtime_config={"memory_store_id": "memstore_workspace_01"},
+        )
+
+
+def test_agent_version_api_schema_accepts_memory_store_reference():
+    from app.agent_registry_schemas import AgentVersionCreate
+    payload = AgentVersionCreate(
+        name="Research Agent", department="Research", runtime="claude_managed_agents",
+        data_class="synthetic", runtime_config={"memory_store_id": "memstore_workspace_01"},
+        change_reason="Attach reviewed workspace reference memory",
+    )
+    assert payload.runtime_config == {"memory_store_id": "memstore_workspace_01"}

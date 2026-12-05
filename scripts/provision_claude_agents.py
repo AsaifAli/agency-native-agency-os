@@ -131,7 +131,7 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
         raise AgentProvisioningError("Agent manifest must be a JSON object.")
     allowed = {
         "schema_version", "name", "model", "system", "description",
-        "data_class", "tool_names", "skills", "multiagent",
+        "data_class", "tool_names", "skills", "multiagent", "memory_store_enabled",
     }
     if set(manifest) - allowed or manifest.get("schema_version") != 1:
         raise AgentProvisioningError("Agent manifest schema is unsupported or contains unknown fields.")
@@ -170,7 +170,10 @@ def build_agent_payload(manifest: object) -> dict[str, Any]:
         {"type": item["type"], "skill_id": item["skill_id"], "version": item["version"]}
         for item in validated
     ]
-    if provider_skills:
+    memory_store_enabled = manifest.get("memory_store_enabled", False)
+    if not isinstance(memory_store_enabled, bool):
+        raise AgentProvisioningError("memory_store_enabled must be a boolean.")
+    if provider_skills or memory_store_enabled:
         tools.insert(0, {
             "type": _TOOLSET_TYPE,
             "default_config": {"enabled": False},

@@ -33,7 +33,7 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
         return {}
     if not isinstance(runtime_config, dict):
         raise ValueError("runtime_config must be an object")
-    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills", "provider_agent_id", "provider_agent_version", "multiagent"}
+    unknown = set(runtime_config) - {"timeout_seconds", "native_research", "skills", "provider_agent_id", "provider_agent_version", "multiagent", "memory_store_id"}
     if unknown:
         raise ValueError("runtime_config contains unsupported keys")
     if "provider_agent_id" in runtime_config and (
@@ -52,6 +52,14 @@ def validate_runtime_config(runtime: str, runtime_config: dict | None) -> dict:
             or not _PROVIDER_AGENT_VERSION_MIN <= version <= _PROVIDER_AGENT_VERSION_MAX
         ):
             raise ValueError("provider_agent_version must be a positive pinned version paired with provider_agent_id")
+    if "memory_store_id" in runtime_config:
+        memory_store_id = runtime_config["memory_store_id"]
+        if (
+            runtime != "claude_managed_agents"
+            or not isinstance(memory_store_id, str)
+            or not re.fullmatch(r"memstore_[A-Za-z0-9_]{1,120}", memory_store_id)
+        ):
+            raise ValueError("memory_store_id must be a valid Claude Managed Agents Memory Store ID")
     if "multiagent" in runtime_config:
         if runtime != "claude_managed_agents":
             raise ValueError("multiagent is supported only by Claude Managed Agents")
@@ -155,6 +163,8 @@ def _snapshot(
         raise ValueError("custom Claude Skills are restricted to public or synthetic Agent data classes")
     if safe_runtime_config.get("multiagent") is not None and data_class not in {DataClass.public, DataClass.synthetic}:
         raise ValueError("Claude multiagent execution is restricted to public or synthetic Agent data classes")
+    if safe_runtime_config.get("memory_store_id") is not None and data_class not in {DataClass.public, DataClass.synthetic}:
+        raise ValueError("Claude Memory Stores are restricted to public or synthetic Agent data classes")
     return {
         "name": name.strip(),
         "department": department.strip(),

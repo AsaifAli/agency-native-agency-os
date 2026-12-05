@@ -94,9 +94,22 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
         seen.append(req)
         if req.method == "GET" and req.url.path == "/v1/agents/agent_test":
             return httpx.Response(200, json={"id": "agent_test", "archived_at": None,
-                "tools": [], "mcp_servers": [], "skills": [], "multiagent": None})
+                "tools": [{
+                    "type": "agent_toolset_20260401",
+                    "default_config": {"enabled": False},
+                    "configs": [{"type": "read", "name": "read", "enabled": True}],
+                }], "mcp_servers": [], "skills": [], "multiagent": None})
+        if req.method == "GET" and req.url.path == "/v1/memory_stores/memstore_workspace_a":
+            assert req.headers["anthropic-beta"] == "agent-memory-2026-07-22"
+            return httpx.Response(200, json={
+                "id": "memstore_workspace_a", "archived_at": None,
+                "metadata": {"agency_os_managed": "true", "agency_os_org_id": "org-test",
+                             "agency_os_workspace_id": "ws-test"},
+            })
         if req.method == "POST" and req.url.path == "/v1/sessions":
             body = json.loads(req.content)
+            assert body["resources"][0]["memory_store_id"] == "memstore_workspace_a"
+            assert body["resources"][0]["access"] == "read_only"
             assert body["agent"] == "agent_test"
             assert isinstance(body["agent"], str)
             assert "tools" not in body and "mcp_servers" not in body and "skills" not in body
@@ -132,7 +145,10 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
         ),
         sleep=lambda _seconds: None,
     )
-    result = runtime.start(request(persist_external_run_id=persisted.append))
+    result = runtime.start(request(
+        runtime_config={"provider_agent_id": "agent_test", "memory_store_id": "memstore_workspace_a"},
+        persist_external_run_id=persisted.append,
+    ))
     assert result.provider == "claude_managed_agents"
     assert result.external_run_id == "sesn_test"
     assert result.status == "succeeded"
@@ -140,6 +156,18 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
     assert persisted == ["sesn_test"]
     assert len(seen) == 5
 
+
+def test_memory_store_resource_rejects_cross_workspace_binding():
+    def handler(req):
+        return httpx.Response(200, json={
+            "id": "memstore_other", "archived_at": None,
+            "metadata": {"agency_os_managed": "true", "agency_os_org_id": "org-test",
+                         "agency_os_workspace_id": "ws-other"},
+        })
+    runtime = ManagedAgentsRuntime(config())
+    with httpx.Client(base_url="https://api.anthropic.com", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(RuntimeNotConfiguredError, match="exact OS organization/workspace"):
+            runtime._memory_store_resource(client, request(), {"memory_store_id": "memstore_other"})
 
 def test_managed_agents_refuses_new_session_without_os_spend_reservation():
     calls = []
