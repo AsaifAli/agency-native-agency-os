@@ -19,6 +19,23 @@ def test_council_records_are_tenant_scoped_and_reference_os_executions():
     assert {"council_sessions", "council_participants"} <= REQUIRED_RLS_TABLES
 
 
+
+def test_council_session_authorization_constraints_use_mapped_columns():
+    sessions = Base.metadata.tables["council_sessions"]
+    check = next(
+        constraint for constraint in sessions.constraints
+        if constraint.name == "ck_council_client_authorization_pair"
+    )
+    assert "chairman_client_runtime_authorization_id" in str(check.sqltext)
+    assert "client_runtime_authorization_id" not in str(check.sqltext)
+    authorization_fk = next(
+        constraint for constraint in sessions.constraints
+        if constraint.name == "fk_council_session_chairman_authorization_scope"
+    )
+    assert [column.name for column in authorization_fk.columns] == [
+        "org_id", "workspace_id", "chairman_client_runtime_authorization_id", "client_id"
+    ]
+
 def test_council_migration_is_the_single_canonical_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     migration = script.get_revision("w4f6a8b0c1d3")
