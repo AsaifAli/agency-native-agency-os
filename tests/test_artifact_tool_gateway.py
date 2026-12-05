@@ -24,6 +24,9 @@ class _Query:
         self.conditions = conditions
         return self
 
+    def with_for_update(self):
+        return self
+
     def one_or_none(self):
         if self.artifact is None:
             return None
