@@ -86,7 +86,7 @@ _PII_METADATA_KEY = re.compile(
 )
 _SAFE_NONSECRET_METADATA_KEYS = frozenset({
     "token_prefix", "token_count", "input_token_count", "output_token_count",
-    "input_tokens", "output_tokens", "tokens_used",
+    "input_tokens", "output_tokens", "tokens_used", "session_credentials_revoked",
 })
 _TOKEN_USAGE_KEYS = _SAFE_NONSECRET_METADATA_KEYS - {"token_prefix"}
 _REDACTION_COUNT_KEYS = frozenset({"email", "phone", "government_id", "payment_card", "structured_pii"})
