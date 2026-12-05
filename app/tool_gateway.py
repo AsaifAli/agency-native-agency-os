@@ -450,6 +450,12 @@ def invoke_registered_tool(
                     tool_key=spec.key, reason_code="ARTIFACT_REPLAY_REJECTED",
                     status_code=410, message="Artifact content is no longer eligible.",
                 )
+            except Exception:
+                _deny(
+                    db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
+                    tool_key=spec.key, reason_code="ARTIFACT_REPLAY_FAILED",
+                    status_code=502, message="Artifact content could not be re-read.",
+                )
             persisted_replay = _persisted_tool_result(spec, replay_result)
             if persisted_replay != existing.result:
                 _deny(
