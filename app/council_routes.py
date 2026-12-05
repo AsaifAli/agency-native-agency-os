@@ -302,11 +302,25 @@ def advance_council(
         raise HTTPException(409, "Council wave is incomplete or inconsistent")
     all_done, failed = _refresh_wave(db, current)
     if failed:
+        cancellation_requests = 0
+        for participant in current:
+            if participant.status in {"queued", "claimed", "running", "retry_wait", "paused"}:
+                try:
+                    execution = request_execution_cancel(
+                        db, execution_id=participant.execution_id, org_id=org_id,
+                        workspace_id=workspace_id, actor_user_id=principal.user.id,
+                    )
+                    participant.status = _status(execution.status)
+                    cancellation_requests += 1
+                except (ExecutionNotFound, InvalidExecutionState):
+                    pass
         council.status = "partial"
         council.updated_at = datetime.now(timezone.utc)
         record_event(db, org_id, principal.user.id, "council.session.partial",
                      "council_session", council.id, workspace_id,
-                     {"stage": council.stage, "failed_participants": sum(p.status in {"failed", "cancelled"} for p in current)})
+                     {"stage": council.stage,
+                      "failed_participants": sum(p.status in {"failed", "cancelled"} for p in current),
+                      "cancellation_requests": cancellation_requests})
         db.commit()
         return {"session_id": council.id, "stage": council.stage, "status": council.status}
     if not all_done:
@@ -412,8 +426,9 @@ def cancel_council(
     ).with_for_update().one_or_none()
     if council is None:
         raise HTTPException(404, "Council session not found")
-    if council.status in {"completed", "cancelled", "failed", "partial"}:
+    if council.status in {"completed", "cancelled", "failed"}:
         return {"session_id": council.id, "status": council.status}
+    was_partial = council.status == "partial"
     participants = db.query(CouncilParticipant).filter_by(
         org_id=org_id, workspace_id=workspace_id, council_session_id=council.id,
     ).with_for_update().all()
@@ -434,7 +449,7 @@ def cancel_council(
         participant.status = _status(execution.status)
         if _status(execution.status) not in {"succeeded", "failed", "cancelled"}:
             all_terminal = False
-    council.status = "cancelled" if all_terminal else "cancelling"
+    council.status = ("partial" if was_partial else ("cancelled" if all_terminal else "cancelling"))
     if all_terminal:
         council.completed_at = datetime.now(timezone.utc)
     record_event(
