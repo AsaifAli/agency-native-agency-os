@@ -52,10 +52,11 @@ def _read_entry(entry: dict[str, Any], sources: dict[str, Any]) -> dict[str, Any
         raise SkillCatalogError(f"Skill description is invalid: {name}")
     if not isinstance(entry.get("category"), str) or not entry["category"].strip():
         raise SkillCatalogError(f"Skill category is invalid: {name}")
-    if relative_path != f"{name}/SKILL.md":
-        raise SkillCatalogError(f"Skill path must be the standard directory path: {name}")
+    if not isinstance(relative_path, str) or not relative_path.strip():
+        raise SkillCatalogError(f"Skill path is invalid: {name}")
     path = Path(relative_path)
-    if path.is_absolute() or ".." in path.parts:
+    if (path.is_absolute() or ".." in path.parts or "." in path.parts
+            or path.name != "SKILL.md" or not path.parts):
         raise SkillCatalogError(f"Unsafe skill path: {name}")
     root = SKILLS_ROOT.resolve()
     target = (root / path).resolve()

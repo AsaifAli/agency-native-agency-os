@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.4.0",
+  "catalog_version": "1.5.0",
   "policy": {
     "default_enabled": false,
     "default_allowed_tools": [],
@@ -107,6 +107,12 @@
       "revision": "d689933ff579d839c676c82b231f8e98326c5f04",
       "license": "MIT",
       "use": "Security runner architecture reference only. No package, MCP server, scanner, exploit tool or script imported or executed. Any future integration must run behind a separately isolated broker with default-deny network policy and signed evidence."
+    },
+    "agency-os-first-party": {
+      "repository": "https://github.com/AsaifAli/agency-native-agency-os",
+      "revision": "fde57a886a2b912fba7223c75c0f5619609da92b",
+      "license": "Proprietary, first-party Agency OS content.",
+      "use": "First-party operational and security governance skills authored for this Agency OS repository."
     }
   },
   "skills": [
@@ -689,6 +695,66 @@
       ],
       "recommended_departments": [
         "infrastructure-it-operations",
+        "quality-assurance-security",
+        "ai-engineering"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "research-first-change",
+      "path": "engineering/research-first-change/SKILL.md",
+      "category": "engineering",
+      "description": "Use before changing Agency OS code or integrations. Research contracts, plan the smallest safe change, test, independently review and verify evidence.",
+      "sources": [
+        "agency-os-first-party"
+      ],
+      "recommended_departments": [
+        "quality-assurance-security",
+        "ai-engineering"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "authorized-security-assessment",
+      "path": "qa-security/authorized-security-assessment/SKILL.md",
+      "category": "governance",
+      "description": "Run bounded security assessments only on explicitly authorized assets, using deterministic checks first and optional isolated Strix validation.",
+      "sources": [
+        "agency-os-first-party"
+      ],
+      "recommended_departments": [
+        "quality-assurance-security",
+        "ai-engineering"
+      ],
+      "review_status": "reviewed",
+      "enabled": false,
+      "allowed_data_classes": [
+        "public",
+        "synthetic"
+      ],
+      "allowed_tools": []
+    },
+    {
+      "name": "independent-release-review",
+      "path": "qa-security/independent-release-review/SKILL.md",
+      "category": "quality",
+      "description": "Independently assess changes using evidence, deterministic gates, security review and optional external PR review.",
+      "sources": [
+        "agency-os-first-party"
+      ],
+      "recommended_departments": [
         "quality-assurance-security",
         "ai-engineering"
       ],

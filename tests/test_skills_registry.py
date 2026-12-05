@@ -3,9 +3,9 @@ from app.skills_registry import SkillCatalogError, get_skill, list_skills
 
 def test_skill_catalog_is_curated_disabled_and_tool_free():
     skills = list_skills()
-    assert len(skills) == 27
+    assert len(skills) == 30
     names = {skill["name"] for skill in skills}
-    assert {"operational-learning-capture", "agency-learning-loop", "cowork-hybrid-operations", "ai-red-team-assessment", "client-voice-point-of-contact"} <= names
+    assert {"operational-learning-capture", "agency-learning-loop", "cowork-hybrid-operations", "ai-red-team-assessment", "client-voice-point-of-contact", "research-first-change", "authorized-security-assessment", "independent-release-review"} <= names
     assert len({skill["name"] for skill in skills}) == len(skills)
     for skill in skills:
         assert skill["review_status"] == "reviewed"
@@ -84,3 +84,13 @@ def test_red_team_and_client_voice_skills_are_reviewed_but_not_enabled():
         assert skill["allowed_tools"] == []
         assert set(skill["allowed_data_classes"]) <= {"public", "synthetic"}
         assert len(skill["content_sha256"]) == 64
+
+
+
+def test_nested_first_party_governance_skills_are_registered_and_readable():
+    for name in ("research-first-change", "authorized-security-assessment", "independent-release-review"):
+        skill = get_skill(name)
+        assert skill["content"].startswith("---\n")
+        assert skill["sources"][0]["id"] == "agency-os-first-party"
+        assert skill["enabled"] is False
+        assert skill["allowed_tools"] == []
