@@ -8,6 +8,7 @@ workspace capability established by scoped_worker_workspace_session_factory.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.outbox_service import OutboxMessage
 from app.artifact_processing import process_artifact_operation
+from app.data_protection import DataProtectionBlocked, sanitize_text
 
 
 class ArtifactWorkerCapabilityError(RuntimeError):
@@ -42,6 +44,15 @@ class ArtifactOperationContext:
     outbox_event_id: str
     attempts: int
 
+
+
+
+def _contains_unsanitized_text(value: str) -> bool:
+    try:
+        sanitized, _counts = sanitize_text(value)
+    except DataProtectionBlocked:
+        return True
+    return sanitized != value
 
 class PostgresArtifactLifecycleRepository:
     """Commit external artifact effects through exact-lease PostgreSQL RPCs."""
@@ -95,6 +106,8 @@ class PostgresArtifactLifecycleRepository:
                     or len(evidence["extracted_text"]) > 200000
                     or not isinstance(evidence["extracted_text_sha256"], str)
                     or re.fullmatch(r"[a-f0-9]{64}", evidence["extracted_text_sha256"]) is None
+                    or hashlib.sha256(evidence["extracted_text"].encode("utf-8")).hexdigest() != evidence["extracted_text_sha256"]
+                    or _contains_unsanitized_text(evidence["extracted_text"])
                 )
             )
             or (

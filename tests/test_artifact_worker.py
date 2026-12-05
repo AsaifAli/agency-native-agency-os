@@ -275,3 +275,31 @@ def test_artifact_outbox_handler_uses_scoped_context_and_exact_completion_reposi
 
     assert db.commits == 1
     assert processed == [(context, storage, scanner, True)]
+
+
+def test_postgres_artifact_repository_rejects_unsanitized_or_mismatched_extracted_text():
+    from app.artifact_worker import ArtifactWorkerCapabilityError, PostgresArtifactLifecycleRepository
+
+    context = SimpleNamespace(
+        outbox_event_id="event-1", attempts=4,
+        object_version="version-7", sha256="a" * 64, byte_size=128,
+        org_id="org-1", workspace_id="workspace-1", artifact_id="artifact-1",
+    )
+    base = {
+        "status": "clean", "scanner": "scanner", "version": "1.0",
+        "object_version": "version-7", "sha256": "a" * 64, "byte_size": 128,
+        "content_inspection_status": "inspected",
+        "extracted_text": "alice@example.test",
+        "extracted_text_sha256": __import__("hashlib").sha256(b"alice@example.test").hexdigest(),
+        "redaction_counts": {"EMAIL": 1},
+        "content_parser": "utf8-text", "content_parser_version": "1",
+    }
+    repository = PostgresArtifactLifecycleRepository(lambda: _CompletionDB())
+    with pytest.raises(ArtifactWorkerCapabilityError, match="leased context"):
+        repository.mark_scan_result(context, base)
+
+    sanitized = dict(base)
+    sanitized["extracted_text"] = "[REDACTED_EMAIL]"
+    sanitized["extracted_text_sha256"] = "0" * 64
+    with pytest.raises(ArtifactWorkerCapabilityError, match="leased context"):
+        repository.mark_scan_result(context, sanitized)
