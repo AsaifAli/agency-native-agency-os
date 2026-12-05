@@ -19,6 +19,8 @@ from app.integrations.runtime import (
     RuntimeExecutionError,
     RuntimeLeaseLost,
     RuntimeNotConfiguredError,
+    RuntimeCancelled,
+    RuntimePaused,
 )
 
 
@@ -81,8 +83,12 @@ class SandboxRuntime(AgentRuntime):
             hashlib.sha256,
         ).hexdigest()
 
-        if request.control_check and request.control_check() in {"cancel", "pause"}:
-            raise RuntimeExecutionError("Sandbox execution was stopped before dispatch.")
+        if request.control_check:
+            control = request.control_check()
+            if control == "cancel":
+                raise RuntimeCancelled("OS cancellation requested before sandbox dispatch.")
+            if control == "pause":
+                raise RuntimePaused("OS pause requested before sandbox dispatch.")
 
         try:
             response = httpx.post(
@@ -104,8 +110,12 @@ class SandboxRuntime(AgentRuntime):
 
         if request.lease_check() is not True:
             raise RuntimeLeaseLost("Execution lease was lost during sandbox execution.")
-        if request.control_check and request.control_check() in {"cancel", "pause"}:
-            raise RuntimeExecutionError("Execution control arrived during sandbox execution.")
+        if request.control_check:
+            control = request.control_check()
+            if control == "cancel":
+                raise RuntimeCancelled("OS cancellation arrived during sandbox execution.")
+            if control == "pause":
+                raise RuntimePaused("OS pause arrived during sandbox execution.")
         if (
             not isinstance(result, dict)
             or result.get("execution_id") != request.execution_id

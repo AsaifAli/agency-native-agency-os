@@ -28,8 +28,11 @@ founder approval. After approval, the caller submits
 ledger currently supports only agent-session metadata and tool-invocation
 payloads. The worker rechecks the workspace scope and legal hold, scrubs only the
 approved payload fields, records a receipt and audit event, and moves persistent
-failures to manual review after five attempts. The status endpoint returns the
-request state and receipt. Replays with the same idempotency key return the
+failures to manual review after five attempts with bounded exponential backoff.
+The local receipt includes a SHA-256 digest bound to the request, workspace,
+target, policy version and effect. The status endpoint labels completion as
+application-database-target-only and explicitly reports that external stores
+are not verified. Replays with the same idempotency key return the
 original request; a second request for the same target is rejected.
 
 Legal-hold flags exist on agent sessions and tool invocations. Retention skips
