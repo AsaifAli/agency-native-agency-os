@@ -33,6 +33,7 @@ APPROVAL_MAX_AGE = {
     "telephony.outbound_call": timedelta(minutes=15),
     "security.red_team.risk_accept": timedelta(days=1),
     "security.red_team.release_clearance": timedelta(minutes=15),
+    "tool.invoke": timedelta(minutes=15),
 }
 
 

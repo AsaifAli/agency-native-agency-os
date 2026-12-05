@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.machine_identity import MachinePrincipal, get_machine_principal
-from app.tool_gateway import invoke_registered_tool
+from app.tool_gateway import invoke_registered_tool, prepare_tool_approval_binding
 from app.tool_registry import list_tools
 from app.workforce_models import WorkforceCapability, WorkforceMember
 
@@ -116,6 +116,22 @@ def list_machine_tools(
             )
         ]
     }
+
+
+@router.post("/v1/machine/tools/{tool_key}/approval-binding")
+def create_machine_tool_approval_binding(
+    tool_key: str,
+    body: ToolInvokeRequest,
+    db: Session = Depends(get_db),
+    principal: MachinePrincipal = Depends(get_machine_principal),
+):
+    if body.approval_id is not None:
+        from fastapi import HTTPException
+        raise HTTPException(422, "Approval ID is not accepted when preparing an approval binding")
+    return prepare_tool_approval_binding(
+        db, principal, session_id=body.session_id,
+        tool_key=tool_key, payload=body.input,
+    )
 
 
 @router.post("/v1/machine/tools/{tool_key}/invoke")

@@ -106,6 +106,106 @@ def _effective_session_tool_policy(
     return frozenset(scoped_tools), call_limit
 
 
+def _tool_request_hash(identity, session_id, spec, validated_input, idempotency_context=None):
+    canonical = json.dumps(
+        {
+            "identity_id": identity.id,
+            "session_id": session_id if idempotency_context is None else None,
+            "idempotency_context": idempotency_context or {},
+            "tool_key": spec.key,
+            "version": spec.version,
+            "input": validated_input,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def prepare_tool_approval_binding(
+    db: Session,
+    principal: MachinePrincipal,
+    *,
+    session_id: str,
+    tool_key: str,
+    payload: dict,
+) -> dict:
+    """Return the exact approval request envelope for a gated tool invocation."""
+    identity = principal.identity
+    spec = get_tool(tool_key)
+    if spec is None or not spec.requires_approval:
+        _deny(
+            db, org_id=identity.org_id, workspace_id=identity.workspace_id,
+            identity_id=identity.id, tool_key=tool_key,
+            reason_code="TOOL_APPROVAL_NOT_REQUIRED", status_code=409,
+            message="This registered tool does not require an approval binding.",
+        )
+    if "tools:invoke" not in identity.scopes or f"tool:{spec.key}" not in identity.scopes:
+        _deny(
+            db, org_id=identity.org_id, workspace_id=identity.workspace_id,
+            identity_id=identity.id, tool_key=spec.key,
+            reason_code="SESSION_TOOL_NOT_ALLOWED", status_code=403,
+            message="Tool invocation was denied by OS policy.",
+        )
+    session = (
+        db.query(AgentSession)
+        .filter_by(
+            id=session_id,
+            org_id=identity.org_id,
+            workspace_id=identity.workspace_id,
+            machine_identity_id=identity.id,
+        )
+        .first()
+    )
+    if session is None or session.data_class not in spec.allowed_data_classes:
+        _deny(
+            db, org_id=identity.org_id, workspace_id=identity.workspace_id,
+            identity_id=identity.id, tool_key=spec.key,
+            reason_code="SESSION_NOT_AUTHORIZED", status_code=403,
+            message="Tool invocation was denied by OS policy.",
+        )
+    try:
+        safe_input, input_report = protect_untrusted_payload(payload)
+        validated_input = validate_tool_input(spec, safe_input)
+        authorize_tool_session(
+            db, principal, session_id=session.id,
+            tool_key=spec.key, data_class=session.data_class,
+        )
+    except (DataProtectionBlocked, ValidationError, HTTPException) as exc:
+        status_code = exc.status_code if isinstance(exc, HTTPException) else 422
+        _deny(
+            db, org_id=identity.org_id, workspace_id=identity.workspace_id,
+            identity_id=identity.id, tool_key=spec.key,
+            reason_code="APPROVAL_BINDING_INPUT_REJECTED",
+            status_code=status_code,
+            message="Tool approval binding was denied by OS policy.",
+        )
+    request_hash = _tool_request_hash(identity, session.id, spec, validated_input)
+    resource_id, approval_payload = tool_invocation_approval_binding(
+        workspace_id=identity.workspace_id,
+        machine_identity_id=identity.id,
+        session_id=session.id,
+        tool_key=spec.key,
+        tool_version=spec.version,
+        request_hash=request_hash,
+    )
+    record_event(
+        db, identity.org_id, None, "tool.approval.binding.prepared",
+        "machine_identity", identity.id, identity.workspace_id,
+        {"tool_key": spec.key, "tool_version": spec.version, "request_hash": request_hash,
+         "input_redaction_counts": input_report.redaction_counts},
+    )
+    db.commit()
+    return {
+        "action_type": "tool.invoke",
+        "resource_id": resource_id,
+        "request_payload": approval_payload,
+        "request_hash": request_hash,
+    }
+
+
 def invoke_registered_tool(
     db: Session,
     principal: MachinePrincipal,
@@ -269,21 +369,9 @@ def invoke_registered_tool(
             status_code=403, message="Tool invocation was denied by OS policy.",
         )
 
-    canonical = json.dumps(
-        {
-            "identity_id": identity.id,
-            "session_id": session.id if idempotency_context is None else None,
-            "idempotency_context": idempotency_context or {},
-            "tool_key": spec.key,
-            "version": spec.version,
-            "input": validated_input,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        allow_nan=False,
+    request_hash = _tool_request_hash(
+        identity, session.id, spec, validated_input, idempotency_context
     )
-    request_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     existing = (
         db.query(ToolInvocation)
