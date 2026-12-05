@@ -61,7 +61,14 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
                 last_seen_at=now - timedelta(days=20), expires_at=now - timedelta(days=19),
                 ended_at=now - timedelta(days=10),
             )
-            db.add_all([old_session, recent_session])
+            held_session = AgentSession(
+                org_id=org.id, workspace_id=workspace.id, machine_identity_id=identity.id,
+                purpose="Legal hold protected session", data_class="synthetic",
+                status="closed", created_at=now - timedelta(days=100),
+                last_seen_at=now - timedelta(days=100), expires_at=now - timedelta(days=99),
+                ended_at=now - timedelta(days=91), legal_hold=True,
+            )
+            db.add_all([old_session, recent_session, held_session])
             db.flush()
             invocation = ToolInvocation(
                 org_id=org.id, workspace_id=workspace.id, machine_identity_id=identity.id,
@@ -79,10 +86,18 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
                 result={"lead_id": "lead-2"}, status="succeeded",
                 created_at=now - timedelta(days=20), finished_at=now - timedelta(days=10),
             )
-            db.add_all([invocation, recent_invocation])
+            held_invocation = ToolInvocation(
+                org_id=org.id, workspace_id=workspace.id, machine_identity_id=identity.id,
+                session_id=held_session.id, tool_key="revenue.lookup", tool_version="1",
+                idempotency_key="held-idempotency-key", request_hash="d" * 64,
+                request_payload={"held": "preserve"}, result={"held": True},
+                status="succeeded", created_at=now - timedelta(days=200),
+                finished_at=now - timedelta(days=181), legal_hold=True,
+            )
+            db.add_all([invocation, recent_invocation, held_invocation])
             db.flush()
-            old_session_id, recent_session_id = old_session.id, recent_session.id
-            invocation_id, recent_invocation_id = invocation.id, recent_invocation.id
+            old_session_id, recent_session_id, held_session_id = old_session.id, recent_session.id, held_session.id
+            invocation_id, recent_invocation_id, held_invocation_id = invocation.id, recent_invocation.id, held_invocation.id
 
             result = purge_due_retention_data(
                 db,
@@ -96,13 +111,17 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
 
             old_session = db.get(AgentSession, old_session_id)
             recent_session = db.get(AgentSession, recent_session_id)
+            held_session = db.get(AgentSession, held_session_id)
             assert old_session.purpose == "[retained metadata]"
             assert old_session.metadata_purged_at is not None
             assert recent_session.purpose == "Keep this recent description"
             assert recent_session.metadata_purged_at is None
+            assert held_session.purpose == "Legal hold protected session"
+            assert held_session.metadata_purged_at is None
 
             invocation = db.get(ToolInvocation, invocation_id)
             recent_invocation = db.get(ToolInvocation, recent_invocation_id)
+            held_invocation = db.get(ToolInvocation, held_invocation_id)
             assert invocation.request_payload == {}
             assert invocation.result is None
             assert invocation.payload_purged_at is not None
@@ -112,6 +131,9 @@ def test_retention_scrubs_old_session_metadata_and_tool_payloads_but_keeps_tombs
             assert recent_invocation.request_payload == {"query": "recent"}
             assert recent_invocation.result == {"lead_id": "lead-2"}
             assert recent_invocation.payload_purged_at is None
+            assert held_invocation.request_payload == {"held": "preserve"}
+            assert held_invocation.result == {"held": True}
+            assert held_invocation.payload_purged_at is None
 
             events = db.query(AuditEvent).filter(
                 AuditEvent.event_type.in_((
