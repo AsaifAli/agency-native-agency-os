@@ -94,3 +94,6 @@ The native backend CI validates migrations, PostgreSQL integration and automated
 ## Local provider simulation contracts — 2026-12-05
 
 The OS now includes explicit in-memory dummy adapters for outbound email and telephony, alongside the versioned private-object storage fake and mock agent runtime. The email and telephony simulators deduplicate by stable message/call identity and reject reuse of an idempotency key with a different payload. Their successful results mean simulated provider acceptance only; they never deliver email or place calls. The mock agent runtime supports deterministic success, transient/permanent failure, manual-review, pause and cancellation scenarios for worker lifecycle testing. These fakes are not selected by production provider factories and do not weaken approval, consent, tenant or data-class gates. Live adapter selection remains a separate configuration and validation task.
+
+
+The n8n event contract also has an in-process mock receiver for deterministic outbox/automation tests. It validates the same strict minimized envelope as the HTTP adapter, deduplicates by the stable idempotency key and stores no raw lead contact details or enquiry text.
