@@ -384,7 +384,7 @@ def create_client_runtime_authorization(
     require_approved_action(
         db, approval_id=approval_id, org_id=org_id,
         workspace_id=body.workspace_id, action_type="security.permission.change",
-        resource_id=f"client-runtime:{client.id}:{identity.id}",
+        resource_id=client_runtime_authorization_resource_id(\n            body.workspace_id, client.id, identity.id, operation="grant",\n        ),
         actor_user_id=principal.user.id, expected_request_payload=payload,
     )
     grant = ClientRuntimeAuthorization(
@@ -429,7 +429,7 @@ def revoke_client_runtime_authorization(
     require_approved_action(
         db, approval_id=approval_id, org_id=org_id, workspace_id=workspace_id,
         action_type="security.permission.change",
-        resource_id=f"client-runtime:{grant.client_id}:{grant.machine_identity_id}",
+        resource_id=client_runtime_authorization_resource_id(\n            workspace_id, grant.client_id, grant.machine_identity_id, operation="revoke",\n        ),
         actor_user_id=principal.user.id,
         expected_request_payload={"operation": "revoke_client_runtime", "authorization_id": grant.id,
                                   "reason": safe_reason},
