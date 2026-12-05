@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     red_team_evidence_s3_enabled: bool = False
     # In-process synthetic fixture only; never enables client-target execution.
     red_team_synthetic_runner_enabled: bool = False
+    # Creates workspace-scoped QA review tasks; off until QA/Chief of Staff agents are activated.
+    task_completion_watchdog_enabled: bool = False
     # Cooperative runner deadline; adapters must poll ScenarioContext checkpoints.
     red_team_attempt_timeout_seconds: int = Field(default=120, ge=5, le=900)
     red_team_evidence_s3_bucket: str = ""
