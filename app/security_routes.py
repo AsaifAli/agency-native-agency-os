@@ -185,17 +185,82 @@ def revoke_machine_identity(
         actor_user_id=principal.user.id,
         expected_request_payload={"operation": "revoke", "machine_identity_id": identity.id},
     )
+    now = datetime.now(timezone.utc)
     if identity.revoked_at is None:
-        now = datetime.now(timezone.utc)
         identity.revoked_at = now
-        db.query(AgentSession).filter_by(machine_identity_id=identity.id, status="active").update(
-            {"status": "cancelled", "ended_at": now}, synchronize_session=False
+
+    # Lock sessions before their child credentials. This matches the session
+    # lifecycle's identity -> session -> credential ordering and makes a
+    # repeated revoke repair credentials left behind by an interrupted attempt.
+    sessions = (
+        db.query(AgentSession)
+        .filter_by(
+            org_id=org_id, workspace_id=workspace_id,
+            machine_identity_id=identity.id,
         )
-        record_event(db, org_id, principal.user.id, "machine_identity.revoked",
-                     "machine_identity", identity.id, identity.workspace_id,
-                     {"active_sessions_cancelled": True})
-        db.commit()
-    return {"id": identity.id, "revoked": True}
+        .order_by(AgentSession.id.asc())
+        .with_for_update()
+        .all()
+    )
+    session_ids = [session.id for session in sessions]
+    cancelled_sessions = 0
+    for session in sessions:
+        if session.status == "active":
+            session.status = "cancelled"
+            session.ended_at = now
+            cancelled_sessions += 1
+
+    credentials = []
+    if session_ids:
+        credentials = (
+            db.query(MachineSessionCredential)
+            .filter(
+                MachineSessionCredential.org_id == org_id,
+                MachineSessionCredential.workspace_id == workspace_id,
+                MachineSessionCredential.machine_identity_id == identity.id,
+                MachineSessionCredential.session_id.in_(session_ids),
+                MachineSessionCredential.revoked_at.is_(None),
+            )
+            .order_by(MachineSessionCredential.id.asc())
+            .with_for_update()
+            .all()
+        )
+
+    revoked_credentials = 0
+    cleanup_queued = 0
+    cleanup_manual_review = 0
+    for credential in credentials:
+        credential.revoked_at = now
+        credential.revocation_reason = "machine_identity_revoked"
+        revoked_credentials += 1
+        if credential.provider_credential_status == "active":
+            if credential.provider_vault_id and credential.provider_credential_id:
+                credential.provider_credential_status = "delete_pending"
+                cleanup_queued += 1
+            else:
+                # Do not claim successful cleanup when the provider reference
+                # is incomplete; preserve a visible manual-review state.
+                credential.provider_credential_status = "failed"
+                cleanup_manual_review += 1
+
+    record_event(
+        db, org_id, principal.user.id, "machine_identity.revoked",
+        "machine_identity", identity.id, identity.workspace_id,
+        {
+            "active_sessions_cancelled": cancelled_sessions,
+            "session_credentials_revoked": revoked_credentials,
+            "provider_cleanup_queued": cleanup_queued,
+            "provider_cleanup_manual_review": cleanup_manual_review,
+        },
+    )
+    db.commit()
+    return {
+        "id": identity.id, "revoked": True,
+        "sessions_cancelled": cancelled_sessions,
+        "credentials_revoked": revoked_credentials,
+        "provider_cleanup_queued": cleanup_queued,
+        "provider_cleanup_manual_review": cleanup_manual_review,
+    }
 
 
 @router.post("/v1/machine/sessions", status_code=201)
