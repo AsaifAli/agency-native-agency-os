@@ -60,3 +60,24 @@ def test_watchdog_rejects_invalid_batch_limit_before_database_access(limit):
             workspace_id="workspace-1",
             limit=limit,
         )
+
+
+@pytest.mark.parametrize("lookback_hours", [0, -1, 169, True, 1.5, "24"])
+def test_watchdog_rejects_invalid_lookback_before_database_access(lookback_hours):
+    with pytest.raises(ValueError, match="lookback_hours"):
+        create_completion_review_tasks(
+            None,
+            org_id="org-1",
+            workspace_id="workspace-1",
+            lookback_hours=lookback_hours,
+        )
+
+
+def test_watchdog_requires_timezone_aware_clock_before_database_access():
+    with pytest.raises(ValueError, match="timezone-aware"):
+        create_completion_review_tasks(
+            None,
+            org_id="org-1",
+            workspace_id="workspace-1",
+            now=datetime(2026, 12, 5),
+        )
