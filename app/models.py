@@ -349,8 +349,8 @@ class Execution(Base):
             ondelete="RESTRICT", name="fk_execution_client_authorization_scope",
         ),
         CheckConstraint(
-            "(chairman_client_runtime_authorization_id IS NULL AND client_id IS NULL) OR "
-            "(chairman_client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')",
+            "(client_runtime_authorization_id IS NULL AND client_id IS NULL) OR "
+            "(client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')",
             name="ck_execution_client_authorization_binding",
         ),
         ForeignKeyConstraint(
