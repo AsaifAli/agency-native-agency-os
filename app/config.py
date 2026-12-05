@@ -263,6 +263,8 @@ class Settings(BaseSettings):
             if not self.n8n_webhook_key_id or len(self.n8n_webhook_key_id) > 64 or not self.n8n_webhook_key_id.replace("-", "").replace("_", "").isalnum():
                 raise ValueError("N8N_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
         if self.outreach_email_webhook_keyring_json:
+            if len(self.outreach_email_webhook_keyring_json) > 65536:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON exceeds 64 KiB")
             try:
                 keyring = json.loads(self.outreach_email_webhook_keyring_json)
             except (TypeError, ValueError) as exc:
@@ -276,9 +278,9 @@ class Settings(BaseSettings):
                     or not isinstance(entry, dict)
                     or set(entry) != {"secret", "org_id", "workspace_id", "provider"}
                     or not isinstance(entry.get("secret"), str)
-                    or len(entry["secret"]) < 32
-                    or not isinstance(entry.get("org_id"), str) or not entry["org_id"].strip()
-                    or not isinstance(entry.get("workspace_id"), str) or not entry["workspace_id"].strip()
+                    or not 32 <= len(entry["secret"]) <= 512
+                    or not isinstance(entry.get("org_id"), str) or not 1 <= len(entry["org_id"].strip()) <= 64
+                    or not isinstance(entry.get("workspace_id"), str) or not 1 <= len(entry["workspace_id"].strip()) <= 64
                     or re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", entry.get("provider") or "") is None
                 ):
                     raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON contains an invalid key entry")

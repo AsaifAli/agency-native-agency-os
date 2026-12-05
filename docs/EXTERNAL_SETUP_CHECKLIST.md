@@ -58,8 +58,8 @@
 
 **Code status:** Governed dispatch, reply/opt-out/bounce processing and campaign workflows are not yet implemented end to end.
 
-- [ ] Select an email provider and configure verified sending domain, SPF, DKIM and DMARC.
-- [ ] Create least-privilege API credentials and webhook signing secrets.
+- [ ] Select an email provider and configure verified sending domain, SPF, DKIM and DMARC. Inbound signed delivery/stop-event intake is code-supported but remains disabled until the key ring is configured and synthetic cross-workspace webhook tests pass. Outbound dispatch is still disabled pending its own durable send/recovery state machine and provider idempotency proof.
+- [ ] Create least-privilege API credentials and webhook signing secrets. For multiple client workspaces, provision a unique key ID/secret/provider/org/workspace binding per client in `OUTREACH_EMAIL_WEBHOOK_KEYRING_JSON`; never reuse one key across tenants. Keep the key ring in the secret manager, not source control.
 - [ ] Configure a calendar provider and dedicated booking calendar.
 - [ ] Configure social publishing integrations only after draft review and approval workflows are implemented.
 - [ ] Keep outbound sending and publishing disabled until sender authorization, suppression, reply/opt-out/bounce stop logic, idempotency and audit are tested.

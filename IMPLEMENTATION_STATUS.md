@@ -2,7 +2,7 @@
 
 ## Revenue Engine reference integration checkpoint — 2026-12-05
 
-**Latest code checkpoint:** `4dd8dc116d9882d9b20c47640ffea057ee5544e1` (`main` at this checkpoint). This is a code-change checkpoint, **not a test or release baseline**.
+**Latest code checkpoint:** `22bd89ab1dab521ea343089572c41061a1bb3130` (`main` at this checkpoint). This is a code-change checkpoint, **not a test or release baseline**.
 
 The Sellbird repository was reviewed at `6b118c61ce5a855268708a26264b0288fe2ee258`. Its current release is AGPL-3.0-only per its NOTICE; no upstream source, prompts, assets, scripts or skills were copied. The repository is recorded as a reference in `skills/catalog.json`.
 

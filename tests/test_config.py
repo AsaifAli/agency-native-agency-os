@@ -177,3 +177,42 @@ def test_red_team_attempt_timeout_has_bounded_default_and_rejects_unbounded_valu
         Settings(_env_file=None, red_team_attempt_timeout_seconds=901)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, red_team_attempt_timeout_seconds=4)
+
+
+def test_outreach_webhook_keyring_accepts_multiple_fixed_workspace_bindings():
+    import json
+    keyring = {
+        "client-a": {
+            "secret": "a" * 40, "org_id": "org-a",
+            "workspace_id": "workspace-a", "provider": "mail_a",
+        },
+        "client-b": {
+            "secret": "b" * 40, "org_id": "org-b",
+            "workspace_id": "workspace-b", "provider": "mail_b",
+        },
+    }
+    settings = Settings(
+        _env_file=None,
+        outreach_email_webhooks_enabled=True,
+        outreach_email_webhook_keyring_json=json.dumps(keyring),
+    )
+    assert settings.outreach_email_webhook_keyring_json
+
+
+def test_outreach_webhook_keyring_rejects_invalid_or_oversized_entries():
+    import json
+    with pytest.raises(ValidationError, match="invalid key entry"):
+        Settings(
+            _env_file=None,
+            outreach_email_webhook_keyring_json=json.dumps({
+                "client-a": {
+                    "secret": "short", "org_id": "org-a",
+                    "workspace_id": "workspace-a", "provider": "mail_a",
+                }
+            }),
+        )
+    with pytest.raises(ValidationError, match="64 KiB"):
+        Settings(
+            _env_file=None,
+            outreach_email_webhook_keyring_json=" " * 65537,
+        )
