@@ -216,6 +216,10 @@ class DataDeletionRequest(Base):
         CheckConstraint("target_kind IN ('agent_session_metadata','tool_invocation_payload')", name="ck_deletion_request_target_kind"),
         CheckConstraint("status IN ('queued','running','completed','manual_review')", name="ck_deletion_request_status"),
         CheckConstraint(
+            "receipt_sha256 IS NULL OR length(receipt_sha256) = 64",
+            name="ck_deletion_receipt_sha256",
+        ),
+        CheckConstraint(
             "status != 'completed' OR (receipt_ref IS NOT NULL AND receipt_sha256 IS NOT NULL AND completed_at IS NOT NULL)",
             name="ck_deletion_request_completed_receipt",
         ),

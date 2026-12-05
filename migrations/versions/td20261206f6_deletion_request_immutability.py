@@ -1,5 +1,8 @@
 """Fence deletion request identity, approvals and terminal receipts."""
 from alembic import op
+import hashlib
+import json
+import sqlalchemy as sa
 
 revision = "td20261206f6"
 down_revision = "td20261206e5"
@@ -8,6 +11,48 @@ depends_on = None
 
 
 def upgrade():
+    bind = op.get_bind()
+    # Earlier releases recorded successful local erasures without a digest.
+    # Backfill a clearly labelled legacy receipt over evidence still available.
+    legacy_rows = bind.execute(sa.text("""
+        SELECT id, org_id, workspace_id, target_kind, target_id, approval_id,
+               requested_by, policy_version, reason, receipt_ref, completed_at,
+               requested_at
+          FROM data_deletion_requests
+         WHERE status = 'completed' AND receipt_sha256 IS NULL
+    """)).mappings().all()
+    for row in legacy_rows:
+        completed_at = row["completed_at"] or row["requested_at"]
+        receipt_ref = row["receipt_ref"] or (
+            f"db:legacy:{row['target_kind']}:{row['target_id']}"
+        )
+        evidence = {
+            "request_id": row["id"], "org_id": row["org_id"],
+            "workspace_id": row["workspace_id"], "target_kind": row["target_kind"],
+            "target_id": row["target_id"], "approval_id": row["approval_id"],
+            "requested_by": row["requested_by"],
+            "reason_sha256": hashlib.sha256(row["reason"].encode("utf-8")).hexdigest(),
+            "policy_version": row["policy_version"], "receipt_ref": receipt_ref,
+            "effect": "legacy_completion_backfill",
+            "completed_at": completed_at.isoformat(),
+        }
+        canonical = json.dumps(
+            evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+        bind.execute(
+            sa.text("""
+                UPDATE data_deletion_requests
+                   SET receipt_ref = :receipt_ref,
+                       completed_at = :completed_at,
+                       receipt_sha256 = :receipt_sha256
+                 WHERE id = :request_id
+            """),
+            {
+                "receipt_ref": receipt_ref, "completed_at": completed_at,
+                "receipt_sha256": hashlib.sha256(canonical).hexdigest(),
+                "request_id": row["id"],
+            },
+        )
     op.create_check_constraint(
         "ck_deletion_request_completed_receipt",
         "data_deletion_requests",
