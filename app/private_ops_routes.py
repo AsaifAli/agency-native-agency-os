@@ -4,6 +4,7 @@ import hashlib
 import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.auth import Principal, get_principal, has_founder_authority, require_membership, require_workspace_access_from_context
 from app.db import get_db
@@ -343,18 +344,25 @@ def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
     """Read-only source-backed founder snapshot; it never executes the suggested actions."""
     _access(db, org_id, workspace_id, p)
     today = datetime.now(timezone.utc)
-    overdue_rows = db.query(InvoiceRecord).filter(
+    overdue_filter = (
         InvoiceRecord.org_id == org_id,
         InvoiceRecord.workspace_id == workspace_id,
         InvoiceRecord.status.in_(["issued", "partially_paid"]),
         InvoiceRecord.due_date < today,
         InvoiceRecord.paid_minor < InvoiceRecord.amount_minor,
-    ).order_by(InvoiceRecord.due_date.asc()).limit(25).all()
+    )
+    overdue_count = db.query(InvoiceRecord.id).filter(*overdue_filter).count()
+    currency_totals = db.query(
+        InvoiceRecord.currency,
+        func.sum(InvoiceRecord.amount_minor - InvoiceRecord.paid_minor),
+    ).filter(*overdue_filter).group_by(InvoiceRecord.currency).all()
+    overdue_by_currency = {currency: int(total or 0) for currency, total in currency_totals}
+    overdue_rows = db.query(InvoiceRecord).filter(*overdue_filter).order_by(
+        InvoiceRecord.due_date.asc()
+    ).limit(25).all()
     overdue_actions = []
-    overdue_by_currency: dict[str, int] = {}
     for invoice in overdue_rows:
         outstanding = max(0, invoice.amount_minor - invoice.paid_minor)
-        overdue_by_currency[invoice.currency] = overdue_by_currency.get(invoice.currency, 0) + outstanding
         due = invoice.due_date
         if due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
@@ -369,9 +377,13 @@ def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
             "days_overdue": max(1, (today - due).days),
         })
 
-    pending_proposal_rows = db.query(Proposal).filter_by(
-        org_id=org_id, workspace_id=workspace_id, status="pending_approval"
-    ).order_by(Proposal.created_at.asc()).limit(20).all()
+    pending_proposal_filter = {
+        "org_id": org_id, "workspace_id": workspace_id, "status": "pending_approval"
+    }
+    pending_proposal_count = db.query(Proposal.id).filter_by(**pending_proposal_filter).count()
+    pending_proposal_rows = db.query(Proposal).filter_by(**pending_proposal_filter).order_by(
+        Proposal.created_at.asc()
+    ).limit(20).all()
     proposal_actions = [{
         "type": "proposal", "resource_id": item.id,
         "label": item.title, "priority": "normal",
@@ -379,20 +391,28 @@ def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
         "created_at": item.created_at.isoformat(),
     } for item in pending_proposal_rows]
 
-    approval_rows = db.query(Approval).filter_by(
-        org_id=org_id, workspace_id=workspace_id, status="pending"
-    ).order_by(Approval.created_at.asc()).limit(20).all()
+    pending_approval_filter = {
+        "org_id": org_id, "workspace_id": workspace_id, "status": "pending"
+    }
+    pending_approval_count = db.query(Approval.id).filter_by(**pending_approval_filter).count()
+    approval_rows = db.query(Approval).filter_by(**pending_approval_filter).order_by(
+        Approval.created_at.asc()
+    ).limit(20).all()
     approval_actions = [{
         "type": "approval", "resource_id": item.id,
         "label": item.action_type, "priority": "normal",
         "created_at": item.created_at.isoformat(),
     } for item in approval_rows]
 
-    overdue_projects = db.query(Project).filter(
+    overdue_project_filter = (
         Project.org_id == org_id, Project.workspace_id == workspace_id,
         Project.status.in_(["active", "in_progress"]),
         Project.due_date.is_not(None), Project.due_date < today,
-    ).order_by(Project.due_date.asc()).limit(20).all()
+    )
+    overdue_project_count = db.query(Project.id).filter(*overdue_project_filter).count()
+    overdue_projects = db.query(Project).filter(*overdue_project_filter).order_by(
+        Project.due_date.asc()
+    ).limit(20).all()
     project_actions = [{
         "type": "project", "resource_id": item.id,
         "label": item.name, "priority": "high",
@@ -400,17 +420,27 @@ def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
     } for item in overdue_projects]
 
     stale_cutoff = today - timedelta(days=7)
-    stale_leads = db.query(Lead).filter(
+    stale_lead_filter = (
         Lead.org_id == org_id, Lead.workspace_id == workspace_id,
         Lead.stage == "new", Lead.created_at <= stale_cutoff,
-    ).order_by(Lead.created_at.asc()).limit(20).all()
+    )
+    stale_lead_count = db.query(Lead.id).filter(*stale_lead_filter).count()
+    stale_leads = db.query(Lead).filter(*stale_lead_filter).order_by(
+        Lead.created_at.asc()
+    ).limit(20).all()
     lead_actions = [{
         "type": "lead", "resource_id": item.id,
         "label": item.company_name, "priority": "normal",
         "created_at": item.created_at.isoformat(),
     } for item in stale_leads]
 
-    action_items = (overdue_actions + project_actions + proposal_actions + approval_actions + lead_actions)[:50]
+    active_project_count = db.query(Project.id).filter(
+        Project.org_id == org_id, Project.workspace_id == workspace_id,
+        Project.status.in_(["active", "in_progress"]),
+    ).count()
+    action_items = (
+        overdue_actions + project_actions + proposal_actions + approval_actions + lead_actions
+    )[:50]
     signals = {
         "new_leads": db.query(Lead).filter_by(
             org_id=org_id, workspace_id=workspace_id, stage="new"
@@ -419,15 +449,12 @@ def founder_brief(org_id: str, workspace_id: str = Query(min_length=1),
             Opportunity.org_id == org_id, Opportunity.workspace_id == workspace_id,
             Opportunity.stage.notin_(["won", "lost"]),
         ).count(),
-        "proposals_pending": len(pending_proposal_rows),
-        "overdue_invoices": len(overdue_rows),
-        "active_projects": db.query(Project).filter(
-            Project.org_id == org_id, Project.workspace_id == workspace_id,
-            Project.status.in_(["active", "in_progress"]),
-        ).count(),
-        "overdue_projects": len(overdue_projects),
-        "stale_new_leads": len(stale_leads),
-        "pending_approvals": len(approval_rows),
+        "proposals_pending": pending_proposal_count,
+        "overdue_invoices": overdue_count,
+        "active_projects": active_project_count,
+        "overdue_projects": overdue_project_count,
+        "stale_new_leads": stale_lead_count,
+        "pending_approvals": pending_approval_count,
     }
     return {
         "generated_at": today,

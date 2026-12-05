@@ -404,7 +404,9 @@ def test_managed_agent_business_draft_save_persists_only_a_founder_reviewable_dr
         "content": {
             "summary": "A prospect asked about a document automation workflow.",
             "suggested_reply": "Thank you for contacting us. We can arrange a discovery call.",
+            "recommended_next_step": "Arrange a discovery call after founder review.",
             "open_questions": ["Which document systems are in scope?"],
+            "source_citations": [c.lead_id],
         },
     })
     db = c.session_factory()

@@ -50,7 +50,7 @@ No skill or prompt grants permission. Tool discovery does not authorize invocati
 
 ## Idempotency and audit
 
-The save operation runs inside the existing Tool Gateway transaction. The provider event ID is namespaced with the OS execution ID and becomes the stable ToolInvocation idempotency key. Retries replay the persisted result rather than creating a second draft. The draft stores source references and sanitized content; the audit event stores only kind, source count, machine identity and agent identity, not the draft body.
+The save operation runs inside the existing Tool Gateway transaction. The provider event ID is namespaced with the OS execution ID and becomes the stable ToolInvocation idempotency key. Retries replay the persisted result rather than creating a second draft. Draft schemas require workflow-specific fields and exact source citations; receivables ledger facts must match the current invoice row. Client-linked knowledge cannot be attached to a clientless or different-client source. The draft stores source references and sanitized content; the audit event stores only kind, source count, machine identity and agent identity, not the draft body.
 
 ## Founder daily brief
 

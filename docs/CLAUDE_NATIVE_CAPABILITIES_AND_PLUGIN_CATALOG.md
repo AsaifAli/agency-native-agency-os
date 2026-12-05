@@ -86,6 +86,10 @@ Custom OS skills remain version-pinned to a reviewed catalog digest. The MCP Ski
 
 Do not treat a coordinator, roster entry, Markdown profile or provider thread as an OS workforce identity or child execution. The OS must persist the task/delegation graph and enforce authorization. The current read-only provider delegation pilot is not permission to let subagents perform side effects.
 
+### Private business workflow tool integration
+
+The OS Tool Gateway now exposes two first-party Managed Agents custom tools: business.workflow.context.read and business.workflow.draft.save. They support front-desk lead response, meeting-to-proposal preparation and receivables follow-up. The tools are commercial-data-only, require founder-provisioned machine scopes and explicit workforce capability grants, and create only founder-reviewable drafts. They do not send messages, approve proposals, set pricing, issue invoices or reconcile payments. See docs/PRIVATE_BUSINESS_WORKFLOWS.md for the tool contract and operator activation gates. This is code integration only; no live Anthropic account, Managed Agent or production provider smoke test is claimed.
+
 ## 4. Additional native capabilities: adoption decisions
 
 | Anthropic capability | Decision | Reason / gate |

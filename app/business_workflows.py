@@ -75,6 +75,28 @@ class BusinessDraftSaveInput(BaseModel):
         _validate_source_set(self.kind, self.source_refs)
         if any(not isinstance(key, str) or not key.strip() or len(key) > 80 for key in self.content):
             raise ValueError("Draft content keys must be non-empty strings up to 80 characters")
+        required = {
+            "front_desk": {"summary", "suggested_reply", "recommended_next_step", "open_questions", "source_citations"},
+            "meeting_proposal": {"problem_statement", "scope_summary", "deliverables", "assumptions", "exclusions", "dependencies", "acceptance_measures", "open_questions", "source_citations"},
+            "receivable_followup": {"message_draft", "ledger_facts", "open_questions", "source_citations"},
+        }[self.kind]
+        missing = required - set(self.content)
+        if missing:
+            raise ValueError("Draft content is missing required fields: " + ", ".join(sorted(missing)))
+        for field in ("open_questions", "deliverables", "assumptions", "exclusions", "dependencies", "acceptance_measures", "source_citations"):
+            if field in self.content and (
+                not isinstance(self.content[field], list)
+                or any(not isinstance(value, str) or not value.strip() for value in self.content[field])
+            ):
+                raise ValueError(f"{field} must be a list of non-empty strings")
+        if not self.content["source_citations"]:
+            raise ValueError("At least one source citation is required")
+        if self.kind == "meeting_proposal" and {
+            "amount_minor", "price", "pricing", "quoted_amount", "rate", "currency"
+        }.intersection(key.casefold() for key in self.content):
+            raise ValueError("Proposal drafts cannot set or imply binding pricing")
+        if self.kind == "receivable_followup" and not isinstance(self.content["ledger_facts"], dict):
+            raise ValueError("ledger_facts must be an object")
         return self
 
 
@@ -129,7 +151,7 @@ def verify_business_sources(
     if kind not in {"front_desk", "meeting_proposal", "receivable_followup"}:
         raise HTTPException(422, "Unsupported business workflow")
     resolved: list[tuple[dict, Any]] = []
-    client_ids: set[str] = set()
+    source_client_ids: set[str] = set()
     knowledge_items: list[KnowledgeItem] = []
     for raw in refs:
         ref = raw.model_dump() if isinstance(raw, BusinessSourceRef) else raw
@@ -148,8 +170,6 @@ def verify_business_sources(
             if row is None or row.classification not in {"public", "internal"} or not _active_knowledge(row, _now()):
                 raise HTTPException(404, "Approved knowledge source was not found in this workspace")
             knowledge_items.append(row)
-            if row.client_id:
-                client_ids.add(row.client_id)
             resolved.append((ref, row))
             continue
         model = _SOURCE_MODELS[ref["type"]]
@@ -167,7 +187,10 @@ def verify_business_sources(
                 raise HTTPException(404, "Proposal opportunity was not found in this workspace")
             client_id = opportunity.client_id
         if client_id:
-            client_ids.add(client_id)
+            source_client_ids.add(client_id)
+        if ref["type"] == "invoice" and kind == "receivable_followup":
+            if row.status not in {"issued", "partially_paid"} or row.amount_minor <= row.paid_minor:
+                raise HTTPException(409, "Receivables follow-up requires an issued invoice with an outstanding balance")
         resolved.append((ref, row))
 
     required = {
@@ -177,10 +200,13 @@ def verify_business_sources(
     }[kind]
     if not any(ref["type"] in required for ref, _ in resolved):
         raise HTTPException(422, f"{kind} workflow is missing its required source record")
-    if len(client_ids) > 1:
+    if len(source_client_ids) > 1:
         raise HTTPException(409, "Business workflow sources must belong to the same client")
-    client_id = next(iter(client_ids), None)
+    client_id = next(iter(source_client_ids), None)
     for item in knowledge_items:
+        # Client-linked knowledge may only accompany a business source already
+        # linked to that exact client. A clientless lead/project cannot be used
+        # to smuggle another client's knowledge into a model context.
         if item.client_id is not None and item.client_id != client_id:
             raise HTTPException(404, "Client-specific knowledge is outside the source record scope")
     return resolved, client_id
@@ -401,11 +427,60 @@ def build_business_context(db: Session, payload: dict, identity) -> dict[str, An
 
 def save_business_draft(db: Session, payload: dict, identity) -> dict[str, str]:
     """Persist a draft through the OS gateway; ToolInvocation deduplicates retries."""
-    resolved, _client_id = verify_business_sources(
+    resolved, client_id = verify_business_sources(
         db, identity.org_id, identity.workspace_id, payload["kind"], payload["source_refs"]
     )
     if not getattr(identity, "created_by_user_id", None):
         raise HTTPException(403, "Machine identity has no accountable creator")
+    content = payload["content"]
+    required_source_types = {
+        "front_desk": {"lead"},
+        "meeting_proposal": {"opportunity", "project"},
+        "receivable_followup": {"invoice"},
+    }[payload["kind"]]
+    required_source_ids = {
+        ref["id"] for ref, _ in resolved if ref["type"] in required_source_types
+    }
+    citations = content.get("source_citations", [])
+    if not isinstance(citations, list) or not required_source_ids.intersection(citations):
+        raise HTTPException(422, "Draft must cite at least one required source record ID")
+    allowed_citations = {ref["id"] for ref, _ in resolved}
+    now = _now()
+    knowledge_query = db.query(KnowledgeItem).filter(
+        KnowledgeItem.org_id == identity.org_id,
+        KnowledgeItem.workspace_id == identity.workspace_id,
+        KnowledgeItem.status == "approved",
+        KnowledgeItem.classification.in_(("public", "internal")),
+        KnowledgeItem.effective_from <= now,
+        or_(KnowledgeItem.effective_until.is_(None), KnowledgeItem.effective_until >= now),
+        or_(KnowledgeItem.retention_until.is_(None), KnowledgeItem.retention_until >= now),
+    )
+    if client_id:
+        knowledge_query = knowledge_query.filter(or_(
+            KnowledgeItem.client_id.is_(None), KnowledgeItem.client_id == client_id
+        ))
+    else:
+        knowledge_query = knowledge_query.filter(KnowledgeItem.client_id.is_(None))
+    for item in knowledge_query.limit(500).all():
+        allowed_citations.add(item.id)
+        allowed_citations.add(item.key)
+    if any(not isinstance(value, str) or value not in allowed_citations for value in citations):
+        raise HTTPException(422, "Draft contains a citation that is not an approved in-scope source")
+    if payload["kind"] == "receivable_followup":
+        invoice = next((row for ref, row in resolved if ref["type"] == "invoice"), None)
+        facts = content.get("ledger_facts")
+        expected = {
+            "invoice_id": invoice.id,
+            "invoice_number": invoice.invoice_number,
+            "amount_minor": invoice.amount_minor,
+            "paid_minor": invoice.paid_minor,
+            "outstanding_minor": invoice.amount_minor - invoice.paid_minor,
+            "currency": invoice.currency,
+            "due_date": _iso(invoice.due_date),
+            "status": invoice.status,
+        }
+        if not isinstance(facts, dict) or any(facts.get(key) != value for key, value in expected.items()):
+            raise HTTPException(422, "Receivables draft ledger_facts must exactly match the current invoice record")
     try:
         safe_content, _ = protect_untrusted_payload(payload["content"])
     except DataProtectionBlocked as exc:
