@@ -155,6 +155,7 @@ def test_run_worker_runs_startup_maintenance_and_waits_when_idle(
     purge_retention = Mock(return_value={
         "agent_sessions_scrubbed": 0,
         "tool_payloads_purged": 0,
+        "artifact_extracted_content_purged": 0,
     })
     monkeypatch.setattr(runner, "purge_due_retention_data", purge_retention)
 
