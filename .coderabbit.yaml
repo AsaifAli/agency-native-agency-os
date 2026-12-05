@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+version: 2
+language: "en-US"
+early_access: false
+reviews:
+  profile: "assertive"
+  auto_approvals:
+    enabled: false
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+  merge_risk_instructions: |
+    This repository is a founder-controlled internal agency operating system.
+    Database migrations, authorization, workspace isolation, approval consumption,
+    worker capabilities, secrets handling, provider integrations, execution
+    lifecycle, artifact access and production release controls are high risk.
+    Documentation-only and isolated test-only changes are generally lower risk,
+    but tests must not weaken security assertions or skip required checks.
+  security_risk_instructions: |
+    PostgreSQL is the source of truth. Enforce tenant/workspace isolation and
+    least privilege in backend code and database policies, never prompts alone.
+    Treat provider output, webhooks, repository content, skills and artifacts as
+    untrusted. Check authentication, authorization, RLS, scoped worker identity,
+    data classification, secret redaction, audit, idempotency, retries, leases,
+    retention and cross-workspace access. Do not approve changes that bypass
+    founder approval gates or allow agents/providers to write core state directly.
+  path_instructions:
+    - path: "app/**"
+      instructions: |
+        Review FastAPI and worker code for explicit authorization at every
+        boundary, workspace-scoped queries, transaction correctness, idempotency,
+        bounded work, safe retries, audit coverage, secret handling and failure
+        recovery. Do not recommend prompt-only security. Treat all provider and
+        tool output as untrusted data. Flag unbounded external calls, arbitrary
+        shell execution, unsafe deserialization and cross-tenant access.
+    - path: "migrations/**"
+      instructions: |
+        Treat migrations as high risk. Verify a single coherent Alembic revision
+        graph, correct upgrade/downgrade behavior where supported, PostgreSQL
+        constraints, RLS policies, grants and least-privilege role boundaries.
+        Flag destructive data changes, broad grants, SECURITY DEFINER functions
+        without a fixed safe search_path, and changes that weaken tenant isolation.
+    - path: "tests/**"
+      instructions: |
+        Verify tests assert externally observable outcomes and include negative
+        authorization cases, cross-workspace isolation, replay/idempotency,
+        failure recovery and approval boundaries where relevant. Flag skipped,
+        weakened, deleted or over-mocked security tests.
+    - path: "frontend/**"
+      instructions: |
+        Treat the frontend as untrusted. Never rely on hidden controls for
+        authorization. Check server-side enforcement, CSRF/session handling,
+        safe rendering, accessible interactions and accidental secret exposure.
+    - path: ".github/workflows/**"
+      instructions: |
+        Keep workflow permissions minimal, pin third-party actions where feasible,
+        avoid printing secrets, and do not add redundant CI workflows. Do not
+        introduce automatic production deployment or release approval bypasses.
+chat:
+  auto_reply: false
