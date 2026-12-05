@@ -974,8 +974,8 @@ class CouncilParticipant(Base):
              "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"],
             ondelete="RESTRICT", name="fk_council_participant_authorization_scope"),
         CheckConstraint(
-            "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "
-            "(client_id IS NOT NULL AND chairman_client_runtime_authorization_id IS NOT NULL)",
+            "(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "
+            "(client_id IS NOT NULL AND client_runtime_authorization_id IS NOT NULL)",
             name="ck_council_participant_client_authorization_pair",
         ),
         ForeignKeyConstraint(["org_id", "workspace_id", "agent_id", "agent_version_id"],
