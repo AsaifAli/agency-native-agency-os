@@ -2383,12 +2383,22 @@ def test_commercial_session_is_bound_to_founder_grant_and_rechecks_revocation(se
         )
         db.add_all([client, agent, member, identity])
         db.flush()
+        grant_expires_at = now + timedelta(hours=1)
+        grant_payload = {
+            "operation": "grant_client_runtime", "client_id": client.id,
+            "machine_identity_id": identity.id, "runtime": "claude_managed_agents",
+            "data_class": "commercial", "purpose": "Approved client workflow",
+            "evidence_reference": "contract:approved-scope",
+            "expires_at": grant_expires_at.isoformat(),
+        }
         approval = Approval(
             org_id=security_client.org_id, workspace_id=security_client.workspace_id,
             action_type="security.permission.change",
-            resource_id=f"client-runtime:{client.id}:{identity.id}",
+            resource_id=client_runtime_authorization_resource_id(
+                security_client.workspace_id, client.id, identity.id, operation="grant",
+            ),
             idempotency_key=f"commercial-grant-{uuid.uuid4().hex}",
-            request_payload={"operation": "grant_client_runtime"},
+            request_payload=grant_payload,
             status=ApprovalStatus.approved, requested_by=security_client.founder.id,
             decided_by=security_client.founder.id,
         )
@@ -2400,7 +2410,7 @@ def test_commercial_session_is_bound_to_founder_grant_and_rechecks_revocation(se
             runtime="claude_managed_agents", data_class="commercial",
             purpose="Approved client workflow", evidence_reference="contract:approved-scope",
             approval_id=approval.id, granted_by_user_id=security_client.founder.id,
-            granted_at=now, expires_at=now + timedelta(hours=1),
+            granted_at=now, expires_at=grant_expires_at,
         )
         db.add(grant)
         db.commit()
@@ -2450,3 +2460,124 @@ def test_client_runtime_approval_resource_is_opaque_stable_and_operation_bound()
         workspace_id, client_id, identity_id, operation="grant"
     )
     assert grant != revoke
+
+
+
+def test_founder_approved_client_runtime_grant_and_revoke_routes(security_client):
+    from app.domain_models import Client
+    from app.machine_identity import issue_machine_credential
+    from app.models import Agent, AuditEvent, DataClass
+    from app.security_models import ClientRuntimeAuthorization
+
+    now = datetime.now(timezone.utc)
+    secret, digest, prefix = issue_machine_credential()
+    db = security_client.factory()
+    try:
+        client_record = Client(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Route Scoped Client", created_by=security_client.founder.id,
+        )
+        agent = Agent(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Route Claude Agent", department="Solutions",
+            instructions="Client-scoped test agent", runtime="claude_managed_agents",
+            data_class=DataClass.commercial, enabled=True,
+        )
+        db.add_all([client_record, agent])
+        db.flush()
+        identity = MachineIdentity(
+            org_id=security_client.org_id, workspace_id=security_client.workspace_id,
+            name="Route Client Identity", subject_type="agent", subject_id=agent.id,
+            token_hash=digest, token_prefix=prefix,
+            scopes=["sessions:create", "tools:invoke", "tool:business.workflow.context.read"],
+            allowed_data_classes=["public", "synthetic"],
+            expires_at=now + timedelta(days=2),
+            created_by_user_id=security_client.founder.id,
+        )
+        db.add(identity)
+        db.commit()
+        client_id, identity_id = client_record.id, identity.id
+    finally:
+        db.close()
+
+    expires_at = now + timedelta(hours=12)
+    purpose = "Approved client workflow"
+    evidence_reference = "contract:route-scope-001"
+    grant_payload = {
+        "operation": "grant_client_runtime",
+        "client_id": client_id,
+        "machine_identity_id": identity_id,
+        "runtime": "claude_managed_agents",
+        "data_class": "commercial",
+        "purpose": purpose,
+        "evidence_reference": evidence_reference,
+        "expires_at": expires_at.isoformat(),
+    }
+    grant_approval = _approved_security_change(
+        security_client,
+        client_runtime_authorization_resource_id(
+            security_client.workspace_id, client_id, identity_id, operation="grant",
+        ),
+        grant_payload,
+    )
+    response = security_client.post(
+        f"/v1/orgs/{security_client.org_id}/client-runtime-authorizations",
+        params={"approval_id": grant_approval},
+        json={
+            "workspace_id": security_client.workspace_id,
+            "client_id": client_id,
+            "machine_identity_id": identity_id,
+            "purpose": purpose,
+            "evidence_reference": evidence_reference,
+            "expires_at": expires_at.isoformat(),
+        },
+    )
+    assert response.status_code == 201, response.text
+    grant_id = response.json()["id"]
+    assert response.json()["client_id"] == client_id
+    assert response.json()["machine_identity_id"] == identity_id
+
+    reason = "Client scope ended"
+    revoke_payload = {
+        "operation": "revoke_client_runtime",
+        "authorization_id": grant_id,
+        "reason": reason,
+    }
+    revoke_approval = _approved_security_change(
+        security_client,
+        client_runtime_authorization_resource_id(
+            security_client.workspace_id, client_id, identity_id, operation="revoke",
+        ),
+        revoke_payload,
+    )
+    revoked = security_client.post(
+        f"/v1/orgs/{security_client.org_id}/client-runtime-authorizations/{grant_id}/revoke",
+        params={"approval_id": revoke_approval, "reason": reason},
+    )
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked"] is True
+
+    db = security_client.factory()
+    try:
+        grant = db.query(ClientRuntimeAuthorization).filter_by(
+            id=grant_id, org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+        ).one()
+        assert grant.revoked_at is not None
+        assert grant.revoked_by_user_id == security_client.founder.id
+        approvals = db.query(Approval).filter(
+            Approval.id.in_([grant_approval, revoke_approval])
+        ).all()
+        assert len(approvals) == 2
+        assert all(item.consumed_at is not None for item in approvals)
+        assert all(item.consumed_by == security_client.founder.id for item in approvals)
+        events = db.query(AuditEvent.event_type).filter(
+            AuditEvent.resource_type == "client_runtime_authorization",
+            AuditEvent.resource_id == grant_id,
+        ).all()
+        assert {row[0] for row in events} == {
+            "client_runtime_authorization.granted",
+            "client_runtime_authorization.revoked",
+        }
+    finally:
+        db.close()
