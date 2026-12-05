@@ -7,6 +7,13 @@ import pytest
 from app.worker import runner
 
 
+@pytest.fixture(autouse=True)
+def stub_deletion_maintenance(monkeypatch):
+    # Worker orchestration tests use intentionally minimal FakeSession objects;
+    # deletion queue behavior has its own database/service tests.
+    monkeypatch.setattr(runner, "_run_deletion_maintenance", Mock(return_value=0))
+
+
 class FakeSession:
     def __init__(self):
         self.committed = False

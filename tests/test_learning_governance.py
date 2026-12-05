@@ -20,5 +20,6 @@ def test_council_budget_contract_has_bounded_default():
     from app.council_routes import CouncilStart
     field = CouncilStart.model_fields["provider_budget_limit_minor"]
     assert field.default == 1500
-    assert field.metadata[0].ge == 1
-    assert field.metadata[0].le == 1000000
+    constraints = {type(item).__name__: item for item in field.metadata}
+    assert constraints["Ge"].ge == 1
+    assert constraints["Le"].le == 1000000
