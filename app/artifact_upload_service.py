@@ -15,11 +15,22 @@ from app.models import Artifact
 
 logger = logging.getLogger(__name__)
 _REQUEST_KEY = re.compile(r"^[A-Za-z0-9._:-]{8,120}$")
-_CLASSIFICATIONS = {"synthetic", "public", "commercial", "confidential", "regulated"}
+_UPLOAD_CLASSIFICATION = "synthetic"
 
 
 class ArtifactUploadConflict(ValueError):
     """An idempotency key was reused for different upload content or metadata."""
+
+
+def resolve_artifact_upload_classification(*, app_env: str) -> str:
+    """Assign synthetic classification only in isolated development/test environments.
+
+    Staging and production remain fail-closed until a trusted workspace/client
+    classification policy is implemented. The browser never selects this value.
+    """
+    if not isinstance(app_env, str) or app_env.strip().lower() not in {"development", "test"}:
+        raise ArtifactUploadConflict("artifact upload requires a trusted classification policy")
+    return _UPLOAD_CLASSIFICATION
 
 
 def _same_upload(artifact, *, upload, actor_user_id: str, classification: str) -> bool:
@@ -52,8 +63,8 @@ def persist_uploaded_artifact(
     """
     if not isinstance(request_key, str) or _REQUEST_KEY.fullmatch(request_key) is None:
         raise ArtifactUploadConflict("Idempotency-Key must contain 8-120 safe characters")
-    if classification not in _CLASSIFICATIONS:
-        raise ArtifactUploadConflict("artifact classification is invalid")
+    if classification != _UPLOAD_CLASSIFICATION:
+        raise ArtifactUploadConflict("artifact upload requires a server-assigned synthetic classification")
     if not isinstance(actor_user_id, str) or not actor_user_id:
         raise ArtifactUploadConflict("authenticated actor is required")
     if (
