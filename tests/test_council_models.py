@@ -35,6 +35,9 @@ def test_council_tables_have_forced_rls_and_no_delete_grants():
     assert "GRANT SELECT, UPDATE ON TABLE public.council_sessions, public.council_participants" in source
     assert "GRANT DELETE" not in source
     assert "Unsafe downgrade refused" in source
+    participant_check = source[source.index('name="ck_council_participant_client_authorization_pair"') - 220:source.index('name="ck_council_participant_client_authorization_pair"')]
+    assert "chairman_client_runtime_authorization_id" not in participant_check
+    assert "client_runtime_authorization_id IS NULL" in participant_check
     assert 'name="ck_council_participant_client_authorization_pair"' in source
     assert '(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR' in source
     assert '"(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "' in source
