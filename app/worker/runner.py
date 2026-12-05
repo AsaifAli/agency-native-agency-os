@@ -34,6 +34,7 @@ from app.worker_service import (
 )
 from app.worker.red_team_processor import process_one_red_team_attempt
 from app.red_team_synthetic import SyntheticSecurityTarget, build_synthetic_scenario_runners
+from app.task_watchdog import create_completion_review_tasks
 from app.red_team_evidence_reconciliation_worker import reconcile_red_team_evidence_in_scoped_workspace
 from app.red_team_evidence_orphan_worker import reconcile_orphan_inventory_page
 
@@ -125,6 +126,27 @@ def _run_red_team_attempts(
             break
         processed += 1
     return processed
+
+
+def _run_task_completion_watchdog(
+    session_factory: SessionFactory,
+    *,
+    org_id: str,
+    workspace_id: str,
+    batch_size: int,
+) -> int:
+    """Create idempotent QA review tasks inside the currently leased workspace."""
+    if not settings.task_completion_watchdog_enabled:
+        return 0
+    with session_factory() as db:
+        created = create_completion_review_tasks(
+            db,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            limit=min(batch_size, 20),
+        )
+        db.commit()
+    return created
 
 
 def _run_provider_usage_reconciliation(
@@ -407,6 +429,13 @@ def run_worker(
                     if not stop_event.is_set():
                         promoted, recovered, queued = _run_maintenance(
                             scoped_factory, maintenance_batch_size,
+                        )
+                    if not stop_event.is_set() and settings.task_completion_watchdog_enabled:
+                        _run_task_completion_watchdog(
+                            scoped_factory,
+                            org_id=capability.org_id,
+                            workspace_id=capability.workspace_id,
+                            batch_size=maintenance_batch_size,
                         )
                     if not stop_event.is_set():
                         red_team_recovered = _run_red_team_recovery(
