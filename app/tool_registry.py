@@ -23,6 +23,58 @@ class HealthReadOutput(BaseModel):
     database: str
 
 
+class LeadResearchSignalEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    signal_type: Literal[
+        "funding", "hiring", "expansion", "product_launch",
+        "technology_gap", "marketing_activity", "website_friction", "other",
+    ]
+    description: str = Field(min_length=5, max_length=240)
+    source_url: str = Field(min_length=8, max_length=1000)
+    observed_at: datetime
+    confidence_score: int = Field(ge=0, le=100)
+    evidence_excerpt: str = Field(min_length=10, max_length=500)
+
+    @field_validator("description", "evidence_excerpt")
+    @classmethod
+    def trim_evidence_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Evidence text cannot be blank")
+        return value
+
+    @field_validator("source_url")
+    @classmethod
+    def validate_public_https_source(cls, value):
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+            raise ValueError("Signal source must be a public HTTPS URL without embedded credentials")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("Signal source has an invalid port") from exc
+        if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".internal", ".test")):
+            raise ValueError("Private or local signal source hosts are not allowed")
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and (
+            address.is_private or address.is_loopback or address.is_link_local
+            or address.is_multicast or address.is_reserved or address.is_unspecified
+        ):
+            raise ValueError("Private or reserved signal source hosts are not allowed")
+        return value
+
+    @field_validator("observed_at")
+    @classmethod
+    def validate_observed_at(cls, value):
+        if value.tzinfo is None or value > datetime.now(timezone.utc):
+            raise ValueError("Signal observation time must be timezone-aware and not in the future")
+        return value
+
+
 class LeadResearchCaptureInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     company_name: str = Field(min_length=2, max_length=200)
@@ -31,6 +83,7 @@ class LeadResearchCaptureInput(BaseModel):
     fit_score: int = Field(ge=0, le=100)
     confidence_score: int = Field(ge=0, le=100)
     buying_signals: list[str] = Field(default_factory=list, max_length=10)
+    signal_evidence: list[LeadResearchSignalEvidence] = Field(default_factory=list, max_length=10)
     risks: list[str] = Field(default_factory=list, max_length=10)
 
     @field_validator("company_name", "summary")
@@ -76,6 +129,13 @@ class LeadResearchCaptureInput(BaseModel):
         if any(not isinstance(value, str) or not value.strip() or len(value) > 500 for value in values):
             raise ValueError("Evidence items must be non-empty strings up to 500 characters")
         return [value.strip() for value in values]
+
+    @model_validator(mode="after")
+    def validate_signal_sources(self):
+        allowed = set(self.source_references)
+        if any(item.source_url not in allowed for item in self.signal_evidence):
+            raise ValueError("Every buying signal must cite a source reference in this research draft")
+        return self
 
 
 class LeadResearchCaptureOutput(BaseModel):
@@ -163,8 +223,8 @@ TOOLS = {
     "revenue.lead.research.capture": ToolSpec(
         key="revenue.lead.research.capture",
         provider_name="os_revenue_lead_research_capture",
-        version="1.0.0",
-        description="Save source-backed public company research as a founder-review draft; does not create a CRM lead or contact.",
+        version="1.1.0",
+        description="Save public company research with source-linked buying-signal evidence as a founder-review draft; does not create a CRM lead or contact.",
         risk_level="write_draft",
         allowed_data_classes=("public",),
         required_action="research.execute",
@@ -275,18 +335,38 @@ def execute_tool(
         db.execute(text("SELECT 1"))
         return {"service": "agency-os-api", "database": "ok"}
     if spec.key == "revenue.lead.research.capture":
+        from app.data_protection import sanitize_text
+
+        safe_summary, _ = sanitize_text(payload["summary"])
+        buying_signals = []
+        for evidence in payload.get("signal_evidence", []):
+            safe_description, _ = sanitize_text(evidence["description"])
+            safe_excerpt, _ = sanitize_text(evidence["evidence_excerpt"])
+            observed_at = evidence["observed_at"]
+            if not isinstance(observed_at, datetime):
+                observed_at = datetime.fromisoformat(str(observed_at).replace("Z", "+00:00"))
+            buying_signals.append(
+                f"{evidence['signal_type']}: {safe_description}. "
+                f"Evidence: {safe_excerpt} [source: {evidence['source_url']}; "
+                f"observed_at: {observed_at.isoformat()}; "
+                f"confidence: {evidence['confidence_score']}/100]"
+            )
+        for signal in payload["buying_signals"]:
+            safe_signal, _ = sanitize_text(signal)
+            buying_signals.append(f"Unverified agent hypothesis: {safe_signal}")
+        safe_risks = [sanitize_text(value)[0] for value in payload["risks"]]
         draft = LeadResearchDraft(
             org_id=identity.org_id,
             workspace_id=identity.workspace_id,
             machine_identity_id=identity.id,
             idempotency_key=idempotency_key,
             company_name=payload["company_name"],
-            summary=payload["summary"],
+            summary=safe_summary,
             source_references=payload["source_references"],
             fit_score=payload["fit_score"],
             confidence_score=payload["confidence_score"],
-            buying_signals=payload["buying_signals"],
-            risks=payload["risks"],
+            buying_signals=buying_signals,
+            risks=safe_risks,
             status="pending_review",
         )
         db.add(draft)
