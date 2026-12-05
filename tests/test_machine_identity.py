@@ -11,7 +11,10 @@ from app.auth import Principal, get_principal
 from app.db import Base, get_db, set_rls_context
 from app.machine_identity import _as_utc, authenticate_machine_token, authorize_tool_session, create_agent_session, expire_due_agent_sessions
 from app.models import Approval, ApprovalStatus, FounderAuthority, Membership, Organization, Role, User, Workspace, WorkspaceGrant
-from app.action_policy import machine_identity_provision_resource_id, machine_identity_revocation_resource_id
+from app.action_policy import (
+    machine_identity_provision_resource_id, machine_identity_revocation_resource_id,
+    client_runtime_authorization_resource_id,
+)
 from app.security_models import AgentSession, MachineIdentity, ToolInvocation
 from app.security_routes import router
 from app.tool_gateway_routes import router as tool_gateway_router
@@ -2429,3 +2432,20 @@ def test_commercial_session_is_bound_to_founder_grant_and_rechecks_revocation(se
         assert exc.value.status_code == 403
     finally:
         db.close()
+
+
+def test_client_runtime_approval_resource_is_opaque_stable_and_operation_bound():
+    workspace_id = "workspace-123"
+    client_id = "client-123"
+    identity_id = "identity-123"
+    grant = client_runtime_authorization_resource_id(
+        workspace_id, client_id, identity_id, operation="grant"
+    )
+    revoke = client_runtime_authorization_resource_id(
+        workspace_id, client_id, identity_id, operation="revoke"
+    )
+    assert len(grant) == 36
+    assert grant == client_runtime_authorization_resource_id(
+        workspace_id, client_id, identity_id, operation="grant"
+    )
+    assert grant != revoke

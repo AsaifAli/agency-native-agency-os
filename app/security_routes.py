@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.auth import Principal, get_principal, require_founder_authority, require_workspace_access_from_context
 from app.action_policy import (
     require_approved_action, machine_identity_provision_resource_id,
-    machine_identity_revocation_resource_id,
+    machine_identity_revocation_resource_id, client_runtime_authorization_resource_id,
 )
 from app.audit import record_event
 from app.db import get_db

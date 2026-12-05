@@ -402,3 +402,15 @@ def require_approved_action(
     db.flush()
 
     return approval
+
+
+def client_runtime_authorization_resource_id(
+    workspace_id: str, client_id: str, machine_identity_id: str, *, operation: str,
+) -> str:
+    """Opaque UUID resource binding for founder approval of a client runtime grant."""
+    if operation not in {"grant", "revoke"}:
+        raise ValueError("Client runtime authorization operation must be grant or revoke")
+    return str(uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        f"agency-os:client-runtime-authorization:v1:{operation}:{workspace_id}:{client_id}:{machine_identity_id}",
+    ))
