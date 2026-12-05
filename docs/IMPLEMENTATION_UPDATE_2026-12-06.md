@@ -25,3 +25,20 @@
 These changes are committed to `main`. Test execution and consolidated CI have not been run; CI repair is deferred until implementation is complete, as requested.
 
 Still incomplete: trusted workspace/client classification policy, full PDF/image/OCR extraction, physical object retention/deletion reconciliation, live storage/scanner activation, and target-environment isolation proof. Synthetic is an environment assertion, not automatic content classification.
+
+
+## Managed Agents child-execution lifecycle
+
+- Provider child-thread snapshots remain tenant/workspace/parent-execution scoped and are idempotently persisted from canonical provider event history.
+- The child projection now rejects stale `created` events after a child has advanced to `running`, `idle` or `rescheduled`; terminal `terminated` state remains monotonic and cannot be resurrected.
+- The workspace-scoped `GET /v1/orgs/{org_id}/executions/{execution_id}/provider-children` read model exposes bounded lifecycle metadata only, with role checks and no provider message content.
+- After an OS cancellation is acknowledged, all workflow runs have drained, and the provider session is idle, the adapter archives idle non-workflow child threads before reporting cancellation. Running or otherwise unreconciled child threads fail closed for manual review.
+- Provider thread-level usage attribution remains intentionally unavailable: the current provider usage evidence is session-level, so the OS does not invent child costs or allocate parent totals heuristically.
+
+## Remaining integration boundaries
+
+- Anthropic live session, Vault, Skills and provider-side archival behavior still require authorized credentials and external configuration; synthetic adapter coverage is not live-provider verification.
+- MCP Tasks/Elicitation are not enabled. They require explicit OS-owned task/approval semantics and must not be exposed as provider-owned state.
+- Cowork is not a runtime integration in this OS. It remains an optional human-operated workflow, not a privileged service.
+- PDF/image/OCR parsing and malware scanning remain constrained to existing safe adapters; no unisolated parser or scanner was added.
+- Physical object deletion/reconciliation remains distinct from extracted-text retention and requires the existing founder-approved exact-version deletion flow.
