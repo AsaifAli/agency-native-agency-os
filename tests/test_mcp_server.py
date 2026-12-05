@@ -670,3 +670,38 @@ def test_modern_stateless_mcp_protocol_discovery_list_and_call(monkeypatch):
 def test_mcp_skill_resource_uri_rejects_traversal():
     with pytest.raises(ValueError, match="Unknown skill resource"):
         mcp_server._skill_uri_name_and_path("skill://agency-os/claude-runtime-engineering/../secret")
+
+
+
+def test_mcp_artifact_read_discovery_requires_explicit_identity_and_workforce_grants(monkeypatch):
+    identity = SimpleNamespace(
+        id="identity-artifact",
+        org_id="org-1",
+        workspace_id="workspace-1",
+        subject_type="agent",
+        scopes=["tools:invoke", "tool:workspace.artifact.read"],
+        allowed_data_classes=["public"],
+    )
+    principal = SimpleNamespace(identity=identity)
+    session = SimpleNamespace(data_class="public")
+    enabled = frozenset({"workspace.artifact.read"})
+
+    monkeypatch.setattr(
+        mcp_server,
+        "_agent_authorized_tool_data_classes",
+        lambda _db, _identity: {"workspace.artifact.read": {"public"}},
+    )
+    visible = mcp_server._visible_mcp_specs(
+        object(), principal, session, enabled_tool_keys=enabled,
+    )
+    assert [spec.key for spec in visible] == ["workspace.artifact.read"]
+
+    monkeypatch.setattr(
+        mcp_server,
+        "_agent_authorized_tool_data_classes",
+        lambda _db, _identity: {},
+    )
+    denied = mcp_server._visible_mcp_specs(
+        object(), principal, session, enabled_tool_keys=enabled,
+    )
+    assert denied == []
