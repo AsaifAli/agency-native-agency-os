@@ -46,7 +46,7 @@ All three routes require Founder Authority in the target organization. Promotion
 ## Remaining work
 
 - [x] Founder review and promotion UI added at `/research-drafts` in PR #39; frontend build verification remains pending.
-- Add approved public-source research connectors/agent workflows; this tool itself does not browse or independently verify sources. The source-backed capture boundary and deterministic evidence scoring are implemented.
+- Add an approved public-source discovery connector/agent workflow. The current capture tool accepts source references from an authorized research agent but does not browse or independently verify URLs.
 - Add broader company deduplication across different source references.
 - Add client-specific data policy and runtime eligibility before any commercial/client data is admitted.
 - Add controlled Revenue tools for CRM updates, opportunity creation and proposal preparation.

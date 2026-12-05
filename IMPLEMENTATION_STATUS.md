@@ -1,41 +1,37 @@
 # Agency OS — authoritative implementation status
 
-## Revenue Engine reference integration checkpoint — 2026-12-05
+## Current implementation checkpoint — 2026-12-05
 
-**Latest code checkpoint:** `22bd89ab1dab521ea343089572c41061a1bb3130` (`main` at this checkpoint). This is a code-change checkpoint, **not a test or release baseline**.
+**Current main commit:** `95dc6552ec946b9501f160921b87dbf2d663e01a`.
 
-The Sellbird repository was reviewed at `6b118c61ce5a855268708a26264b0288fe2ee258`. Its current release is AGPL-3.0-only per its NOTICE; no upstream source, prompts, assets, scripts or skills were copied. The repository is recorded as a reference in `skills/catalog.json`.
+**Latest code verification:** GitHub Actions run [47528322318](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47528322318) passed on this exact commit: **2,045 backend/PostgreSQL tests passed in 161.51 seconds**; frontend TypeScript check and production build passed; hardened runtime image verification, PostgreSQL role bootstrap, Alembic graph checks, disposable PostgreSQL migration upgrade and Python compilation passed. This is a successful CI run, not consolidated security/release validation.
 
-### Code changes committed after the prior validation baseline
+### Implemented and CI-verified in the latest Revenue tranche
 
 - Deterministic outbound email content/integrity gate: plain-text-only, recipient/contact identity match, unresolved-template rejection, 220-word limit, one-link limit and low-quality phrase checks. Applied at draft creation and rechecked at approval/queue time.
-- Provider-neutral email send contract and fail-closed unconfigured provider. No live send handler is registered; no message is sent by this contract.
-- Feature-gated signed inbound email-provider webhook endpoint. It verifies HMAC-SHA256 timestamped signatures and idempotency keys, stores minimized event receipts, applies monotonic stop-state ordering, and cancels company follow-ups on replies. A bounded JSON key ring now supports up to 100 distinct provider/key bindings, each pinned to one org/workspace/provider; legacy single-workspace settings remain supported. Unknown keys fail closed. It cannot create leads, grant approvals or send messages.
-- Reply stop behavior now cancels queued follow-ups to other CRM contacts with an exact normalized company-name match in the same workspace. It does not create opt-out blocks for those other contacts; opt-out and bounce remain contact-scoped.
-- Revenue research capture now accepts structured buying-signal evidence with source URL, observation timestamp, confidence and excerpt. Each signal must cite a source included in the same research draft. Legacy free-text buying signals are explicitly stored as unverified agent hypotheses. Research text passes through the Data Protection Gateway before persistence. The OS computes stored fit score from signal weights, confidence, 365-day linear freshness decay and risk penalties; agent-provided fit scores are not trusted.
-- Skill catalog records Sellbird as a pinned AGPL-3.0-only reference and the LLM Council skill as a separate advisory capability.
+- Provider-neutral email send contract and fail-closed unconfigured provider.
+- Feature-gated Resend adapter with fixed HTTPS endpoint, redirects disabled, bounded timeout, API-key isolation, stable outbox idempotency key, response identifier validation, and permanent/transient failure classification.
+- Optional outbox handler for approved outreach messages. Before every attempt it reloads the exact workspace message, active sender, consumed founder approval, immutable content snapshot, current consent/legal-basis evidence, contact identity, suppression and active stop state. Provider HTTP runs outside the database transaction. Accepted provider IDs and audit events are persisted; permanent provider rejections become a durable failed state.
+- Signed inbound provider webhook endpoint with HMAC-SHA256 timestamp validation, idempotency, bounded key ring and fixed org/workspace/provider bindings. Reply, opt-out and bounce stop behavior is monotonic and idempotent.
+- Public lead research capture with source-linked buying-signal evidence, DPG sanitization and deterministic fit scoring. Agent-supplied scores are not trusted. Founder review and promotion remain separate and duplicate-safe.
+- Sellbird is retained as a pinned AGPL-3.0-only reference; no upstream source, prompts, assets, scripts or skills were copied.
 
-### Validation state
+### Current limitations — do not mark these complete
 
-Regression tests were added in:
-- `tests/test_outreach_gates.py`
-- `tests/test_outreach_providers.py`
-- `tests/test_outreach_api.py` (manual and signed provider reply-stop cases)
-- `tests/test_lead_research_evidence.py`
+- No automated public-company discovery/crawler, contact enrichment or deliverability-verification adapter. Research capture accepts agent-supplied public source references; it does not independently fetch or verify URLs.
+- Resend dispatch is disabled by default. Live credentials, verified sending domain and DNS (SPF/DKIM/DMARC), webhook keyring, provider account settings, worker egress policy and external smoke tests remain founder-controlled activation tasks. Provider-side idempotency is bounded by the provider's documented window; ambiguous outcomes beyond that window require manual reconciliation.
+- The outbox provides at-least-once delivery, leases, heartbeat, retries and dead letters. Dedicated failure-injection and concurrent dispatch acceptance for provider-accepted-before-persisted recovery remains part of the outstanding integration validation.
+- The LLM Council remains an advisory skill; durable multi-wave independent advisor, anonymous peer-review and chairman-synthesis orchestration is not implemented.
+- General Evaluation Harness results can still be self-reported. Signed runner identity, immutable commit/environment/test manifests and non-bypassable release blocking remain incomplete.
+- Learning candidate capture and founder promotion exist, but automated effectiveness measurement and controlled skill-evolution workflows remain incomplete.
+- Retention scrubbing covers selected session/tool payloads; full business-record, artifact, log, backup and provider-side retention/deletion reconciliation remains incomplete.
+- Telephony records and consent foundations exist; live provider call execution and call-specific founder approval are not implemented.
+- Invoice and payment-receipt foundations exist; payment-provider reconciliation, refunds/credit notes and accounting/tax integrations are not implemented.
+- CodeRabbit configuration and local Claude Code review command exist. CodeRabbit GitHub App installation/authorization and hosted review execution remain unverified.
+- Strix/HexStrike isolated runner deployment, immutable runner identity, default-deny egress, cancellation/orphan cleanup and cross-workspace negative tests remain incomplete.
+- Hosted provider credentials, vendor accounts, DNS, object storage/scanner deployment, production identity, staging and production activation remain external tasks.
 
-**These new tests have not been run.** The earlier 1,988-test CI result cited in the historical checkpoint below predates these commits and must not be treated as validation of the current code. Do not report the current changes as tested or production-ready.
-
-### Remaining code-side gaps
-
-- No automated public-company discovery/crawler, contact enrichment or deliverability-verification adapter is implemented. Current research capture is agent-supplied, source-linked, evidence-scored and founder-reviewed. The OS does not fetch submitted URLs.
-- Signed inbound email-provider webhook intake is implemented but disabled until a secret, key ID, provider and fixed workspace mapping are configured. No live outbound dispatch state machine or provider send adapter is enabled; a race-safe dispatch claim/recovery protocol remains required before live sending.
-- Manual stop events remain available; signed provider events can also update delivery/reply/opt-out/bounce state when explicitly configured.
-- The LLM Council skill is advisory; a durable multi-wave council orchestration with independent advisor/reviewer tasks is not yet verified.
-- General Evaluation Harness runs remain self-reported; universal signed runner attestation and release blocking remain incomplete.
-- Learning capture/effectiveness automation, full retention coverage, live telephony and payment-provider reconciliation remain incomplete.
-- All hosted credentials, vendor accounts, DNS, mailbox/domain verification, payment configuration and production activation remain outside the current code-only scope.
-
-**Release posture: NO-GO for production.** Consolidated tests, migration/RLS validation, concurrency/failure-injection tests and independent security review are still required.
+**Release posture: NO-GO for production.** The CI result above verifies the current code against the repository's CI suite; it does not establish live provider compatibility, production readiness, compliance or completion of the remaining integrations.
 
 **Last reconciled:** 2026-12-05
 
