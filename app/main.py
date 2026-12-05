@@ -1691,3 +1691,7 @@ def request_artifact_deletion(
 # Founder-governed durable LLM Council waves.
 from app.council_routes import router as council_router
 app.include_router(council_router)
+
+
+from app.deletion_governance import router as deletion_governance_router
+app.include_router(deletion_governance_router)

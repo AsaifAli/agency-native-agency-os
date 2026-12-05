@@ -21,6 +21,7 @@ from app.provider_usage_reconciliation import reconcile_abandoned_managed_agent_
 from app.mcp_vault_cleanup import cleanup_pending_mcp_vault_credentials
 from app.machine_identity import expire_due_agent_sessions
 from app.retention import purge_due_retention_data
+from app.deletion_governance import process_deletion_requests
 from app.outbox_handlers import build_outbox_handlers
 from app.outbox_service import dispatch_outbox_batch, reconcile_outbox_events, summarize_outbox
 from app.operational_alert_service import sync_outbox_alerts
@@ -195,6 +196,10 @@ def _run_session_maintenance(
         expired_count = expire_due_agent_sessions(db, limit=batch_size)
         db.commit()
     return expired_count
+
+
+def _run_deletion_maintenance(session_factory: SessionFactory, batch_size: int) -> int:
+    return process_deletion_requests(session_factory, limit=min(batch_size, 20))
 
 
 def _run_retention_maintenance(
@@ -495,6 +500,7 @@ def run_worker(
                             scoped_factory, maintenance_batch_size,
                         )
                     if not stop_event.is_set():
+                        deletion_requests = _run_deletion_maintenance(scoped_factory, maintenance_batch_size)
                         retention = _run_retention_maintenance(
                             scoped_factory, maintenance_batch_size,
                         )
@@ -550,6 +556,7 @@ def run_worker(
                 totals[13] += vault_credentials_archived
                 totals[14] += orphan_inventory["observed"]
                 totals[15] += retention["artifact_extracted_content_purged"]
+                totals[16] += deletion_requests
                 cursor_workspace_id = capability.workspace_id
                 did_work = did_work or any((
                     promoted, recovered, queued, expired_sessions,
@@ -557,7 +564,7 @@ def run_worker(
                     vault_credentials_archived,
                     red_team_recovered, red_team_processed, evidence_reconciled["checked"],
                     retention["agent_sessions_scrubbed"], retention["tool_payloads_purged"],
-                    retention["artifact_extracted_content_purged"],
+                    retention["artifact_extracted_content_purged"], deletion_requests,
                     orphan_inventory["observed"],
                 ))
 
@@ -574,8 +581,8 @@ def run_worker(
                     "Capability-scoped worker maintenance completed: promoted=%s recovered=%s "
                     "delegated_queued=%s red_team_attempts_recovered=%s red_team_attempts_processed=%s sessions_expired=%s outbox_published=%s "
                     "outbox_retried=%s outbox_reconciled=%s provider_usage_reconciled=%s agent_session_metadata_scrubbed=%s "
-                    "tool_payloads_purged=%s artifact_extracted_content_purged=%s red_team_evidence_reconciled=%s red_team_orphan_inventory_observed=%s browser_sessions_pruned=%s vault_credentials_archived=%s",
-                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[15], totals[12], totals[14], pruned_browser_sessions, totals[13],
+                    "tool_payloads_purged=%s artifact_extracted_content_purged=%s red_team_evidence_reconciled=%s red_team_orphan_inventory_observed=%s browser_sessions_pruned=%s vault_credentials_archived=%s deletion_requests=%s",
+                    totals[0], totals[1], totals[2], totals[10], totals[11], totals[3], totals[4], totals[5], totals[6], totals[9], totals[7], totals[8], totals[15], totals[12], totals[14], pruned_browser_sessions, totals[13], totals[16],
                 )
             next_maintenance_at = clock() + maintenance_interval_seconds
 

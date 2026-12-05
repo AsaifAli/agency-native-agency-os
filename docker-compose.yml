@@ -112,6 +112,34 @@ services:
       migrate:
         condition: service_completed_successfully
 
+  sandbox-controller:
+    profiles: ["sandbox"]
+    build:
+      context: .
+      dockerfile: sandbox/Dockerfile.controller
+    user: "0:0"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
+    cpus: 0.50
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    environment:
+      SANDBOX_HMAC_SECRET: ${SANDBOX_HMAC_SECRET:-}
+      AGENCY_OS_SANDBOX_IMAGE: agency-os-python-sandbox:local
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
   checkpoint-worker:
     profiles: ["checkpoint"]
     build: .

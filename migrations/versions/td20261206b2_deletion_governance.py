@@ -34,10 +34,10 @@ def upgrade():
     )
     op.create_index("ix_deletion_request_scope_status","data_deletion_requests",["org_id","workspace_id","status","created_at"])
     if op.get_bind().dialect.name == "postgresql":
-        policy = """(session_user <> 'agency_os_worker' AND (
+        policy = """((session_user = 'agency_os_worker' AND agency_os_private.worker_has_workspace_context(org_id, workspace_id)) OR (session_user <> 'agency_os_worker' AND (
           agency_os_private.user_has_workspace_access(org_id, workspace_id, nullif(current_setting('agency_os.user_id', true), ''))
           OR (org_id = nullif(current_setting('agency_os.machine_org_id', true), '') AND workspace_id = nullif(current_setting('agency_os.machine_workspace_id', true), ''))
-        ))"""
+        )))"""
         op.execute("ALTER TABLE public.data_deletion_requests ENABLE ROW LEVEL SECURITY")
         op.execute("ALTER TABLE public.data_deletion_requests FORCE ROW LEVEL SECURITY")
         op.execute(f"CREATE POLICY tenant_isolation ON public.data_deletion_requests USING {policy} WITH CHECK {policy}")
