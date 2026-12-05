@@ -32,6 +32,16 @@ The adapter supports an opt-in, founder-curated Anthropic Memory Store for each 
 
 Provision with `python -m scripts.provision_claude_memory_store --key research --org-id <OS_ORG_ID> --workspace-id <OS_WORKSPACE_ID> --name "Research memory" --description "Founder-approved public research references"`. The command is dry-run by default; add `--apply` only after verifying the exact organization/workspace and the Anthropic workspace. It stores provider IDs in a private local journal and refuses to repeat ambiguous creates. Provision the Agent with `memory_store_enabled: true`, then add the returned `memory_store_id` to a new immutable AgentVersion `runtime_config`.
 
+New stores are empty. Seed them only with founder-reviewed, non-sensitive public/synthetic reference text using the Anthropic CLI, for example:
+
+```bash
+ant beta:memory-stores:memories create \
+  --memory-store-id "$MEMORY_STORE_ID" \
+  --path "/agency-os/public-reference.md" \
+  --content "Founder-approved public reference material."
+```
+
+Do not seed confidential client data, personal data, credentials, API keys, tokens or secrets. Provider memory is not automatically synchronized from Postgres; the existing OS knowledge retrieval remains the authoritative runtime source.
 Anthropic references: [Memory Stores](https://platform.claude.com/docs/en/managed-agents/memory), [Create Session resource schema](https://platform.claude.com/docs/en/api/beta/sessions/create).
 
 ## What the adapter does
