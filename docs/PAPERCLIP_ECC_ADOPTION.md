@@ -10,7 +10,7 @@ This is a selective architecture and engineering-pattern adoption record. It is 
 
 | Upstream idea | Agency OS implementation/boundary |
 |---|---|
-| Paperclip task completion watchdog and durable deliverable receipts | Added the `completion_verification` Evaluation Harness pack. It checks terminal task status, non-empty acceptance criteria, required artifact receipt fields, no active executions and no blockers. It is a deterministic second-pass verifier, not yet a scheduler or hierarchy walker. |
+| Paperclip task completion watchdog and durable deliverable receipts | Added the `completion_verification` Evaluation Harness pack. It checks terminal task status, non-empty acceptance criteria, required artifact receipt fields, no active executions and no blockers. The `task_completion_watchdog_enabled` worker maintenance hook can create one idempotent QA child task for a successful source task after live executions stop, provided active Chief of Staff and QA agent members exist. It does not yet traverse bounded task subtrees, independently resolve artifact receipts, or auto-approve parent completion. |
 | Paperclip goal and outcome hierarchy | Reuse existing workspace-scoped Projects, ProjectOutcomes, OutcomeMeasurements, ProjectRequirements, RequirementTaskLinks, QA links and Evaluation links. Do not create a parallel goal database. |
 | Paperclip artifact registration/receipt semantics | Reuse the OS Artifact metadata, version/digest/scan lifecycle and transactional outbox. The completion pack requires an attached, digest-bearing, workspace-matching receipt when artifact IDs are required. It does not bypass the artifact gateway. |
 | ECC verification-loop | Evaluation API now returns a structured `verification_report` projection from persisted score/gates/trust. Failed gates are explicit and release blockers remain visible. |
@@ -30,7 +30,7 @@ This is a selective architecture and engineering-pattern adoption record. It is 
 
 - The new completion pack is deterministic over the supplied evidence. The current evaluation endpoint still labels user-supplied results `self_reported`.
 - Artifact receipt fields are validated structurally by the pack; the pack does not independently resolve the artifact from the database or object store. The OS artifact gateway remains authoritative.
-- A passing evaluation is not a production release approval. Signed runner attestation, immutable commit/environment binding, automatic watchdog scheduling, task-tree traversal and a release gate remain separate work items.
+- A passing evaluation is not a production release approval. The initial watchdog is opt-in (default off), workspace-scoped and creates a review task only; it does not automatically accept completion. Signed runner attestation, immutable commit/environment binding, bounded task-tree traversal and a release gate remain separate work items.
 - The new verification report is derived from existing persisted evaluation fields; it introduces no new table or duplicate state.
 - Unit and API regression tests are added with the implementation. They must be executed locally and against PostgreSQL before the feature is marked runtime-verified.
 
@@ -41,4 +41,4 @@ This is a selective architecture and engineering-pattern adoption record. It is 
 3. Exercise workspace-isolation negative tests with PostgreSQL RLS enabled.
 4. Resolve required artifact IDs through the real artifact gateway in a future trusted-runner integration; reject missing, quarantined, deleted or foreign-workspace artifacts.
 5. Add signed runner identity and immutable commit, migration, environment, dataset and policy-version binding before any release gate can rely on evaluation results.
-6. If automatic watchdog wakeups are later required, design them on the existing task/execution/outbox model with bounded tree depth, stop fingerprints, idempotent wakeups, live-run suppression and a narrow same-workspace subtree scope. Do not add a second scheduler.
+6. Before enabling the watchdog, activate the intended QA and Chief of Staff agent members, validate their capabilities and budgets, and test the new task creation path with synthetic workspace data. Extend it with bounded subtree traversal, stop fingerprints and independently resolved artifact receipts before relying on it as a release gate. Do not add a second scheduler.
