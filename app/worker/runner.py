@@ -243,15 +243,24 @@ def _run_outbox_maintenance(
 ) -> tuple[int, int, int, int]:
     """Reconcile and dispatch only events visible in the selected workspace."""
     telephony_provider = None
+    automation_provider = None
+    email_provider = None
+    mock_flags = (
+        settings.mock_telephony_dispatch_enabled,
+        settings.mock_automation_dispatch_enabled,
+        settings.mock_email_dispatch_enabled,
+    )
+    if any(mock_flags) and settings.app_env.lower() not in {"development", "test"}:
+        raise RuntimeError("Mock outbox providers are restricted to development/test environments")
     if settings.mock_telephony_dispatch_enabled:
-        if settings.app_env.lower() not in {"development", "test"}:
-            raise RuntimeError("Mock telephony dispatch is restricted to development/test environments")
         from app.telephony.providers.base import MockTelephonyProvider
         telephony_provider = MockTelephonyProvider()
-
-    with session_factory() as db:
-        requeued, dead_lettered = reconcile_outbox_events(db, limit=batch_size)
-        db.commit()
+    if settings.mock_automation_dispatch_enabled:
+        from app.integrations.mock_automation import MockAutomationProvider
+        automation_provider = MockAutomationProvider()
+    if settings.mock_email_dispatch_enabled:
+        from app.outreach.providers.base import MockEmailProvider
+        email_provider = MockEmailProvider()
 
     handlers = build_outbox_handlers(
         session_factory=session_factory,
@@ -259,6 +268,8 @@ def _run_outbox_maintenance(
         artifact_storage=artifact_storage,
         artifact_scanner=artifact_scanner,
         telephony_provider=telephony_provider,
+        automation_provider=automation_provider,
+        email_provider=email_provider,
     )
     if not handlers:
         return 0, 0, dead_lettered, requeued
