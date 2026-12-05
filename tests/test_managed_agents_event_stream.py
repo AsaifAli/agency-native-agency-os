@@ -17,7 +17,7 @@ def _runtime(*, enabled=True):
 
 
 def test_sse_complete_event_wakes_worker_without_persisting_provider_payload():
-    body = b'data: {"id":"sevt_123","type":"session.status_running"}\\n\\n'
+    body = b'data: {"id":"sevt_123","type":"session.status_running"}' + bytes((10, 10))
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
     runtime, sleeps = _runtime()
 
@@ -28,7 +28,7 @@ def test_sse_complete_event_wakes_worker_without_persisting_provider_payload():
 
 
 def test_sse_preview_delta_is_not_treated_as_durable_event():
-    body = b'data: {"type":"event_delta","event":{"type":"agent.message"}}\\n\\n'
+    body = b'data: {"type":"event_delta","event":{"type":"agent.message"}}' + bytes((10, 10))
     transport = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
     runtime, sleeps = _runtime()
 
