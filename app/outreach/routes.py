@@ -21,6 +21,7 @@ from app.outreach.schemas import (
     SenderCreate, SenderStatusUpdate, ConsentCreate, MessageCreate, StopEventCreate,
     BlockRelease, MessageReject, SenderOut, ConsentOut, BlockOut, MessageOut, MessageEventOut,
 )
+from app.outreach.gates import OutboundEmailGateError, require_outbound_email
 
 router = APIRouter(prefix="/v1/orgs/{org_id}/outreach", tags=["outreach"])
 WRITERS = {Role.owner, Role.admin, Role.operator}
@@ -108,8 +109,15 @@ def _validate_message_sendability(db: Session, org_id: str, item: OutboundMessag
     ).first()
     if contact is None or not contact.email:
         raise HTTPException(409, "Contact has no current email address")
-    if contact.email.lower().strip() != item.recipient.lower().strip():
-        raise HTTPException(409, "Contact email changed; create a new draft to refresh the recipient snapshot")
+    try:
+        require_outbound_email(
+            recipient=item.recipient,
+            contact_email=contact.email,
+            subject=item.subject,
+            body=item.body,
+        )
+    except OutboundEmailGateError as exc:
+        raise HTTPException(422, {"code": "OUTBOUND_EMAIL_POLICY_REJECTED", "reasons": list(exc.reason_codes)}) from exc
     consent = _latest_consent(db, org_id, item.workspace_id, item.contact_id, "email")
     if consent is None or (item.consent_id is not None and consent.id != item.consent_id):
         raise HTTPException(403, "Current email consent evidence changed; create a new draft")
@@ -385,6 +393,15 @@ def create_message_draft(
         raise HTTPException(422, "Contact has no email address")
     if len(body.subject.strip()) < 2 or len(body.body.strip()) < 10:
         raise HTTPException(422, "Email subject and body must contain meaningful text")
+    try:
+        require_outbound_email(
+            recipient=contact.email,
+            contact_email=contact.email,
+            subject=body.subject,
+            body=body.body,
+        )
+    except OutboundEmailGateError as exc:
+        raise HTTPException(422, {"code": "OUTBOUND_EMAIL_POLICY_REJECTED", "reasons": list(exc.reason_codes)}) from exc
     if body.lead_id:
         lead = db.query(Lead).filter_by(
             id=body.lead_id, org_id=org_id, workspace_id=body.workspace_id,

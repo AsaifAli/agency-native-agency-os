@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "1.6.0",
+  "catalog_version": "1.7.0",
   "policy": {
     "default_enabled": false,
     "default_allowed_tools": [],
@@ -119,6 +119,12 @@
       "revision": "main (reviewed 2026-12-05; pinned file SHA a56ea2b20238d347b0d17e43b730fa544cb60a22)",
       "license": "License file not present in inspected repository tree; do not redistribute upstream source verbatim.",
       "use": "Methodology reference. Agency OS adaptation rewritten for provider-neutral Agent Registry, tenant scope, DPG and approval governance; no upstream code or runtime imported."
+    },
+    "sellbird": {
+      "repository": "https://github.com/ethanplusai/sellbird",
+      "revision": "6b118c61ce5a855268708a26264b0288fe2ee258",
+      "license": "AGPL-3.0-only for version 0.4.0 onward; earlier Harvey releases through 0.3.x were MIT per upstream NOTICE.",
+      "use": "Reviewed as a Revenue Engine behavioral and architecture reference only. No source code, prompts, assets, scripts or skill content copied or imported; independently implemented requirements must follow Agency OS authorization, workspace, audit and approval controls."
     }
   },
   "skills": [

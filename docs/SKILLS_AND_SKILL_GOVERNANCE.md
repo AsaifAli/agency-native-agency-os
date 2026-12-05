@@ -4,7 +4,7 @@
 
 The OS ships a curated, version-pinned library of reusable agent instructions in the open Agent Skills directory format. Skills are operating procedures and specialist knowledge; they are not identities, permissions, tools, workflows, or runtime sessions.
 
-The curated set contains 27 cross-functional skills for planning, engineering, Revenue, Delivery, finance, communication, governance and quality. It adapts useful patterns from Superpowers, Matt Pocock's skills, Everything Claude Code (ECC), Karpathy Guidelines, Ponytail, Anthropic's Agent Skills, and CodeRabbit's skills. The Claude Skills Hub is treated as a discovery index only. See skills/catalog.json for exact source revisions, licenses, intended use, and role recommendations.
+The curated set contains 31 cross-functional skills for planning, engineering, Revenue, Delivery, finance, communication, governance and quality. It adapts useful patterns from Superpowers, Matt Pocock's skills, Everything Claude Code (ECC), Karpathy Guidelines, Ponytail, Anthropic's Agent Skills, and CodeRabbit's skills. The Claude Skills Hub is treated as a discovery index only. LLM Council is included as an advisory decision-review skill. Sellbird is tracked as an AGPL-3.0-only behavioral reference; no source code, prompts, assets or skills are imported. See skills/catalog.json for exact source revisions, licenses, intended use, and role recommendations.
 
 ## What is included
 
