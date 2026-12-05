@@ -267,7 +267,7 @@ def managed_agent_custom_tool_definitions() -> list[dict]:
 
 
 def validate_tool_input(spec: ToolSpec, payload: dict) -> dict:
-    return spec.input_model.model_validate(payload).model_dump()
+    return spec.input_model.model_validate(payload).model_dump(mode="json")
 
 
 def validate_tool_output(spec: ToolSpec, payload: dict) -> dict:

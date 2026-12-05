@@ -1,3 +1,5 @@
+import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -80,3 +82,31 @@ def test_session_tool_policy_rejects_malformed_adapter_allowlist():
             allowed_tool_keys={"../admin"},
             max_calls_per_session=None,
         )
+
+
+
+def test_validated_tool_input_is_json_safe_and_normalizes_datetime_values():
+    from app.tool_registry import get_tool, validate_tool_input
+
+    payload = {
+        "company_name": "Acme Robotics",
+        "summary": "Builds industrial robotics for warehouse automation.",
+        "source_references": ["https://example.org/company"],
+        "fit_score": 80,
+        "confidence_score": 90,
+        "buying_signals": [],
+        "signal_evidence": [{
+            "signal_type": "hiring",
+            "description": "Hiring machine learning engineers",
+            "source_url": "https://example.org/company",
+            "observed_at": datetime(2026, 12, 4, tzinfo=timezone.utc),
+            "confidence_score": 90,
+            "evidence_excerpt": "The company lists machine learning roles.",
+        }],
+        "risks": [],
+    }
+
+    validated = validate_tool_input(get_tool("revenue.lead.research.capture"), payload)
+
+    encoded = json.dumps(validated, sort_keys=True)
+    assert '"observed_at": "2026-12-04T00:00:00Z"' in encoded
