@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.tool_gateway import _persisted_tool_result
-from app.tool_registry import execute_tool, get_tool, validate_tool_input, validate_tool_output
+from app.tool_registry import (\n    execute_tool, get_tool, managed_agent_custom_tool_definitions,\n    validate_tool_input, validate_tool_output,\n)
 
 
 ARTIFACT_ID = "12345678-1234-1234-1234-123456789012"
@@ -73,6 +73,10 @@ def _artifact(**overrides):
 def test_workspace_artifact_read_returns_only_bounded_inspected_text_pages():
     spec = get_tool("workspace.artifact.read")
     assert spec is not None
+    assert any(
+        tool["name"] == "os_workspace_artifact_read"
+        for tool in managed_agent_custom_tool_definitions()
+    )
     assert spec.allowed_data_classes == ("synthetic", "public")
     assert spec.required_action == "artifact.read"
     payload = validate_tool_input(spec, {
