@@ -23,3 +23,10 @@ def test_deletion_approval_binding_and_status_are_workspace_scoped():
     assert 'data-deletions/{request_id}' in source
     assert '"action_type": "client_data.delete"' in source
     assert 'require_workspace_access(org_id, workspace_id, principal, db)' in source
+
+
+def test_deletion_processing_has_bounded_retries_and_manual_review():
+    source=Path("app/deletion_governance.py").read_text()
+    assert "row.attempts >= 5" in source
+    assert 'row.status = "manual_review"' in source
+    assert 'row.last_error_code = "DELETION_STEP_FAILED"' in source

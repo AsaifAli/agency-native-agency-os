@@ -135,46 +135,78 @@ def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestI
 
 
 def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
-    """Run only under the caller's active worker workspace capability."""
+    """Run only under the caller's active worker workspace capability.
+
+    Each target mutation and its receipt are atomic. A failed attempt is retried
+    at most five times; persistent failures move to manual review without
+    exposing provider/database exception text.
+    """
     processed = 0
     for _ in range(min(max(limit, 1), 100)):
-        with session_factory() as db:
-            row = (db.query(DataDeletionRequest)
-                   .filter(DataDeletionRequest.status == "queued")
-                   .order_by(DataDeletionRequest.created_at)
-                   .with_for_update(skip_locked=True).first())
-            if row is None:
-                break
-            row.status = "running"
-            row.attempts += 1
-            db.flush()
-            target = None
-            if row.target_kind == "agent_session_metadata":
-                target = db.query(AgentSession).filter_by(
-                    id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
-                ).with_for_update().one_or_none()
-                if target is not None:
-                    target.purpose = "[erased]"
-                    target.metadata_purged_at = datetime.now(timezone.utc)
-            elif row.target_kind == "tool_invocation_payload":
-                target = db.query(ToolInvocation).filter_by(
-                    id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
-                ).with_for_update().one_or_none()
-                if target is not None:
-                    target.request_payload = {}
-                    target.result = None
-                    target.payload_purged_at = datetime.now(timezone.utc)
-            if target is None:
-                row.status = "manual_review"
-                row.last_error_code = "TARGET_NOT_FOUND"
-            else:
-                row.status = "completed"
-                row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
-                row.completed_at = datetime.now(timezone.utc)
-                row.last_error_code = None
-            record_event(db, row.org_id, None, "data.deletion.completed" if row.status == "completed" else "data.deletion.manual_review",
-                         "data_deletion_request", row.id, row.workspace_id,
-                         {"target_kind": row.target_kind, "receipt_ref": row.receipt_ref, "status": row.status, "attempt": row.attempts})
-            db.commit()
-            processed += 1
+        request_id = None
+        try:
+            with session_factory() as db:
+                row = (db.query(DataDeletionRequest)
+                       .filter(DataDeletionRequest.status == "queued")
+                       .order_by(DataDeletionRequest.created_at)
+                       .with_for_update(skip_locked=True).first())
+                if row is None:
+                    break
+                request_id = row.id
+                row.status = "running"
+                row.attempts += 1
+                db.flush()
+                target = None
+                if row.target_kind == "agent_session_metadata":
+                    target = db.query(AgentSession).filter_by(
+                        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+                    ).with_for_update().one_or_none()
+                    if target is not None:
+                        target.purpose = "[erased]"
+                        target.metadata_purged_at = datetime.now(timezone.utc)
+                elif row.target_kind == "tool_invocation_payload":
+                    target = db.query(ToolInvocation).filter_by(
+                        id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+                    ).with_for_update().one_or_none()
+                    if target is not None:
+                        target.request_payload = {}
+                        target.result = None
+                        target.payload_purged_at = datetime.now(timezone.utc)
+                if target is None:
+                    row.status = "manual_review"
+                    row.last_error_code = "TARGET_NOT_FOUND"
+                else:
+                    row.status = "completed"
+                    row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
+                    row.completed_at = datetime.now(timezone.utc)
+                    row.last_error_code = None
+                record_event(db, row.org_id, None, "data.deletion.completed" if row.status == "completed" else "data.deletion.manual_review",
+                             "data_deletion_request", row.id, row.workspace_id,
+                             {"target_kind": row.target_kind, "receipt_ref": row.receipt_ref, "status": row.status, "attempt": row.attempts})
+                db.commit()
+                processed += 1
+        except Exception:
+            if request_id is None:
+                raise
+            # The original transaction rolled back, leaving the request queued.
+            # Persist a bounded retry counter in a fresh workspace-scoped transaction.
+            with session_factory() as recovery_db:
+                row = (recovery_db.query(DataDeletionRequest)
+                       .filter_by(id=request_id).with_for_update().one_or_none())
+                if row is None:
+                    raise
+                row.attempts += 1
+                row.last_error_code = "DELETION_STEP_FAILED"
+                if row.attempts >= 5:
+                    row.status = "manual_review"
+                    record_event(
+                        recovery_db, row.org_id, None, "data.deletion.manual_review",
+                        "data_deletion_request", row.id, row.workspace_id,
+                        {"target_kind": row.target_kind, "status": row.status,
+                         "attempt": row.attempts, "reason_code": row.last_error_code},
+                    )
+                else:
+                    row.status = "queued"
+                recovery_db.commit()
+                processed += 1
     return processed
