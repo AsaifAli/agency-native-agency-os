@@ -154,7 +154,7 @@ def test_managed_agents_uses_precreated_agent_and_persists_session_id():
     assert result.status == "succeeded"
     assert result.detail == "Research completed."
     assert persisted == ["sesn_test"]
-    assert len(seen) == 5
+    assert len(seen) == 6  # Agent, environment, memory store, session, status and events.
 
 
 def test_memory_store_resource_rejects_cross_workspace_binding():
