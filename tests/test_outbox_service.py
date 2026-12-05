@@ -61,6 +61,17 @@ def add_event(ctx, **overrides):
     return row.id
 
 
+def test_safe_error_type_uses_an_allowlist_and_never_exposes_legacy_prefixes():
+    from app.outbox_service import _safe_error_type
+
+    assert _safe_error_type("TimeoutError: delivery handler failed") == "TimeoutError"
+    assert _safe_error_type("ReadTimeout: delivery handler failed") == "ReadTimeout"
+    assert _safe_error_type("AnthropicApiKeyException: sk-ant-secret") == "DeliveryError"
+    assert _safe_error_type("sk-proj-secret: provider rejected request") == "DeliveryError"
+    assert _safe_error_type("invalid legacy error text") == "DeliveryError"
+    assert _safe_error_type(None) == "DeliveryError"
+
+
 def test_claim_is_scoped_to_registered_event_types_and_sets_lease(outbox_context):
     ctx = outbox_context
     event_id = add_event(ctx)
