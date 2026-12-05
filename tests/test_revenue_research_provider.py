@@ -18,6 +18,8 @@ def _response(request):
     assert body["url"] == URL
     assert body["formats"] == ["markdown"]
     assert body["onlyMainContent"] is True
+    assert body["timeout"] == 20_000
+    assert "parsePDF" not in body
     return httpx.Response(200, json={
         "success": True,
         "data": {
@@ -44,6 +46,7 @@ def test_source_fetch_tool_is_registered_as_public_read_only_workspace_tool():
     "https://user:pass@example.com/private",
     "https://example.com:8443/private",
     "https://example.com/path#fragment",
+    "https://[invalid-ipv6/",
 ])
 def test_source_fetch_rejects_non_public_or_ambiguous_urls(url):
     spec = get_tool("revenue.lead.research.source.fetch")

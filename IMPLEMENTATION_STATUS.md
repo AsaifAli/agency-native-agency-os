@@ -1,8 +1,20 @@
 # Agency OS — authoritative implementation status
 
+
+
+## Public research source-fetch integration — 2026-12-05
+
+**Code commit:** `31148349df680711632fdcd84eab1ce5c76e23bc`.
+
+- Added the workspace-scoped, public-data-only `revenue.lead.research.source.fetch` tool and fixed-endpoint Firecrawl v2 adapter.
+- The adapter accepts one explicit public HTTPS URL, does not follow redirects at the application HTTP client, rejects Firecrawl-reported cross-host final URLs, bounds content to 20,000 characters and passes title/body through the Data Protection Gateway. The provider key is process-environment-only (`FIRECRAWL_API_KEY`) and missing configuration fails closed.
+- Added focused tests for tool registration, URL rejection, provider request shape, cross-host redirects, missing credentials, rate limiting and tool dispatch. **These tests have not been executed by the implementation agent.**
+- This is source retrieval, not company discovery, contact enrichment, claim verification, lead creation or outreach. Firecrawl account configuration, provider retention/data-processing review and worker egress controls remain external gates. Keep this integration disabled until those controls are reviewed.
+- No CI run was triggered for this batch at the founder's request to reserve consolidated validation for the local environment.
+
 ## Current implementation checkpoint — 2026-12-05
 
-**Current main commit:** `95dc6552ec946b9501f160921b87dbf2d663e01a`.
+**Current main commit:** `31148349df680711632fdcd84eab1ce5c76e23bc` (public research source-fetch integration; focused tests added but not yet executed).
 
 **Latest code verification:** GitHub Actions run [47528322318](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47528322318) passed on this exact commit: **2,045 backend/PostgreSQL tests passed in 161.51 seconds**; frontend TypeScript check and production build passed; hardened runtime image verification, PostgreSQL role bootstrap, Alembic graph checks, disposable PostgreSQL migration upgrade and Python compilation passed. This is a successful CI run, not consolidated security/release validation.
 

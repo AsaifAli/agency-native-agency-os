@@ -25,11 +25,15 @@ class ResearchSourceUnavailable(RuntimeError):
 def _validate_source_url(url: str) -> str:
     if not isinstance(url, str) or len(url) > 1000:
         raise ResearchSourceUnavailable("Invalid source URL")
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").lower().rstrip(".")
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError as exc:
+        raise ResearchSourceUnavailable("Invalid source URL") from exc
     if (
         parsed.scheme != "https" or not host or parsed.username or parsed.password
-        or parsed.port not in (None, 443) or parsed.fragment
+        or port not in (None, 443) or parsed.fragment
     ):
         raise ResearchSourceUnavailable("Invalid source URL")
     if host in {"localhost", "localhost.localdomain"} or host.endswith(
@@ -77,7 +81,6 @@ def fetch_public_research_source(
                     "formats": ["markdown"],
                     "onlyMainContent": True,
                     "timeout": 20_000,
-                    "parsePDF": False,
                 },
             )
     except httpx.HTTPError as exc:
