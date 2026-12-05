@@ -74,3 +74,9 @@ No local model or local inference is used. Do not enable external side effects t
 - Receivables follow-up is the only one of these three workflows that receives invoice ledger facts, and its draft remains a review-only artifact.
 - Approved knowledge with an explicit `legal_hold` retention policy remains eligible after its ordinary `retention_until` date. Effective windows and classification checks still apply.
 - Commercial data remains ineligible for Managed Agents unless a documented, client-specific authorization path exists. This implementation does not weaken that gate or grant workspace-wide commercial access.
+
+
+## Draft contract hardening
+
+- Proposal drafts reject binding financial keys recursively, including nested commercial-terms objects; required problem/scope text, deliverables and acceptance measures must be present and non-empty.
+- Receivables drafts must provide an exact ledger-facts object with no additional unverified fields; each value is compared against the current issued invoice.

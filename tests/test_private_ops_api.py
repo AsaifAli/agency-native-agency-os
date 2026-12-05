@@ -569,3 +569,46 @@ def test_legal_hold_knowledge_can_be_cited_in_business_draft_after_retention_dat
         assert result["status"] == "draft"
     finally:
         db.close()
+
+
+
+def test_meeting_proposal_draft_rejects_nested_binding_pricing_fields():
+    from pydantic import ValidationError
+    from app.business_workflows import BusinessDraftSaveInput
+
+    with pytest.raises(ValidationError):
+        BusinessDraftSaveInput.model_validate({
+            "kind": "meeting_proposal",
+            "source_refs": [{"type": "opportunity", "id": "opportunity-1"}],
+            "content": {
+                "problem_statement": "The current workflow is fragmented.",
+                "scope_summary": "Design a governed document workflow.",
+                "deliverables": ["Workflow design"],
+                "assumptions": [],
+                "exclusions": [],
+                "dependencies": [],
+                "acceptance_measures": ["Approved workflow blueprint"],
+                "open_questions": [],
+                "source_citations": ["opportunity-1"],
+                "commercial_terms": {"proposed_price": 250000, "currency": "INR"},
+            },
+        })
+
+
+def test_receivables_draft_rejects_extra_unverified_ledger_fields(private_ops_client):
+    from types import SimpleNamespace
+    from app.business_workflows import BusinessDraftSaveInput
+    from pydantic import ValidationError
+
+    c = private_ops_client
+    with pytest.raises(ValidationError):
+        BusinessDraftSaveInput.model_validate({
+            "kind": "receivable_followup",
+            "source_refs": [{"type": "invoice", "id": "invoice-1"}],
+            "content": {
+                "message_draft": "Please review the outstanding invoice.",
+                "ledger_facts": {"invoice_id": "invoice-1", "unexpected_balance": 1},
+                "open_questions": [],
+                "source_citations": ["invoice-1"],
+            },
+        })

@@ -71,6 +71,23 @@ class BusinessContextReadOutput(BaseModel):
     guardrails: list[str]
 
 
+def _contains_forbidden_pricing_field(value: Any) -> bool:
+    forbidden = {
+        "amount", "amountminor", "price", "pricing", "pricingmodel",
+        "quotedamount", "rate", "unitprice", "hourlyrate", "currency",
+        "currencycode", "subtotal", "tax", "discount", "paymentterms",
+        "fee", "fees",
+    }
+    if isinstance(value, dict):
+        for key, nested in value.items():
+            normalized = "".join(character for character in key.casefold() if character.isalnum())
+            if normalized in forbidden or _contains_forbidden_pricing_field(nested):
+                return True
+    elif isinstance(value, list):
+        return any(_contains_forbidden_pricing_field(item) for item in value)
+    return False
+
+
 class BusinessDraftSaveInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: BusinessKind
@@ -98,10 +115,21 @@ class BusinessDraftSaveInput(BaseModel):
                 raise ValueError(f"{field} must be a list of non-empty strings")
         if not self.content["source_citations"]:
             raise ValueError("At least one source citation is required")
-        if self.kind == "meeting_proposal" and {
-            "amount_minor", "price", "pricing", "quoted_amount", "rate", "currency"
-        }.intersection(key.casefold() for key in self.content):
-            raise ValueError("Proposal drafts cannot set or imply binding pricing")
+        required_text = {
+            "front_desk": ("summary", "suggested_reply", "recommended_next_step"),
+            "meeting_proposal": ("problem_statement", "scope_summary"),
+            "receivable_followup": ("message_draft",),
+        }[self.kind]
+        if any(
+            not isinstance(self.content.get(field), str) or not self.content[field].strip()
+            for field in required_text
+        ):
+            raise ValueError("Required draft text fields must be non-empty strings")
+        if self.kind == "meeting_proposal":
+            if not self.content["deliverables"] or not self.content["acceptance_measures"]:
+                raise ValueError("Proposal drafts require deliverables and acceptance measures")
+            if _contains_forbidden_pricing_field(self.content):
+                raise ValueError("Proposal drafts cannot set or imply binding pricing")
         if self.kind == "receivable_followup" and not isinstance(self.content["ledger_facts"], dict):
             raise ValueError("ledger_facts must be an object")
         return self
@@ -490,7 +518,11 @@ def save_business_draft(db: Session, payload: dict, identity) -> dict[str, str]:
             "due_date": _iso(invoice.due_date),
             "status": invoice.status,
         }
-        if not isinstance(facts, dict) or any(facts.get(key) != value for key, value in expected.items()):
+        if (
+            not isinstance(facts, dict)
+            or set(facts) != set(expected)
+            or any(facts.get(key) != value for key, value in expected.items())
+        ):
             raise HTTPException(422, "Receivables draft ledger_facts must exactly match the current invoice record")
     try:
         safe_content, _ = protect_untrusted_payload(payload["content"])
