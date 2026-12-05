@@ -109,7 +109,7 @@ The native-source cleanup commit (`80b989ae611b08d9a9c37925195517417ba79b05`) pa
 
 This repository is a substantial development foundation, **not a production-ready or fully autonomous agency OS**. See `IMPLEMENTATION_STATUS.md` for the remaining work and evidence boundaries.
 
-## Agent operating documents
+## Security assurance integrations\n\n- [Red Team and Strix isolated-runner integration](docs/STRIX_ISOLATED_RUNNER_INTEGRATION.md) — current governed synthetic assessment path, Strix review, sandbox boundary and adapter acceptance gates.\n\n## Agent operating documents
 
 - [AGENTS.md](AGENTS.md) — entry point and hierarchy for all agents and contributors.
 - [INSTRUCTIONS.md](INSTRUCTIONS.md) — mandatory operating, engineering and security rules.

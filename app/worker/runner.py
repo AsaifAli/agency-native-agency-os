@@ -100,27 +100,28 @@ def _run_red_team_attempts(
     evidence_storage: PrivateObjectStorage | None = None,
     stop_event: Event | None = None,
 ) -> int:
-    """Process a bounded number of queued attempts inside the leased workspace."""
+    """Process only founder-authorized synthetic assessments on this worker.
+
+    Strix is intentionally not loaded into this process. A future Strix worker
+    must implement the separately reviewed isolated-runner contract and may not
+    inherit this in-process fixture adapter.
+    """
+    if not settings.red_team_synthetic_runner_enabled:
+        return 0
     processed = 0
-    synthetic_runners = None
-    if settings.red_team_synthetic_runner_enabled:
-        # This registry targets only the in-process synthetic fixture.
-        # The processor independently enforces synthetic:// asset + data-class scope.
-        synthetic_runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
+    synthetic_runners = build_synthetic_scenario_runners(SyntheticSecurityTarget())
     for _ in range(min(batch_size, 10)):
         if stop_event is not None and stop_event.is_set():
             break
-        processor_kwargs = {
-            "session_factory": session_factory,
-            "worker_id": worker_id,
-            "lease_seconds": min(settings.worker_lease_seconds, 300),
-            "evidence_storage": evidence_storage,
-            "cancel_event": stop_event,
-        }
-        if synthetic_runners is not None:
-            processor_kwargs["scenario_runners"] = synthetic_runners
-            processor_kwargs["synthetic_only"] = True
-        if not process_one_red_team_attempt(**processor_kwargs):
+        if not process_one_red_team_attempt(
+            session_factory=session_factory,
+            worker_id=worker_id,
+            lease_seconds=min(settings.worker_lease_seconds, 300),
+            evidence_storage=evidence_storage,
+            cancel_event=stop_event,
+            scenario_runners=synthetic_runners,
+            synthetic_only=True,
+        ):
             break
         processed += 1
     return processed

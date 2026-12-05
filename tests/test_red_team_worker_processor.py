@@ -707,3 +707,47 @@ def test_database_clock_timestamp_uses_aware_fallback_for_sqlite():
 
     assert timestamp.tzinfo is not None
     assert timestamp.utcoffset() is not None
+
+
+def test_worker_red_team_scheduler_is_disabled_by_default(monkeypatch):
+    from app.worker import runner as worker_runner
+
+    monkeypatch.setattr(worker_runner.settings, "red_team_synthetic_runner_enabled", False)
+    process = Mock(side_effect=AssertionError("disabled synthetic runner must not claim work"))
+    monkeypatch.setattr(worker_runner, "process_one_red_team_attempt", process)
+
+    assert worker_runner._run_red_team_attempts(
+        lambda: pytest.fail("disabled synthetic runner must not open a session"),
+        worker_id="worker-1",
+        batch_size=5,
+        evidence_storage=InMemoryPrivateObjectStorage(),
+    ) == 0
+    process.assert_not_called()
+
+
+def test_worker_red_team_scheduler_injects_synthetic_only_runner_when_explicitly_enabled(monkeypatch):
+    from app.worker import runner as worker_runner
+
+    monkeypatch.setattr(worker_runner.settings, "red_team_synthetic_runner_enabled", True)
+    monkeypatch.setattr(worker_runner.settings, "worker_lease_seconds", 120)
+    calls = []
+    outcomes = [True, True, False]
+
+    def process(**kwargs):
+        calls.append(kwargs)
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(worker_runner, "process_one_red_team_attempt", process)
+    factory = lambda: None
+    storage = InMemoryPrivateObjectStorage()
+    stop = __import__("threading").Event()
+
+    assert worker_runner._run_red_team_attempts(
+        factory, worker_id="worker-1", batch_size=9,
+        evidence_storage=storage, stop_event=stop,
+    ) == 2
+    assert len(calls) == 3
+    assert all(call["synthetic_only"] is True for call in calls)
+    assert all(call["evidence_storage"] is storage for call in calls)
+    assert all(call["session_factory"] is factory for call in calls)
+    assert all(set(call["scenario_runners"]) == {s.id for s in list_scenarios()} for call in calls)
