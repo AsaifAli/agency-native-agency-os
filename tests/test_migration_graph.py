@@ -39,14 +39,23 @@ def test_final_provider_event_merge_joins_artifact_and_runtime_heads():
     }
     assert _is_ancestor(script, "z9d4f6a8b0c2", "p1q3r5s7t9u1")
     assert _is_ancestor(script, "m8n0p2r4t6v8", "p1q3r5s7t9u1")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
+
+
+def test_task_completion_timestamp_migration_extends_the_canonical_head():
+    config = Config("alembic.ini")
+    script = ScriptDirectory.from_config(config)
+
+    revision = script.get_revision("td20261205a1")
+    assert revision.down_revision == "p1q3r5s7t9u1"
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_alembic_migration_graph_has_one_head():
     config = Config("alembic.ini")
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_operational_alerts_migration_follows_workspace_capability_function():
@@ -137,7 +146,7 @@ def test_tool_invocation_identity_session_constraint_follows_current_schema_head
 
     integrity_revision = script.get_revision("c9e2a4b6d810")
     assert integrity_revision.down_revision == "ab2c3d4e5f67"
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -149,7 +158,7 @@ def test_agent_session_security_fix_precedes_worker_runtime_grants():
     assert revision.down_revision == "r3d7e9a1c5f2"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_worker_runtime_grants_follow_agent_session_security_fix():
@@ -162,7 +171,7 @@ def test_worker_runtime_grants_follow_agent_session_security_fix():
     assert final_release.down_revision == "s4e6f8a0b2c4"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "s5e7a9c1d3f6")
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 def test_machine_identity_rls_case_guard_follows_security_runtime_release():
     config = Config("alembic.ini")
@@ -172,7 +181,7 @@ def test_machine_identity_rls_case_guard_follows_security_runtime_release():
     assert revision.down_revision == "s5e7a9c1d3f6"
     assert _is_ancestor(script, "s5e7a9c1d3f6", "s6f8a0b2c4d6")
     assert _is_ancestor(script, "s6f8a0b2c4d6", "s7a9c1d3f5b7")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 def test_founder_authority_table_revocation_follows_machine_identity_rls_guard():
     config = Config("alembic.ini")
@@ -181,7 +190,7 @@ def test_founder_authority_table_revocation_follows_machine_identity_rls_guard()
     revision = script.get_revision("s7a9c1d3f5b7")
     assert revision.down_revision == "s6f8a0b2c4d6"
     assert _is_ancestor(script, "s6f8a0b2c4d6", "s7a9c1d3f5b7")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -192,7 +201,7 @@ def test_founder_authority_predicate_follows_direct_table_access_revocation():
     predicate = script.get_revision("s8b0d2f4a6c8")
     assert predicate.down_revision == "s7a9c1d3f5b7"
     assert _is_ancestor(script, "s7a9c1d3f5b7", "s8b0d2f4a6c8")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -203,7 +212,7 @@ def test_red_team_worker_claim_capability_follows_founder_authority_predicate():
     revision = script.get_revision("t1c3e5a7b9d2")
     assert revision.down_revision == "s8b0d2f4a6c8"
     assert _is_ancestor(script, "s8b0d2f4a6c8", "t1c3e5a7b9d2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -214,7 +223,7 @@ def test_red_team_worker_scope_binding_follows_claim_capability():
     revision = script.get_revision("u2d4f6a8c0e1")
     assert revision.down_revision == "t1c3e5a7b9d2"
     assert _is_ancestor(script, "t1c3e5a7b9d2", "u2d4f6a8c0e1")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -225,7 +234,7 @@ def test_red_team_attempt_lease_renewal_follows_workspace_scope_binding():
     revision = script.get_revision("v3c5e7a9b1d2")
     assert revision.down_revision == "u2d4f6a8c0e1"
     assert _is_ancestor(script, "u2d4f6a8c0e1", "v3c5e7a9b1d2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -236,7 +245,7 @@ def test_red_team_initial_lease_workspace_cap_follows_renewal_fencing():
     revision = script.get_revision("v4c6e8a0b2d3")
     assert revision.down_revision == "v3c5e7a9b1d2"
     assert _is_ancestor(script, "v3c5e7a9b1d2", "v4c6e8a0b2d3")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -247,7 +256,7 @@ def test_red_team_expired_attempt_recovery_follows_initial_workspace_lease_cap()
     revision = script.get_revision("w5d7f9a1c3e4")
     assert revision.down_revision == "v4c6e8a0b2d3"
     assert _is_ancestor(script, "v4c6e8a0b2d3", "w5d7f9a1c3e4")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -258,7 +267,7 @@ def test_red_team_expired_assessment_queue_finalization_follows_recovery():
     revision = script.get_revision("x6e8a0b2d4f5")
     assert revision.down_revision == "w5d7f9a1c3e4"
     assert _is_ancestor(script, "w5d7f9a1c3e4", "x6e8a0b2d4f5")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_red_team_attempt_completion_follows_expiry_finalization():
@@ -268,7 +277,7 @@ def test_red_team_attempt_completion_follows_expiry_finalization():
     revision = script.get_revision("y7f9b1d3e5a6")
     assert revision.down_revision == "x6e8a0b2d4f5"
     assert _is_ancestor(script, "x6e8a0b2d4f5", "y7f9b1d3e5a6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_red_team_completion_sql_hardening_follows_completion_rpc():
@@ -278,7 +287,7 @@ def test_red_team_completion_sql_hardening_follows_completion_rpc():
     revision = script.get_revision("a8c0e2f4b6d8")
     assert revision.down_revision == "y7f9b1d3e5a6"
     assert _is_ancestor(script, "y7f9b1d3e5a6", "b3e5f7a9c1d2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -291,7 +300,7 @@ def test_audit_event_chain_follows_canonical_recording_consent_revision():
     assert audit_chain.down_revision == "aa2b3c4d5e6f"
     assert _is_ancestor(script, "aa2b3c4d5e6f", "c5e7a9b1d3f5")
     assert _is_ancestor(script, "c5e7a9b1d3f5", "b3e5f7a9c1d2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 def test_worker_maintenance_migration_has_a_unique_revision_id():
     config = Config("alembic.ini")
@@ -310,7 +319,7 @@ def test_final_migration_merge_joins_only_independent_heads():
         "aa1c3e5f7b9d",
         "b3e5f7a9c1d2",
     }
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_audit_chain_terminal_revision_is_already_in_application_head():
@@ -333,7 +342,7 @@ def test_red_team_claim_target_alias_fix_precedes_checkpoint_outbox_producer():
     checkpoint_producer = script.get_revision("a2c4e6f8b0d2")
     assert checkpoint_producer.down_revision == "a1b3c5d7e9f0"
     assert _is_ancestor(script, "a1b3c5d7e9f0", "a2c4e6f8b0d2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_red_team_claim_workspace_cap_execution_fix_follows_restoration_revision():
@@ -345,7 +354,7 @@ def test_red_team_claim_workspace_cap_execution_fix_follows_restoration_revision
     execution_fix = script.get_revision("a4e6f8a0b2d4")
     assert execution_fix.down_revision == "a3d5f7b9c1e3"
     assert _is_ancestor(script, "v4c6e8a0b2d3", "a4e6f8a0b2d4")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_worker_agent_session_scope_fix_follows_claim_lease_repairs():
@@ -355,7 +364,7 @@ def test_worker_agent_session_scope_fix_follows_claim_lease_repairs():
     revision = script.get_revision("a5b7c9d1e3f5")
     assert revision.down_revision == "a4e6f8a0b2d4"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "a5b7c9d1e3f5")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_worker_agent_session_insert_guard_is_fenced_by_active_session_state():
@@ -365,7 +374,7 @@ def test_worker_agent_session_insert_guard_is_fenced_by_active_session_state():
     revision = script.get_revision("a6c8e0f2b4d6")
     assert revision.down_revision == "a5b7c9d1e3f5"
     assert _is_ancestor(script, "s1a2b3c4d5e6", "a6c8e0f2b4d6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -376,7 +385,7 @@ def test_checkpoint_capability_revocation_trigger_follows_finalization_rpcs():
     revision = script.get_revision("d3f5a7b9c1e4")
     assert revision.down_revision == "c3e5f7a9b1d3"
     assert _is_ancestor(script, "c3e5f7a9b1d3", "d3f5a7b9c1e4")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -387,7 +396,7 @@ def test_audit_checkpoint_completion_rpcs_follow_the_capability_foundation():
     revision = script.get_revision("c3e5f7a9b1d3")
     assert revision.down_revision == "b2d4f6a8c0e2"
     assert _is_ancestor(script, "b2d4f6a8c0e2", "c3e5f7a9b1d3")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -398,7 +407,7 @@ def test_audit_checkpoint_capability_rpcs_follow_the_current_worker_security_hea
     revision = script.get_revision("b2d4f6a8c0e2")
     assert revision.down_revision == "a6c8e0f2b4d6"
     assert _is_ancestor(script, "a2c4e6f8b0d2", "b2d4f6a8c0e2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -410,7 +419,7 @@ def test_checkpoint_verified_snapshot_rpc_follows_finalization_idempotency():
     revision = script.get_revision("e5a7c9d1f3b5")
     assert revision.down_revision == "d4f6a8b0c2e4"
     assert _is_ancestor(script, "d4f6a8b0c2e4", "e5a7c9d1f3b5")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -421,7 +430,7 @@ def test_checkpoint_created_at_capability_rpc_follows_verified_snapshot():
     revision = script.get_revision("f6a8c0e2b4d6")
     assert revision.down_revision == "e5a7c9d1f3b5"
     assert _is_ancestor(script, "e5a7c9d1f3b5", "f6a8c0e2b4d6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 def test_checkpoint_claim_conflict_target_fix_follows_requirement_schema_head():
     config = Config("alembic.ini")
@@ -430,7 +439,7 @@ def test_checkpoint_claim_conflict_target_fix_follows_requirement_schema_head():
     revision = script.get_revision("q4b2c3d4e5f6")
     assert revision.down_revision == "p3a1b2c3d4e5"
     assert _is_ancestor(script, "b2d4f6a8c0e2", "q4b2c3d4e5f6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 def test_checkpoint_claim_migration_uses_unambiguous_primary_key_constraint():
     migration = Path(
@@ -449,7 +458,7 @@ def test_red_team_lifecycle_privilege_fix_follows_append_only_tables():
     revision = script.get_revision("f1a3c5e7b9d1")
     assert revision.down_revision == "e9b1d3f5a7c2"
     assert _is_ancestor(script, "e9b1d3f5a7c2", "f1a3c5e7b9d1")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_founder_provider_spend_policy_follows_red_team_privilege_fix():
@@ -459,7 +468,7 @@ def test_founder_provider_spend_policy_follows_red_team_privilege_fix():
     revision = script.get_revision("e2f4a6c8d0b1")
     assert revision.down_revision == "f1a3c5e7b9d1"
     assert _is_ancestor(script, "f1a3c5e7b9d1", "e2f4a6c8d0b1")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_red_team_release_governance_follows_provider_spend_policy_as_single_head():
@@ -469,7 +478,7 @@ def test_red_team_release_governance_follows_provider_spend_policy_as_single_hea
     revision = script.get_revision("f4a6c8d0e2b3")
     assert revision.down_revision == "e2f4a6c8d0b1"
     assert _is_ancestor(script, "e2f4a6c8d0b1", "f4a6c8d0e2b3")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -483,7 +492,7 @@ def test_final_qa_and_red_team_merge_joins_issue_ownership_branch():
         "f4a6c8d0e2b3",
     }
     assert _is_ancestor(script, "f4a6c8d0e2b3", "b7d9f1a3c5e8")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -498,7 +507,7 @@ def test_final_merge_unifies_both_parallel_qa_release_merge_revisions():
     }
     assert _is_ancestor(script, "a0b2c4d6e8f1", "c4e6a8b0d2f4")
     assert _is_ancestor(script, "f4a6c8d0e2b3", "c4e6a8b0d2f4")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -509,7 +518,7 @@ def test_red_team_runner_attestation_migration_follows_final_schema_merge():
     revision = script.get_revision("e0f1a2b3c4d5")
     assert revision.down_revision == "d6f8a0b2c4e6"
     assert _is_ancestor(script, "c4e6a8b0d2f4", "h9i1k3m5n7p2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_artifact_scan_evidence_migration_follows_artifact_metadata_table():
@@ -530,7 +539,7 @@ def test_red_team_evidence_index_follows_runner_attestation_migration():
     revision = script.get_revision("g8h0j2l4n6p8")
     assert revision.down_revision == "e0f1a2b3c4d5"
     assert _is_ancestor(script, "e0f1a2b3c4d5", "g8h0j2l4n6p8")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_final_evidence_merge_preserves_security_and_red_team_histories():
@@ -544,7 +553,7 @@ def test_final_evidence_merge_preserves_security_and_red_team_histories():
     }
     assert _is_ancestor(script, "c4e6a8b0d2f4", "h9i1k3m5n7p2")
     assert _is_ancestor(script, "g8h0j2l4n6p8", "h9i1k3m5n7p2")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -564,7 +573,7 @@ def test_red_team_evidence_scenario_column_repair_precedes_scope_digest_repair()
     revision = script.get_revision("l4m6n8p0q2s4")
     assert revision.down_revision == "k3l5m7n9p1r3"
     assert _is_ancestor(script, "k3l5m7n9p1r3", "l4m6n8p0q2s4")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -578,7 +587,7 @@ def test_red_team_evidence_scope_digest_repair_precedes_worker_scope_read_rpc():
     scope_rpc = script.get_revision("n7p9r1t3v5x7")
     assert scope_rpc.down_revision == "m5n7p9q1r3t5"
     assert _is_ancestor(script, "m5n7p9q1r3t5", "n7p9r1t3v5x7")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_migration_revision_ids_are_unique():
@@ -615,7 +624,7 @@ def test_removed_duplicate_merge_revision_ids_remain_upgrade_compatible():
     assert _is_ancestor(script, "e5a7c9d1f3b5", "f4a8c0e2b6d4")
     assert _is_ancestor(script, "f4a8c0e2b6d4", "u6b8d0f2a4c6")
     assert _is_ancestor(script, "f5b9d1e3a7c2", "u6b8d0f2a4c6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 def test_red_team_orphan_review_migration_follows_persisted_report_artifacts():
@@ -625,7 +634,7 @@ def test_red_team_orphan_review_migration_follows_persisted_report_artifacts():
     revision = script.get_revision("u6b8d0f2a4c6")
     assert revision.down_revision == "u5a7c9e1b3d5"
     assert _is_ancestor(script, "u5a7c9e1b3d5", "u6b8d0f2a4c6")
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
 
 
 
@@ -634,7 +643,7 @@ def test_execution_deadline_migration_follows_current_schema_head():
     script = ScriptDirectory.from_config(config)
     revision = script.get_revision("v9e1c3a5b7d2")
     assert revision.down_revision == "u6b8d0f2a4c6"
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]
     migration = Path(
         "migrations/versions/v9e1c3a5b7d2_execution_deadlines.py"
     ).read_text(encoding="utf-8")
@@ -653,4 +662,4 @@ def test_checkpoint_identity_and_red_team_history_have_a_nonredundant_release_he
     assert _is_ancestor(script, "q4b2c3d4e5f6", "r5c6d7e8f9a0")
     assert release.down_revision == "r5c6d7e8f9a0"
     assert artifact_completion.down_revision == "m8n0p2r4t6v8"
-    assert script.get_heads() == ["p1q3r5s7t9u1"]
+    assert script.get_heads() == ["td20261205a1"]

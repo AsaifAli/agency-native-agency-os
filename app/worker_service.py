@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.red_team_attestation import validate_runner_attestation_envelope
+from app.task_lifecycle import mark_task_succeeded
 from app.models import (
     AuditEvent,
     Execution,
@@ -164,8 +165,11 @@ def _sync_task_delegation(db: Session, execution: Execution, state: str,
     if task is None:
         return
     transitioned_at = datetime.now(timezone.utc)
-    task.status = state
-    task.completed_at = transitioned_at if state == "succeeded" else None
+    if state == "succeeded":
+        mark_task_succeeded(task, completed_at=transitioned_at)
+    else:
+        task.status = state
+        task.completed_at = None
     row = db.query(Delegation).filter_by(
         org_id=execution.org_id, workspace_id=execution.workspace_id,
         child_task_id=task.id,

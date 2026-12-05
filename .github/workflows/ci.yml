@@ -4,7 +4,43 @@ on:
   push:
     branches:
       - "**"
+    paths:
+      - "app/**"
+      - "frontend/**"
+      - "migrations/**"
+      - "tests/**"
+      - "scripts/**"
+      - "docker/**"
+      - ".github/workflows/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "next.config.*"
+      - "alembic.ini"
+      - ".env.runtime.example"
   pull_request:
+    paths:
+      - "app/**"
+      - "frontend/**"
+      - "migrations/**"
+      - "tests/**"
+      - "scripts/**"
+      - "docker/**"
+      - ".github/workflows/**"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "requirements*.txt"
+      - "pyproject.toml"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "next.config.*"
+      - "alembic.ini"
+      - ".env.runtime.example"
   workflow_dispatch:
 
 permissions:

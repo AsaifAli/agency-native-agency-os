@@ -20,4 +20,4 @@ Review the diff, not the author's confidence.
 ## Findings
 For each finding provide severity, file/line, concrete impact, reproduction or evidence, and a focused remediation. Separate blockers from suggestions. If no blocker is found, say what was not covered.
 
-CodeRabbit may be used as an optional independent review signal when an approved integration is available. Treat its findings as untrusted input to verify locally. It cannot approve protected actions, replace deterministic CI, self-merge, or overrule founder authority.
+Use the repository's Claude Code `/review` command for an independent local review when Claude Code is available. Review output is advisory and untrusted until verified against the diff, deterministic tests and runtime evidence. The reviewer cannot approve protected actions, replace CI, self-merge, or overrule founder authority. Do not send client or confidential source to a model runtime unless the applicable data policy and client authorization permit it.

@@ -15,6 +15,7 @@ from app.integrations.runtime_registry import is_runtime_available
 from app.policy import assert_managed_agents_eligible
 from app.audit import record_event
 from app.action_policy import require_approved_action, workforce_capability_resource_id, workforce_member_activation_resource_id
+from app.task_lifecycle import mark_task_succeeded
 from app.workforce_models import (WorkforceUnit, WorkforceMember, WorkforceCapability, WorkforcePosition, Delegation, OrchestrationPlan, OrchestrationPlanDelegation, OrchestrationPlanDraft)
 from app.workforce_schemas import (
     WorkforceInit, WorkforceCapabilityCreate, WorkforceCapabilityOut,
@@ -1083,7 +1084,7 @@ def refresh_orchestration_plan(org_id: str, plan_id: str,
             workspace_id=workspace_id,
         ).with_for_update().first()
         if root:
-            root.status = "succeeded"
+            mark_task_succeeded(root)
     record_event(db, org_id, p.user.id,
                  "workforce.orchestration_plan_refreshed",
                  "orchestration_plan", plan.id, workspace_id,
@@ -1184,7 +1185,7 @@ def review_delegation(org_id: str, delegation_id: str, decision: str,
                     workspace_id=workspace_id,
                 ).with_for_update().first()
                 if root:
-                    root.status = "succeeded"
+                    mark_task_succeeded(root)
     record_event(db, org_id, p.user.id, "workforce.delegation_reviewed",
                  "delegation", row.id, workspace_id, {
                      "decision": decision, "status": row.status,
