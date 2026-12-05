@@ -1,6 +1,6 @@
 # Agency OS — authoritative implementation status
 
-> Updated 2026-12-06 against `main` at `644b188228dd74f4d9139a840d137a7f3100fc4d`.
+> Updated 2026-12-06 against `main` at `7541f6152aa28819bfa7f8487fc8fbd7b33535a0`.
 > This top-level status is authoritative. Older dated checkpoint sections below are historical snapshots; later implementation entries supersede earlier "remaining" statements.
 
 ## Current implementation disposition
