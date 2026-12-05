@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -12,6 +11,7 @@ from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.db import get_db
 from app.domain_models import Lead, LeadResearchDraft, LeadResearchRecord
+from app.revenue_company_identity import find_company_name_duplicate
 from app.models import Workspace
 
 router = APIRouter(tags=["revenue-research-review"])
@@ -120,19 +120,12 @@ def promote_lead_research_draft(
     if draft.status != "approved":
         raise HTTPException(409, "Research draft must be approved before CRM promotion")
 
-    # Serialize promotion against workspace CRM lead creation and require
-    # founder review when an exact normalized company-name match already exists.
+    # Serialize promotion against workspace CRM lead creation and block
+    # conservative cross-source company identity matches for founder review.
     db.query(Workspace).filter_by(id=workspace_id, org_id=org_id).with_for_update().first()
-    normalized_company_name = draft.company_name.strip().lower()
-    possible_duplicate = (
-        db.query(Lead)
-        .filter(
-            Lead.org_id == org_id,
-            Lead.workspace_id == workspace_id,
-            func.lower(func.trim(Lead.company_name)) == normalized_company_name,
-        )
-        .order_by(Lead.created_at.asc(), Lead.id.asc())
-        .first()
+    possible_duplicate = find_company_name_duplicate(
+        db, Lead, org_id=org_id, workspace_id=workspace_id,
+        company_name=draft.company_name,
     )
     if possible_duplicate is not None:
         raise HTTPException(

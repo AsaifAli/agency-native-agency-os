@@ -32,6 +32,7 @@ All input is passed through the Data Protection Gateway before schema validation
 5. Only an approved draft can be promoted.
 6. Promotion creates a CRM lead and its `LeadResearchRecord` in one database transaction, attributes the CRM creation to the approving founder, marks the draft `promoted`, and writes an audit event.
 7. Repeated promotion requests return the existing lead rather than creating a duplicate.
+8. Before promotion, a conservative company identity check compares the candidate against CRM leads in the same organization/workspace, normalizing common terminal legal forms (for example, Inc., Ltd. and Pvt. Ltd.). A possible match returns HTTP 409 for founder review; no automatic merge occurs. This is deterministic normalization, not fuzzy matching or global entity resolution.
 
 No step sends email, calls prospects, adds contact details, changes consent, or dispatches external communications.
 
@@ -47,7 +48,7 @@ All three routes require Founder Authority in the target organization. Promotion
 
 - [x] Founder review and promotion UI added at `/research-drafts` in PR #39; frontend build verification remains pending.
 - [x] Add a single-URL public source fetch adapter/tool for explicit agent-supplied URLs (Firecrawl v2, DPG-sanitized, bounded, fail-closed). This is not a discovery crawler or claim verifier; account/key and external security controls remain unconfigured.
-- Add broader company deduplication across different source references.
+- [x] Add conservative cross-source company identity deduplication at founder promotion: Unicode/case/punctuation normalization and terminal legal-form suffix handling are compared only within the exact organization/workspace. Ambiguous/fuzzy entity resolution remains intentionally out of scope; possible matches block promotion for founder review rather than auto-merging.
 - Add client-specific data policy and runtime eligibility before any commercial/client data is admitted.
 - Add controlled Revenue tools for CRM updates, opportunity creation and proposal preparation.
 - Keep outbound communication, pricing, contracts and payments behind their existing approval and suppression controls.

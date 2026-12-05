@@ -4,7 +4,7 @@
 
 ## Public research source-fetch integration — 2026-12-05
 
-**Code commit:** `31148349df680711632fdcd84eab1ce5c76e23bc`.
+**Code commits:** `31148349df680711632fdcd84eab1ce5c76e23bc` (initial adapter) and `c2f44878cec34dd5eae26963b0ae3c72d9664c50` (URL parsing and provider request hardening).
 
 - Added the workspace-scoped, public-data-only `revenue.lead.research.source.fetch` tool and fixed-endpoint Firecrawl v2 adapter.
 - The adapter accepts one explicit public HTTPS URL, does not follow redirects at the application HTTP client, rejects Firecrawl-reported cross-host final URLs, bounds content to 20,000 characters and passes title/body through the Data Protection Gateway. The provider key is process-environment-only (`FIRECRAWL_API_KEY`) and missing configuration fails closed.
@@ -14,7 +14,7 @@
 
 ## Current implementation checkpoint — 2026-12-05
 
-**Current main commit:** `31148349df680711632fdcd84eab1ce5c76e23bc` (public research source-fetch integration; focused tests added but not yet executed).
+**Current main commit:** `c2f44878cec34dd5eae26963b0ae3c72d9664c50` (public research source-fetch URL hardening; focused tests added but not yet executed).
 
 **Latest code verification:** GitHub Actions run [47528322318](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47528322318) passed on this exact commit: **2,045 backend/PostgreSQL tests passed in 161.51 seconds**; frontend TypeScript check and production build passed; hardened runtime image verification, PostgreSQL role bootstrap, Alembic graph checks, disposable PostgreSQL migration upgrade and Python compilation passed. This is a successful CI run, not consolidated security/release validation.
 
