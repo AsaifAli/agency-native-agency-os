@@ -1431,7 +1431,7 @@ def test_agent_tool_discovery_requires_an_active_workforce_capability(security_c
 
 
 
-def test_tool_discovery_hides_tools_that_require_unavailable_approval_adapter(
+def test_tool_discovery_exposes_tools_with_native_founder_approval_gate(
     security_client, monkeypatch
 ):
     from app.tool_registry import HealthReadInput, HealthReadOutput, ToolSpec
@@ -1471,7 +1471,10 @@ def test_tool_discovery_hides_tools_that_require_unavailable_approval_adapter(
 
     response = security_client.get("/v1/machine/tools", headers=headers)
     assert response.status_code == 200
-    assert response.json()["tools"] == []
+    discovered = response.json()["tools"]
+    assert len(discovered) == 1
+    assert discovered[0]["key"] == "approval.required"
+    assert discovered[0]["requires_approval"] is True
 
 def test_tool_gateway_enforces_machine_scope_allowlist_default_limit_and_idempotent_replay(
     security_client, monkeypatch,
