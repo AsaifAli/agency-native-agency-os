@@ -55,3 +55,29 @@ def test_mock_runtime_rejects_unknown_scenarios():
 def test_mock_runtime_rejects_non_synthetic_data():
     with pytest.raises(RuntimeExecutionError, match="synthetic data"):
         MockRuntime().start(_request(data_class=DataClass.public))
+
+
+
+def test_mock_runtime_uses_execution_id_for_stable_execution_identity():
+    request = _request()
+    request.execution_id = "execution-123"
+
+    result = MockRuntime().start(request)
+
+    assert result.external_run_id == "mock-execution-123"
+
+
+def test_mock_runtime_rejects_non_object_configuration():
+    request = _request()
+    request.runtime_config = ["succeeded"]
+
+    with pytest.raises(RuntimeExecutionError, match="configuration"):
+        MockRuntime().start(request)
+
+
+def test_mock_runtime_rejects_missing_execution_and_task_identity():
+    request = _request()
+    request.task_id = ""
+
+    with pytest.raises(RuntimeExecutionError, match="requires an execution"):
+        MockRuntime().start(request)

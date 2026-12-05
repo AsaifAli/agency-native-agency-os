@@ -1,8 +1,8 @@
 """Deterministic local runtime for worker lifecycle and failure-injection tests.
 
-This runtime performs no external calls and processes no client content. Scenario
-selection is restricted to an explicit, non-secret runtime_config field so tests
-can exercise the same worker recovery paths without provider credentials.
+This adapter performs no external calls and accepts synthetic data only. Scenario
+selection is an explicit, validated runtime_config field so the same worker
+lifecycle can be exercised without provider credentials.
 """
 from app.integrations.runtime import (
     AgentRuntime,
@@ -29,13 +29,18 @@ class MockRuntime(AgentRuntime):
     })
 
     def start(self, request: ExecutionRequest) -> ExecutionResult:
-        if request.data_class.value != "synthetic":
-            raise RuntimeExecutionError(
-                "Mock runtime accepts synthetic data only."
-            )
-        config = request.runtime_config or {}
+        if not isinstance(request, ExecutionRequest):
+            raise RuntimeExecutionError("Mock runtime requires an ExecutionRequest.")
+        data_class = getattr(request.data_class, "value", request.data_class)
+        if data_class != "synthetic":
+            raise RuntimeExecutionError("Mock runtime accepts synthetic data only.")
+        config = request.runtime_config
+        if config is None:
+            config = {}
+        if not isinstance(config, dict):
+            raise RuntimeExecutionError("Mock runtime configuration must be an object.")
         scenario = config.get("mock_scenario", "succeeded")
-        if scenario not in self._SCENARIOS:
+        if not isinstance(scenario, str) or scenario not in self._SCENARIOS:
             raise RuntimeExecutionError("Mock runtime scenario is not supported.")
         if scenario == "transient_failure":
             raise RuntimeTransientError("Injected mock transient failure.")
@@ -47,9 +52,14 @@ class MockRuntime(AgentRuntime):
             raise RuntimePaused("Injected mock pause.")
         if scenario == "cancelled":
             raise RuntimeCancelled("Injected mock cancellation.")
+        # The OS execution ID is stable across retries; task IDs are not unique
+        # execution identities and can collide when a task is re-run.
+        run_identity = request.execution_id or request.task_id
+        if not isinstance(run_identity, str) or not run_identity.strip():
+            raise RuntimeExecutionError("Mock runtime requires an execution or task ID.")
         return ExecutionResult(
             provider="mock",
-            external_run_id=f"mock-{request.task_id}",
+            external_run_id=f"mock-{run_identity}",
             status="succeeded",
             detail="Mock execution completed successfully.",
         )
