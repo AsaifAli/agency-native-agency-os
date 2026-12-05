@@ -38,7 +38,7 @@ def deletion_binding(*, workspace_id: str, target_kind: str, target_id: str, req
 def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestIn,
                           db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
     require_membership(org_id, principal, db)
-    role = require_role(require_membership(org_id, principal, db), {Role.owner, Role.admin, Role.operator})
+    require_role(require_membership(org_id, principal, db), {Role.owner, Role.admin, Role.operator})
     require_workspace_access(org_id, workspace_id, principal, db)
     request_id, approval_payload = deletion_binding(
         workspace_id=workspace_id, target_kind=body.target_kind, target_id=body.target_id,
@@ -48,7 +48,7 @@ def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestI
         org_id=org_id, workspace_id=workspace_id, id=request_id,
     ).one_or_none()
     if existing is not None:
-        if existing.target_kind != body.target_kind or existing.target_id != body.target_id:
+        if existing.target_kind != body.target_kind or existing.target_id != body.target_id or existing.reason != body.reason:
             raise HTTPException(409, "Deletion idempotency key conflicts")
         return {"request_id": existing.id, "status": existing.status, "replayed": True}
     if body.target_kind == "agent_session_metadata":

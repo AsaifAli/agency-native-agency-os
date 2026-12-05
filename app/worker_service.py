@@ -1355,6 +1355,7 @@ def complete_execution(
     execution.status = ExecutionStatus.succeeded
     metadata = dict(execution.request_metadata or {})
     metadata.pop("control_request", None)
+    metadata.pop("sandbox_code", None)
     execution.request_metadata = metadata
     execution.result = result
     execution.finished_at = now
@@ -1531,6 +1532,9 @@ def fail_execution(
         )
     else:
         execution.status = ExecutionStatus.failed
+        metadata = dict(execution.request_metadata or {})
+        metadata.pop("sandbox_code", None)
+        execution.request_metadata = metadata
         execution.next_retry_at = None
         execution.finished_at = now
         _sync_task_delegation(db, execution, "failed", error_code)

@@ -400,8 +400,10 @@ def create_execution(
             task_id=task_id,
             agent_id=agent_id,
             requested_by=requested_by,
+            required_capability_action=required_capability_action,
             provider_outcome=normalized_outcome,
             client_runtime_authorization_id=client_runtime_authorization_id,
+            sandbox_code=sandbox_code,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
