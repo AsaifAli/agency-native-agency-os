@@ -1,7 +1,7 @@
-"""Bounded workspace-scoped retention scrubbing for sensitive session/tool payloads.
+"""Bounded workspace-scoped retention scrubbing for payloads and derived artifact text.
 
-Identity, idempotency and audit records remain durable. Only descriptive and
-request/result payload fields are scrubbed after their configured retention.
+Identity, idempotency, source objects, scan evidence and audit records remain
+durable. Descriptive payloads and extracted-text copies are scrubbed by policy.
 """
 from __future__ import annotations
 
@@ -26,9 +26,10 @@ def purge_due_retention_data(
     """Scrub old terminal-session descriptions and completed invocation payloads.
 
     The caller must provide a workspace-scoped worker or authorized human
-    session. This function never deletes rows, keys, hashes, statuses or audit.
-    Each table is independently bounded by limit. Artifact extracted text is
-    scrubbed after its configured age from inspection and never under legal hold.
+    session. It never deletes source rows, idempotency keys, source object bytes,
+    scan evidence or audit records. Artifact-derived text and its digest are
+    cleared after the configured age from inspection, except under legal hold.
+    Each table is independently bounded by limit.
     """
     if not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
