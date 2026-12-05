@@ -18,7 +18,7 @@ A runtime agent must have all of the following before it can call either tool:
 1. An active Agent Registry version and active non-founder-reserved workforce member in the exact workspace.
 2. A founder-provisioned machine identity with tools:invoke, tool:business.workflow.context.read and/or tool:business.workflow.draft.save scopes.
 3. An active workforce capability grant for the exact tool key and corresponding action (business.context.read or business.draft.create), commercial data class, and workspace scope.
-4. An execution pinned to an eligible Claude Managed Agents AgentVersion with commercial-data authorization. The provider remains beta and is not ZDR/HIPAA-BAA eligible; confidential, regulated and client-restricted workloads remain blocked unless a separately eligible runtime and authorization are proven.
+4. **Not currently satisfiable for commercial data.** Managed Agents execution creation and worker dispatch reject commercial data because a client-scoped authorization record and client-bound Task/Execution relationship have not yet been implemented. The provider remains beta and is not ZDR/HIPAA-BAA eligible; confidential and regulated workloads remain blocked.
 5. A task prompt that names the workflow and source record IDs. The tool validates those IDs against the exact organization/workspace and verifies client consistency again at invocation time.
 
 No skill or prompt grants permission. Tool discovery does not authorize invocation. The Tool Gateway and PostgreSQL policies remain authoritative.
@@ -85,3 +85,8 @@ No local model or local inference is used. Do not enable external side effects t
 ## Runtime dispatch enforcement
 
 Commercial, confidential and regulated execution rows are rejected again at the worker's live authorization boundary, even if a legacy or manually altered row exists. The legacy `client_authorized` boolean is not treated as evidence of authorization. Tool callbacks repeat the data-class rejection so an execution cannot cross into OS tools after an unsafe persisted-state change. Client-specific authorization remains unimplemented and must be represented by a scoped, auditable authorization record before this gate is relaxed.
+
+
+## Current implementation gate
+
+The custom tool schemas, handlers, Tool Gateway registration and source/draft validation are implemented. They are not a live commercial-data workflow yet. The existing `Execution.client_authorized` boolean is not an authorization record and is not trusted. Safe enablement requires, at minimum, a client-bound task/execution scope, a founder-authorized client/runtime/purpose/data-class grant with expiry and revocation, and revalidation of that grant at session creation and every tool invocation. Until then, keep these tools disabled for commercial Managed Agents executions; do not widen the machine identity allowlist.

@@ -1,3 +1,17 @@
+## Claude business workflow and runtime security hardening — 2026-12-05
+
+**Latest implementation commit:** `c3193f22f64543fbbb0e9a8e82705181411112cc`.
+
+- Tightened the three private business workflows: source-type allowlists, financial context minimization for proposal preparation, nested proposal pricing rejection, non-empty required proposal fields, exact invoice ledger snapshots, and legal-hold-aware knowledge retrieval/citation.
+- Added defense-in-depth worker authorization: persisted commercial, confidential and regulated executions are rejected again immediately before provider dispatch. The legacy `Execution.client_authorized` boolean is explicitly not accepted as authorization evidence. The Managed Agents custom-tool callback repeats restricted-data rejection.
+- Added regression tests for workflow source-type isolation, proposal financial-context minimization, legal-hold retrieval/citation, nested pricing rejection, exact ledger snapshots, and worker rejection of commercial rows even when the boolean flag is set.
+- **Important integration status:** business workflow custom tools are registered but cannot currently be invoked by a Managed Agents commercial-data execution. This is intentional. There is no client-bound Task/Execution relationship or client-scoped runtime authorization record yet. Do not grant commercial data by widening machine identity data classes or trusting the legacy boolean.
+- **Not implemented / not proven:** client-specific founder authorization lifecycle; child execution/agent-level cost attribution; hard sandbox and runtime egress enforcement; per-execution CPU/memory quotas; full retention/deletion for provider copies, logs, traces and backups; live Anthropic account provisioning and smoke tests.
+- Claude Agent SDK remains deferred until a separately isolated sandbox, egress policy, identity boundary, resource limits, cancellation and cleanup can be demonstrated.
+- **Verification:** tests have been added but have not been run in this implementation pass. Consolidated validation remains pending. No production migration, external account provisioning or deployment was performed.
+
+---
+
 ## Claude private business workflow tool integration — 2026-12-05
 
 **Code commit:** e1420d34680954fc391428ce94c1f614092d0ef2.
