@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
 from app.audit import record_event
+from app.models import Artifact
 from app.security_models import AgentSession, ToolInvocation
 
 
@@ -25,7 +26,8 @@ def purge_due_retention_data(
 
     The caller must provide a workspace-scoped worker or authorized human
     session. This function never deletes rows, keys, hashes, statuses or audit.
-    Each table is independently bounded by limit.
+    Each table is independently bounded by limit. Artifact extracted text is
+    scrubbed only after its OS-assigned retention deadline and never under legal hold.
     """
     if not 1 <= limit <= 1000:
         raise ValueError("limit must be between 1 and 1000")
@@ -90,9 +92,40 @@ def purge_due_retention_data(
             },
         )
 
-    if sessions or invocations:
+    artifacts = (
+        db.query(Artifact)
+        .filter(
+            Artifact.retention_until.is_not(None),
+            Artifact.retention_until <= now,
+            Artifact.legal_hold.is_(False),
+            Artifact.content_inspection_status == "inspected",
+            Artifact.extracted_text.is_not(None),
+        )
+        .order_by(Artifact.retention_until.asc(), Artifact.id.asc())
+        .with_for_update(skip_locked=True)
+        .limit(limit)
+        .all()
+    )
+    for artifact in artifacts:
+        # Keep artifact identity, object bytes, scan evidence, retention date,
+        # and lifecycle state. Only the derived text copy is erased. Physical
+        # object deletion remains a separate founder-approved exact-version flow.
+        artifact.content_inspection_status = "erased"
+        artifact.extracted_text = None
+        artifact.extracted_text_sha256 = None
+        artifact.content_redaction_counts = {}
+        artifact.content_parser = None
+        artifact.content_parser_version = None
+        record_event(
+            db, artifact.org_id, None, "artifact.extracted_content.purged",
+            "artifact", artifact.id, artifact.workspace_id,
+            {"reason_code": "ARTIFACT_CONTENT_RETENTION_ELAPSED"},
+        )
+
+    if sessions or invocations or artifacts:
         db.flush()
     return {
         "agent_sessions_scrubbed": len(sessions),
         "tool_payloads_purged": len(invocations),
+        "artifact_extracted_content_purged": len(artifacts),
     }
