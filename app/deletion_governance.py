@@ -183,6 +183,10 @@ def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
                     target = db.query(AgentSession).filter_by(
                         id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
                     ).with_for_update().one_or_none()
+                    if target is not None and target.legal_hold:
+                        row.status = "manual_review"
+                        row.last_error_code = "LEGAL_HOLD_ACTIVE"
+                        target = None
                     if target is not None:
                         target.purpose = "[erased]"
                         target.metadata_purged_at = datetime.now(timezone.utc)
@@ -190,13 +194,18 @@ def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
                     target = db.query(ToolInvocation).filter_by(
                         id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
                     ).with_for_update().one_or_none()
+                    if target is not None and target.legal_hold:
+                        row.status = "manual_review"
+                        row.last_error_code = "LEGAL_HOLD_ACTIVE"
+                        target = None
                     if target is not None:
                         target.request_payload = {}
                         target.result = None
                         target.payload_purged_at = datetime.now(timezone.utc)
                 if target is None:
                     row.status = "manual_review"
-                    row.last_error_code = "TARGET_NOT_FOUND"
+                    if row.last_error_code != "LEGAL_HOLD_ACTIVE":
+                        row.last_error_code = "TARGET_NOT_FOUND"
                 else:
                     row.status = "completed"
                     row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
