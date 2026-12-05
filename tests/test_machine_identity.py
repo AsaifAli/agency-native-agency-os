@@ -2260,3 +2260,81 @@ def test_tool_gateway_consumes_exact_founder_approval_and_replays_without_recons
     )
     assert replay.status_code == 200, replay.text
     assert replay.json()["replayed"] is True
+
+
+def test_agent_cannot_prepare_tool_approval_without_workforce_capability(
+    security_client, monkeypatch,
+):
+    from app.models import Agent, DataClass
+    from app.tool_registry import HealthReadInput, HealthReadOutput, ToolSpec
+    from app.workforce_models import WorkforceMember
+    import app.tool_gateway as gateway
+
+    agent_id = "research-worker"
+    db = security_client.factory()
+    try:
+        db.add(Agent(
+            id=agent_id,
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            name="Approval Binding Agent",
+            department="Engineering",
+            instructions="Synthetic approval binding authorization test",
+            runtime="mock",
+            data_class=DataClass.public,
+            enabled=True,
+        ))
+        db.add(WorkforceMember(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            agent_id=agent_id,
+            member_type="agent",
+            name="Approval Binding Agent",
+            title="Test Agent",
+            department_key="engineering",
+            responsibilities=["Synthetic approval binding authorization test"],
+            autonomy_level=1,
+            status="active",
+            is_founder_reserved=False,
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+    tool_key = "approval.required"
+    spec = ToolSpec(
+        key=tool_key,
+        provider_name="approval_required_tool",
+        version="1.0.0",
+        description="Synthetic approval-gated test tool.",
+        risk_level="high",
+        allowed_data_classes=("public",),
+        required_action="task.execute",
+        minimum_scope="workspace",
+        requires_approval=True,
+        input_model=HealthReadInput,
+        output_model=HealthReadOutput,
+    )
+    monkeypatch.setattr(gateway, "get_tool", lambda key: spec if key == tool_key else None)
+
+    issued = _create_identity(
+        security_client,
+        scopes=["sessions:create", "tools:invoke", f"tool:{tool_key}"],
+        classes=["public"],
+        subject_type="agent",
+    )
+    headers = {"Authorization": "Bearer " + issued["token"]}
+    session = security_client.post(
+        "/v1/machine/sessions",
+        headers=headers,
+        json={"purpose": "Approval binding authorization test", "data_class": "public", "ttl_seconds": 600},
+    )
+    assert session.status_code == 201, session.text
+
+    response = security_client.post(
+        f"/v1/machine/tools/{tool_key}/approval-binding",
+        headers=headers,
+        json={"session_id": session.json()["id"], "input": {}},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Tool approval binding was denied by OS policy."

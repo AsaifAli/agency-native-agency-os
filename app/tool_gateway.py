@@ -124,6 +124,59 @@ def _tool_request_hash(identity, session_id, spec, validated_input, idempotency_
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+
+
+def _authorize_agent_workforce_capability(db: Session, identity, spec, session) -> None:
+    """Require an active, non-founder-reserved agent and an exact enabled grant.
+
+    Machine identity scopes authenticate the principal; the workforce capability
+    remains the authoritative organizational authorization for agent execution.
+    The member and grant rows are locked so a concurrent pause/revocation cannot
+    race a protected tool action.
+    """
+    if identity.subject_type != "agent":
+        return
+
+    member = (
+        db.query(WorkforceMember)
+        .filter_by(
+            org_id=identity.org_id,
+            workspace_id=identity.workspace_id,
+            agent_id=identity.subject_id,
+        )
+        .with_for_update()
+        .populate_existing()
+        .one_or_none()
+    )
+    if member is None or member.status != "active" or member.is_founder_reserved:
+        raise HTTPException(403, "Workforce member is not active")
+
+    scope_rank = {"self": 0, "team": 1, "workspace": 2}
+    grants = (
+        db.query(WorkforceCapability)
+        .filter_by(
+            org_id=identity.org_id,
+            workspace_id=identity.workspace_id,
+            member_id=member.id,
+            enabled=True,
+        )
+        .order_by(WorkforceCapability.id.asc())
+        .with_for_update()
+        .populate_existing()
+        .all()
+    )
+    eligible = any(
+        spec.key in (grant.tool_allowlist or [])
+        and spec.required_action in (grant.allowed_actions or [])
+        and session.data_class in (grant.allowed_data_classes or [])
+        and grant.scope in scope_rank
+        and scope_rank[grant.scope] >= scope_rank[spec.minimum_scope]
+        for grant in grants
+    )
+    if not eligible:
+        raise HTTPException(403, "No enabled workforce capability authorizes this tool")
+
+
 def prepare_tool_approval_binding(
     db: Session,
     principal: MachinePrincipal,
@@ -173,6 +226,7 @@ def prepare_tool_approval_binding(
             db, principal, session_id=session.id,
             tool_key=spec.key, data_class=session.data_class,
         )
+        _authorize_agent_workforce_capability(db, identity, spec, session)
     except (DataProtectionBlocked, ValidationError, HTTPException) as exc:
         status_code = exc.status_code if isinstance(exc, HTTPException) else 422
         _deny(
@@ -321,47 +375,7 @@ def invoke_registered_tool(
             tool_key=spec.key,
             data_class=session.data_class,
         )
-        # Claude agent identities must also hold a live, founder-enabled workforce
-        # grant for this exact tool, action and data class. Machine scopes alone
-        # are not an organizational capability grant.
-        if identity.subject_type == "agent":
-            member = (
-                db.query(WorkforceMember)
-                .filter_by(
-                    org_id=identity.org_id,
-                    workspace_id=identity.workspace_id,
-                    agent_id=identity.subject_id,
-                )
-                .with_for_update()
-                .populate_existing()
-                .one_or_none()
-            )
-            if member is None or member.status != "active" or member.is_founder_reserved:
-                raise HTTPException(403, "Workforce member is not active")
-            scope_rank = {"self": 0, "team": 1, "workspace": 2}
-            grants = (
-                db.query(WorkforceCapability)
-                .filter_by(
-                    org_id=identity.org_id,
-                    workspace_id=identity.workspace_id,
-                    member_id=member.id,
-                    enabled=True,
-                )
-                .order_by(WorkforceCapability.id.asc())
-                .with_for_update()
-                .populate_existing()
-                .all()
-            )
-            eligible = any(
-                spec.key in (grant.tool_allowlist or [])
-                and spec.required_action in (grant.allowed_actions or [])
-                and session.data_class in (grant.allowed_data_classes or [])
-                and grant.scope in scope_rank
-                and scope_rank[grant.scope] >= scope_rank[spec.minimum_scope]
-                for grant in grants
-            )
-            if not eligible:
-                raise HTTPException(403, "No enabled workforce capability authorizes this tool")
+        _authorize_agent_workforce_capability(db, identity, spec, session)
     except HTTPException:
         _deny(
             db, org_id=org_id, workspace_id=workspace_id, identity_id=identity_id,
