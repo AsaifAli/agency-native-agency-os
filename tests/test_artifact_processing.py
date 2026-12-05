@@ -254,3 +254,19 @@ def test_legal_hold_does_not_block_read_only_security_scan():
 
     assert result.outcome == "available"
     assert len(repository.scans) == 1
+
+
+
+def test_scan_rejects_oversized_artifact_before_loading_private_bytes():
+    storage, context, content, digest = _stored()
+    scanner = _Scanner(_scan_result(context, digest, len(content)))
+    scanner.max_bytes = 4
+    storage.read_private = lambda **_kwargs: pytest.fail("oversized bytes must not be loaded")
+    repository = _Repository()
+
+    with pytest.raises(ArtifactProcessingError, match="size limit"):
+        process_artifact_operation(
+            context, storage=storage, scanner=scanner, repository=repository,
+        )
+    assert scanner.calls == []
+    assert repository.scans == []

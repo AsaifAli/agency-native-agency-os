@@ -159,6 +159,9 @@ def _process_scan(context, *, storage, scanner, repository) -> ArtifactProcessin
     if scanner is None:
         raise ArtifactProcessingError("malware scanner is not configured")
     object_version, digest, byte_size = _validate_context(context, operation="scan")
+    max_scan_bytes = getattr(scanner, "max_bytes", None)
+    if isinstance(max_scan_bytes, int) and not isinstance(max_scan_bytes, bool) and byte_size > max_scan_bytes:
+        raise ArtifactProcessingError("artifact exceeds the configured malware scanner size limit")
     _verified_head(
         storage, context, object_version=object_version,
         digest=digest, byte_size=byte_size,
