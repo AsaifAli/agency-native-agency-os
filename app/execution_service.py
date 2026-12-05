@@ -393,6 +393,7 @@ def create_execution(
             agent_id=agent_id,
             requested_by=requested_by,
             provider_outcome=normalized_outcome,
+            client_runtime_authorization_id=client_runtime_authorization_id,
         ):
             raise ExecutionConflict(
                 "Idempotency key was already used for a different execution"
