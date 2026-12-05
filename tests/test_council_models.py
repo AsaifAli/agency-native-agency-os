@@ -58,3 +58,13 @@ def test_council_workspace_rls_cutover_requires_exact_workspace_grants():
     assert "DROP POLICY IF EXISTS tenant_isolation" in source
     assert "Unsafe downgrade refused" in source
 
+def test_execution_client_authorization_check_uses_the_mapped_column():
+    executions = Base.metadata.tables["executions"]
+    check = next(
+        constraint for constraint in executions.constraints
+        if constraint.name == "ck_execution_client_authorization_binding"
+    )
+    expression = str(check.sqltext)
+    assert "client_runtime_authorization_id" in expression
+    assert "chairman_client_runtime_authorization_id" not in expression
+
