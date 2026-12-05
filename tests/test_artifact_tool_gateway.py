@@ -69,7 +69,7 @@ def _artifact(**overrides):
         "content_inspection_status": "inspected",
         "extracted_text": "abcdefghij",
         "extracted_text_sha256": hashlib.sha256(b"abcdefghij").hexdigest(),
-        "content_inspected_at": datetime.now(timezone.utc) - timedelta(days=2),
+        "content_inspected_at": datetime.now(timezone.utc) - timedelta(days=2),\n        "retention_until": None,
         "original_filename": "brief.txt",
         "media_type": "text/plain",
         "sha256": "a" * 64,
