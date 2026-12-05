@@ -215,6 +215,7 @@ def start_council(
             ).hexdigest()).index(item)]
             prompt = (
                 f"Decision question:\n{question}\n\nThinking lens: {item.lens}.\n"
+                f"Authorized source references (identifiers only): {json.dumps(references)}\n\n"
                 "Reason independently. Do not assume other advisors' views. Separate verified facts, "
                 "assumptions, estimates and unknowns. Identify risks, reversibility and evidence that "
                 "would change your view. Return a concise, structured recommendation."
@@ -374,7 +375,10 @@ def get_council(
         "participants": [
             {"wave": p.wave, "lens": p.lens, "anonymous_label": p.anonymous_label,
              "agent_id": p.agent_id, "agent_version_id": p.agent_version_id,
-             "execution_id": p.execution_id, "status": p.status,
+             "execution_id": p.execution_id,
+             "status": _status(db.query(Execution).filter_by(
+                 id=p.execution_id, org_id=org_id, workspace_id=workspace_id,
+             ).one().status),
              "result_sha256": p.result_sha256}
             for p in participants
         ],
