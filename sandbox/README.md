@@ -23,9 +23,11 @@ export AGENCY_OS_SANDBOX_IMAGE_ID="$(docker image inspect --format='{{.Id}}' age
 uvicorn sandbox.controller:app --host 0.0.0.0 --port 8090
 ```
 
-Set the same `SANDBOX_HMAC_SECRET` in the root Compose `.env` used for worker
-environment interpolation. Set `SANDBOX_RUNTIME_ENABLED=true` only after the
-host broker is running and `/health/ready` reports runsc and the image available.
+Set `SANDBOX_HMAC_SECRET` in the root Compose `.env` and set
+`SANDBOX_BROKER_AUTH_CONFIGURED=true` there as a non-secret readiness signal.
+Set `SANDBOX_RUNTIME_ENABLED=true` only after the host broker is running and
+`/health/ready` reports runsc and the exact image ID available. The API receives
+only the readiness boolean; the HMAC secret is injected into the worker only.
 The worker connects through `host.docker.internal:8090`; Compose adds the host-gateway mapping for both API and worker. Bind the host broker to the Docker host-gateway interface where possible, and enforce a host firewall allowlist for the Compose bridge only. Do not expose port 8090 to the public network.
 
 ## Isolation controls

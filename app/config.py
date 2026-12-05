@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     dev_auth_enabled: bool = True
     mock_runtime_enabled: bool = False
     sandbox_runtime_enabled: bool = False
+    # Non-secret readiness signal shared with API; worker additionally requires the HMAC secret.
+    sandbox_broker_auth_configured: bool = False
     sandbox_controller_url: str = "http://host.docker.internal:8090"
     sandbox_hmac_secret: str | None = Field(default=None, repr=False)
     sandbox_timeout_seconds: int = Field(default=5, ge=1, le=15)

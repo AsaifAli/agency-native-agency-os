@@ -86,3 +86,25 @@ def test_managed_agents_stays_disabled_when_any_required_setting_is_missing():
         claude_managed_environment_id="env_test",
     )
     assert not is_runtime_available("claude_managed_agents", config)
+
+def test_sandbox_runtime_requires_explicit_broker_auth_readiness():
+    from types import SimpleNamespace
+    from app.integrations.runtime_registry import enabled_runtime_names
+
+    base = dict(
+        app_env="development", mock_runtime_enabled=False,
+        sandbox_runtime_enabled=True,
+        sandbox_controller_url="http://host.docker.internal:8090",
+        sandbox_broker_auth_configured=False,
+        sandbox_hmac_secret="s" * 48,
+        process_role="api",
+        claude_managed_agents_enabled=False,
+        anthropic_api_key="", claude_managed_agent_id="",
+        claude_managed_environment_id="",
+    )
+    assert "sandbox" not in enabled_runtime_names(SimpleNamespace(**base))
+    base["sandbox_broker_auth_configured"] = True
+    assert "sandbox" in enabled_runtime_names(SimpleNamespace(**base))
+    base["process_role"] = "worker"
+    base["sandbox_hmac_secret"] = ""
+    assert "sandbox" not in enabled_runtime_names(SimpleNamespace(**base))
