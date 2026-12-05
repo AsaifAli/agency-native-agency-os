@@ -65,7 +65,7 @@ def test_resend_adapter_rejects_header_injection_and_bad_idempotency_key():
     from app.outreach.providers.resend import ResendEmailProvider
     provider = ResendEmailProvider(api_key="re_" + "x" * 32)
     with pytest.raises(ValueError, match="header"):
-        provider.send(replace(_request(), subject="subject\\r\\nBcc: attacker@example.test"))
+        provider.send(replace(_request(), subject="subject\r\nBcc: attacker@example.test"))
     with pytest.raises(ValueError, match="idempotency"):
         provider.send(replace(_request(), idempotency_key="bad / key"))
 
