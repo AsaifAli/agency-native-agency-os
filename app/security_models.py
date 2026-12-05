@@ -203,3 +203,32 @@ class ClientRuntimeAuthorization(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     revocation_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)
+
+
+class DataDeletionRequest(Base):
+    """Founder-approved, workspace-scoped deletion intent with durable receipts."""
+    __tablename__ = "data_deletion_requests"
+    __table_args__ = (
+        ForeignKeyConstraint(["org_id", "workspace_id"], ["workspaces.org_id", "workspaces.id"], ondelete="CASCADE", name="fk_deletion_request_workspace"),
+        UniqueConstraint("org_id", "workspace_id", "idempotency_key", name="uq_deletion_request_idempotency"),
+        CheckConstraint("target_kind IN ('agent_session_metadata','tool_invocation_payload')", name="ck_deletion_request_target_kind"),
+        CheckConstraint("status IN ('queued','running','completed','manual_review')", name="ck_deletion_request_status"),
+        Index("ix_deletion_request_scope_status", "org_id", "workspace_id", "status", "created_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    target_kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    policy_version: Mapped[str] = mapped_column(String(40), nullable=False, default="deletion-v1")
+    approval_id: Mapped[str] = mapped_column(ForeignKey("approvals.id", ondelete="RESTRICT"), nullable=False)
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="queued", server_default="queued")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    receipt_ref: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    last_error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)

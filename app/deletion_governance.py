@@ -1,0 +1,129 @@
+"""Approved, idempotent deletion requests and workspace-scoped erasure worker."""
+from __future__ import annotations
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+from sqlalchemy import or_
+
+from app.auth import Principal, get_principal, require_membership, require_role, require_workspace_access
+from app.db import get_db
+from app.models import Role, AgentSession
+from app.security_models import DataDeletionRequest, ToolInvocation
+from app.action_policy import require_approved_action
+from app.audit import record_event
+
+router = APIRouter()
+
+
+class DeletionRequestIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    target_kind: str = Field(pattern="^(agent_session_metadata|tool_invocation_payload)$")
+    target_id: str = Field(min_length=36, max_length=36)
+    request_key: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=10, max_length=500)
+    approval_id: str = Field(min_length=36, max_length=36)
+
+
+def deletion_binding(*, workspace_id: str, target_kind: str, target_id: str, request_key: str, reason: str):
+    key_material = "\0".join((workspace_id, target_kind, target_id, request_key)).encode()
+    request_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "agency-os:deletion:v1:" + hashlib.sha256(key_material).hexdigest()))
+    payload = {"target_kind": target_kind, "target_id": target_id, "request_key": request_key, "reason": reason, "policy_version": "deletion-v1"}
+    return request_id, payload
+
+
+@router.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/data-deletions", status_code=202)
+def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestIn,
+                          db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    require_membership(org_id, principal, db)
+    role = require_role(require_membership(org_id, principal, db), {Role.owner, Role.admin, Role.operator})
+    require_workspace_access(org_id, workspace_id, principal, db)
+    request_id, approval_payload = deletion_binding(
+        workspace_id=workspace_id, target_kind=body.target_kind, target_id=body.target_id,
+        request_key=body.request_key, reason=body.reason,
+    )
+    existing = db.query(DataDeletionRequest).filter_by(
+        org_id=org_id, workspace_id=workspace_id, id=request_id,
+    ).one_or_none()
+    if existing is not None:
+        if existing.target_kind != body.target_kind or existing.target_id != body.target_id:
+            raise HTTPException(409, "Deletion idempotency key conflicts")
+        return {"request_id": existing.id, "status": existing.status, "replayed": True}
+    if body.target_kind == "agent_session_metadata":
+        target = db.query(AgentSession).filter_by(id=body.target_id, org_id=org_id, workspace_id=workspace_id).with_for_update().one_or_none()
+    else:
+        target = db.query(ToolInvocation).filter_by(id=body.target_id, org_id=org_id, workspace_id=workspace_id).with_for_update().one_or_none()
+    if target is None:
+        raise HTTPException(404, "Deletion target not found in this workspace")
+    try:
+        require_approved_action(
+            db, approval_id=body.approval_id, org_id=org_id, workspace_id=workspace_id,
+            action_type="client_data.delete", resource_id=request_id,
+            actor_user_id=principal.user.id, expected_request_payload=approval_payload,
+        )
+        row = DataDeletionRequest(
+            id=request_id, org_id=org_id, workspace_id=workspace_id,
+            target_kind=body.target_kind, target_id=body.target_id,
+            idempotency_key=request_id, reason=body.reason,
+            policy_version="deletion-v1", approval_id=body.approval_id,
+            requested_by=principal.user.id, status="queued",
+        )
+        db.add(row)
+        record_event(db, org_id, principal.user.id, "data.deletion.requested", "data_deletion_request",
+                     request_id, workspace_id, {"target_kind": body.target_kind, "approval_id": body.approval_id, "policy_version": "deletion-v1"})
+        db.commit()
+        return {"request_id": request_id, "status": "queued", "replayed": False}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(503, "Deletion request could not be safely persisted") from None
+
+
+def process_deletion_requests(session_factory, *, limit: int = 20) -> int:
+    """Run only under the caller's active worker workspace capability."""
+    processed = 0
+    for _ in range(min(max(limit, 1), 100)):
+        with session_factory() as db:
+            row = (db.query(DataDeletionRequest)
+                   .filter(DataDeletionRequest.status == "queued")
+                   .order_by(DataDeletionRequest.created_at)
+                   .with_for_update(skip_locked=True).first())
+            if row is None:
+                break
+            row.status = "running"
+            row.attempts += 1
+            db.flush()
+            target = None
+            if row.target_kind == "agent_session_metadata":
+                target = db.query(AgentSession).filter_by(
+                    id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+                ).with_for_update().one_or_none()
+                if target is not None:
+                    target.purpose = "[erased]"
+                    target.metadata_purged_at = datetime.now(timezone.utc)
+            elif row.target_kind == "tool_invocation_payload":
+                target = db.query(ToolInvocation).filter_by(
+                    id=row.target_id, org_id=row.org_id, workspace_id=row.workspace_id,
+                ).with_for_update().one_or_none()
+                if target is not None:
+                    target.request_payload = {}
+                    target.result = None
+                    target.payload_purged_at = datetime.now(timezone.utc)
+            if target is None:
+                row.status = "manual_review"
+                row.last_error_code = "TARGET_NOT_FOUND"
+            else:
+                row.status = "completed"
+                row.receipt_ref = f"db:{row.target_kind}:{row.target_id}"
+                row.completed_at = datetime.now(timezone.utc)
+                row.last_error_code = None
+            record_event(db, row.org_id, None, "data.deletion.completed" if row.status == "completed" else "data.deletion.manual_review",
+                         "data_deletion_request", row.id, row.workspace_id,
+                         {"target_kind": row.target_kind, "receipt_ref": row.receipt_ref, "status": row.status, "attempt": row.attempts})
+            db.commit()
+            processed += 1
+    return processed
