@@ -197,6 +197,16 @@ def _record_data_protection_failure(
         )
 
 
+def _provider_client_authorized_after_revalidation(execution) -> bool:
+    """Derive the provider eligibility flag only after OS grant revalidation.
+
+    The legacy Execution.client_authorized boolean is deliberately not trusted.
+    process_one_execution calls current_execution_authorization_error first.
+    """
+    data_class = getattr(execution.data_class, "value", execution.data_class)
+    return data_class == "commercial" and bool(execution.client_runtime_authorization_id)
+
+
 def process_one_execution(
     *, worker_id: str, lease_seconds: int = 60,
     heartbeat_interval_seconds: float | None = None,
@@ -373,7 +383,8 @@ def process_one_execution(
             task_id=execution.task_id, agent_id=execution.agent_id,
             data_class=execution.data_class, runtime=execution.runtime, execution_id=execution.id,
             deadline_at=execution_deadline_at,
-            client_authorized=execution.client_authorized,
+            # Authorization was just revalidated against the live client grant above.
+            client_authorized=_provider_client_authorized_after_revalidation(execution),
             agent_name=agent_version.name if agent_version else agent.name,
             agent_department=agent_version.department if agent_version else agent.department,
             agent_instructions=agent_version.instructions if agent_version else agent.instructions,
