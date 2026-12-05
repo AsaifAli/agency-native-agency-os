@@ -36,10 +36,15 @@ class _Query:
             return None
         if any(getattr(self.artifact, key) != value for key, value in self.filters.items()):
             return None
+        now = datetime.now(timezone.utc)
         if (
             self.artifact.content_inspected_at is None
             or self.artifact.content_inspected_at
-            <= datetime.now(timezone.utc) - timedelta(days=settings.artifact_extracted_text_retention_days)
+            <= now - timedelta(days=settings.artifact_extracted_text_retention_days)
+            or (
+                self.artifact.retention_until is not None
+                and self.artifact.retention_until <= now
+            )
         ):
             return None
         return self.artifact
@@ -156,6 +161,7 @@ def test_workspace_artifact_read_rejects_cross_workspace_and_ineligible_classifi
         _artifact(status="quarantined"),
         _artifact(content_inspection_status="unsupported"),
         _artifact(content_inspected_at=None),
+        _artifact(retention_until=datetime.now(timezone.utc) - timedelta(days=1)),
     ):
         with pytest.raises(LookupError):
             execute_tool(
