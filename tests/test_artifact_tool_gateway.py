@@ -36,7 +36,11 @@ class _Query:
             return None
         if any(getattr(self.artifact, key) != value for key, value in self.filters.items()):
             return None
-        if self.artifact.content_inspected_at <= datetime.now(timezone.utc) - timedelta(days=settings.artifact_extracted_text_retention_days):
+        if (
+            self.artifact.content_inspected_at is None
+            or self.artifact.content_inspected_at
+            <= datetime.now(timezone.utc) - timedelta(days=settings.artifact_extracted_text_retention_days)
+        ):
             return None
         return self.artifact
 
