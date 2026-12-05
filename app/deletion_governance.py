@@ -4,7 +4,7 @@ import hashlib
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.auth import Principal, get_principal, require_membership, require_role, require_workspace_access
@@ -18,12 +18,30 @@ from app.audit import record_event
 router = APIRouter()
 
 
-class DeletionRequestIn(BaseModel):
+class DeletionBindingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target_kind: str = Field(pattern="^(agent_session_metadata|tool_invocation_payload)$")
     target_id: str = Field(min_length=36, max_length=36)
     request_key: str = Field(min_length=1, max_length=120)
     reason: str = Field(min_length=10, max_length=500)
+
+    @field_validator("target_id")
+    @classmethod
+    def canonical_target_uuid(cls, value):
+        if str(uuid.UUID(value)) != value:
+            raise ValueError("target_id must be a canonical UUID")
+        return value
+
+    @field_validator("request_key", "reason")
+    @classmethod
+    def trim_text(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("value cannot be blank")
+        return value
+
+
+class DeletionRequestIn(DeletionBindingIn):
     approval_id: str = Field(min_length=36, max_length=36)
 
 
@@ -33,6 +51,39 @@ def deletion_binding(*, workspace_id: str, target_kind: str, target_id: str, req
     payload = {"target_kind": target_kind, "target_id": target_id, "request_key": request_key, "reason": reason, "policy_version": "deletion-v1"}
     return request_id, payload
 
+
+
+@router.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/data-deletions/approval-binding")
+def get_deletion_approval_binding(org_id: str, workspace_id: str, body: DeletionBindingIn,
+                                  db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    """Return the exact resource/payload pair to place in a founder approval."""
+    require_role(require_membership(org_id, principal, db), {Role.owner, Role.admin, Role.operator})
+    require_workspace_access(org_id, workspace_id, principal, db)
+    model = AgentSession if body.target_kind == "agent_session_metadata" else ToolInvocation
+    target = db.query(model.id).filter_by(id=body.target_id, org_id=org_id, workspace_id=workspace_id).one_or_none()
+    if target is None:
+        raise HTTPException(404, "Deletion target not found in this workspace")
+    resource_id, payload = deletion_binding(
+        workspace_id=workspace_id, target_kind=body.target_kind, target_id=body.target_id,
+        request_key=body.request_key, reason=body.reason,
+    )
+    return {"action_type": "client_data.delete", "resource_id": resource_id, "request_payload": payload}
+
+
+@router.get("/v1/orgs/{org_id}/workspaces/{workspace_id}/data-deletions/{request_id}")
+def get_data_deletion_status(org_id: str, workspace_id: str, request_id: str,
+                             db: Session = Depends(get_db), principal: Principal = Depends(get_principal)):
+    require_membership(org_id, principal, db)
+    require_workspace_access(org_id, workspace_id, principal, db)
+    row = db.query(DataDeletionRequest).filter_by(
+        id=request_id, org_id=org_id, workspace_id=workspace_id,
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(404, "Deletion request not found")
+    return {"request_id": row.id, "target_kind": row.target_kind, "status": row.status,
+            "attempts": row.attempts, "receipt_ref": row.receipt_ref,
+            "last_error_code": row.last_error_code, "requested_at": row.requested_at,
+            "completed_at": row.completed_at, "policy_version": row.policy_version}
 
 @router.post("/v1/orgs/{org_id}/workspaces/{workspace_id}/data-deletions", status_code=202)
 def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestIn,

@@ -15,3 +15,11 @@ def test_deletion_targets_are_explicit_allowlisted_types():
     migration=Path("migrations/versions/td20261206b2_deletion_governance.py").read_text()
     assert "ck_deletion_request_target_kind" in migration
     assert "ENABLE ROW LEVEL SECURITY" in migration
+
+
+def test_deletion_approval_binding_and_status_are_workspace_scoped():
+    source=Path("app/deletion_governance.py").read_text()
+    assert 'data-deletions/approval-binding' in source
+    assert 'data-deletions/{request_id}' in source
+    assert '"action_type": "client_data.delete"' in source
+    assert 'require_workspace_access(org_id, workspace_id, principal, db)' in source
