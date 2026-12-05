@@ -153,18 +153,30 @@ async def receive_email_provider_webhook(
     ).with_for_update().first()
     if item is None:
         raise HTTPException(404, "Outbound message not found in configured workspace")
-    if event.provider_message_id:
-        if item.provider_message_id and item.provider_message_id != event.provider_message_id:
-            raise HTTPException(409, "Provider message identity does not match the OS message")
-        item.provider_message_id = event.provider_message_id
-
     existing = db.query(OutboundMessageEvent).filter_by(
         org_id=org_id, workspace_id=workspace_id, external_event_id=event.event_id,
     ).one_or_none()
     if existing is not None:
-        if existing.message_id != item.id or existing.event_type != event.event_type:
-            raise HTTPException(409, "Provider event ID is already bound to another event")
+        expected_payload = {
+            "provider": event.provider,
+            "provider_event_id": event.event_id,
+            "provider_message_id": event.provider_message_id,
+            "occurred_at": event.occurred_at.isoformat(),
+            "integration_actor": "signed_provider_webhook",
+        }
+        if (
+            existing.message_id != item.id
+            or existing.event_type != event.event_type
+            or existing.occurred_at.isoformat() != event.occurred_at.isoformat()
+            or existing.payload != expected_payload
+        ):
+            raise HTTPException(409, "Provider event ID is already bound to different event content")
         return {"accepted": True, "duplicate": True}
+
+    if event.provider_message_id:
+        if item.provider_message_id and item.provider_message_id != event.provider_message_id:
+            raise HTTPException(409, "Provider message identity does not match the OS message")
+        item.provider_message_id = event.provider_message_id
 
     allowed_statuses = {
         "queued", "sent", "delivered", "failed", "replied", "opted_out", "bounced",
@@ -180,6 +192,7 @@ async def receive_email_provider_webhook(
             "provider": event.provider,
             "provider_event_id": event.event_id,
             "provider_message_id": event.provider_message_id,
+            "occurred_at": event.occurred_at.isoformat(),
             "integration_actor": "signed_provider_webhook",
         },
         # The user who initiated the outbound message is retained as its

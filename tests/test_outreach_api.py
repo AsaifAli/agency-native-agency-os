@@ -714,3 +714,49 @@ def test_signed_provider_webhook_rejects_tampering_and_is_disabled_by_default(cl
         content=tampered, headers=headers,
     )
     assert response.status_code == 401
+
+def test_signed_provider_event_id_replay_with_changed_content_is_rejected_without_mutation(client, monkeypatch):
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+    message_id = _create_message(client, sender_id, "Provider delivery")
+    _queue_message(client, message_id)
+
+    secret = "webhook-secret-" + ("x" * 40)
+    key_id = "agency-mail-key"
+    monkeypatch.setattr(settings, "outreach_email_webhooks_enabled", True)
+    monkeypatch.setattr(settings, "outreach_email_webhook_secret", secret)
+    monkeypatch.setattr(settings, "outreach_email_webhook_key_id", key_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_org_id", client.org_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_workspace_id", client.ws_id)
+    monkeypatch.setattr(settings, "outreach_email_webhook_provider", "example_mail")
+
+    event = {
+        "event_id": "evt_delivery_12345",
+        "provider": "example_mail",
+        "event_type": "delivered",
+        "message_id": message_id,
+        "provider_message_id": "provider-message-1",
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+    }
+    raw, headers = _signed_provider_event(event, secret=secret, key_id=key_id)
+    first = client.post("/v1/integrations/outreach/email/webhooks", content=raw, headers=headers)
+    assert first.status_code == 202
+
+    changed = dict(event, provider_message_id="provider-message-2")
+    changed_raw, changed_headers = _signed_provider_event(changed, secret=secret, key_id=key_id)
+    replay = client.post(
+        "/v1/integrations/outreach/email/webhooks",
+        content=changed_raw, headers=changed_headers,
+    )
+    assert replay.status_code == 409
+
+    db = client.session_factory()
+    try:
+        message = db.query(OutboundMessage).filter_by(id=message_id).one()
+        assert message.provider_message_id == "provider-message-1"
+        assert db.query(OutboundMessageEvent).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            external_event_id="evt_delivery_12345",
+        ).count() == 1
+    finally:
+        db.close()
