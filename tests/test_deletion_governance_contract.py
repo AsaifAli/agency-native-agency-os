@@ -30,3 +30,14 @@ def test_deletion_processing_has_bounded_retries_and_manual_review():
     assert "row.attempts >= 5" in source
     assert 'row.status = "manual_review"' in source
     assert 'row.last_error_code = "DELETION_STEP_FAILED"' in source
+
+
+def test_legal_holds_block_both_retention_and_approved_deletion():
+    retention = Path("app/retention.py").read_text()
+    deletion = Path("app/deletion_governance.py").read_text()
+    migration = Path("migrations/versions/td20261206d4_legal_hold_fences.py").read_text()
+    assert "AgentSession.legal_hold.is_(False)" in retention
+    assert "ToolInvocation.legal_hold.is_(False)" in retention
+    assert "if target.legal_hold" in deletion
+    assert "LEGAL_HOLD_ACTIVE" in deletion
+    assert "session_user IN ('agency_os_app', 'agency_os_worker')" in migration
