@@ -5,7 +5,10 @@ from types import SimpleNamespace
 import pytest
 
 from app.tool_gateway import _persisted_tool_result
-from app.tool_registry import (\n    execute_tool, get_tool, managed_agent_custom_tool_definitions,\n    validate_tool_input, validate_tool_output,\n)
+from app.tool_registry import (
+    execute_tool, get_tool, managed_agent_custom_tool_definitions,
+    validate_tool_input, validate_tool_output,
+)
 
 
 ARTIFACT_ID = "12345678-1234-1234-1234-123456789012"
