@@ -156,3 +156,19 @@
 - Assignment validates that the member belongs to the same workspace and department, is not retired or founder-reserved, and does not exceed the position autonomy ceiling. A null member ID explicitly unassigns the position.
 - Assignment is organizational metadata only. It does not activate a member, enable a capability, issue credentials, create a session or grant tools. Changes are audited and repeated identical assignments are idempotent.
 - Added API regression coverage for assignment/unassignment, non-activation and operator denial. Tests are committed but not run; consolidated CI validation remains pending.
+
+
+## Consolidated engineering batch — 2026-12-06
+
+### Workforce specialist identity binding
+- The authenticated workspace specialist catalog now resolves each stable `specialist_key` to a durable `WorkforcePosition` only when `position_key` exactly matches. It returns the position ID, status, department, autonomy ceiling and assigned member ID.
+- No fuzzy title matching is performed. Unmatched specialist identities explicitly return `position: null`. The existing founder-governed position assignment endpoint remains the only assignment mutation path; linking a member does not activate the member or grant capabilities.
+- Added unit tests for exact-key matching and the non-activation boundary. Tests have not yet been run.
+
+### Remaining work in the six-area batch
+- Learning effectiveness and controlled skill evolution: the existing learning-candidate and reviewed AgentVersion paths are present, but outcome-linked skill effectiveness records, minimum-sample evaluation and founder-approved promotion/rollback remain incomplete.
+- Retention/deletion: bounded metadata and derived-text scrubbing plus founder-approved exact-version artifact deletion are present. Provider-side copy deletion, provider reconciliation receipts, and complete log/trace/backup/artifact retention orchestration remain conditional or incomplete.
+- Runtime isolation: the Managed Agents adapter rejects unrestricted provider networking and requires a restricted cloud environment. A separately enforced local container sandbox with CPU, memory, PID, filesystem and egress controls is not yet implemented or proven.
+- Execution and financial governance: durable provider child-thread lifecycle rows and workspace spend reservations/caps are present. Thread-level usage attribution remains unavailable without provider evidence, and a separate cumulative Council-session budget cap is not implemented.
+- Claude adapter: execution, event handling, MCP credential lifecycle and webhook intake are implemented behind configuration. Live environment/agent provisioning, webhook registration and provider smoke tests require Anthropic credentials and account access.
+- No claim is made that CI, migrations, local tests, provider setup, production isolation or compliance have been verified by this batch.

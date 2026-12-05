@@ -189,3 +189,38 @@ def list_blueprints() -> dict:
     validate_catalog()
     return {"schema_version": SCHEMA_VERSION, "catalog_version": CATALOG_VERSION,
             "blueprints": [dict(item) for item in BLUEPRINTS]}
+
+
+
+def resolve_specialist_positions(specialists: list[dict], positions: list) -> list[dict]:
+    """Attach exact, workspace-scoped durable position assignments to specialist identities.
+
+    The existing position_key is the stable binding key; no implicit fuzzy
+    matching by title or department is allowed. A missing position remains
+    explicitly unbound. Assignment/activation authority remains in the
+    founder-governed workforce position API.
+    """
+    by_key = {}
+    for position in positions:
+        key = getattr(position, "position_key", None)
+        if isinstance(key, str) and key:
+            if key in by_key:
+                raise ValueError("Duplicate specialist position key in workspace")
+            by_key[key] = position
+
+    resolved = []
+    for specialist in specialists:
+        item = dict(specialist)
+        key = item.get("specialist_key")
+        position = by_key.get(key) if isinstance(key, str) else None
+        item["position"] = None if position is None else {
+            "id": position.id,
+            "position_key": position.position_key,
+            "title": position.title,
+            "department_key": position.department_key,
+            "status": position.status,
+            "assigned_member_id": position.assigned_member_id,
+            "autonomy_ceiling": position.autonomy_ceiling,
+        }
+        resolved.append(item)
+    return resolved

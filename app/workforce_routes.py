@@ -29,7 +29,7 @@ from app.security_models import AgentSession, MachineIdentity
 router = APIRouter(prefix="/v1/orgs/{org_id}/workforce", tags=["workforce"])
 WRITERS = {Role.owner, Role.admin, Role.operator}
 
-from app.workforce_blueprints import list_specialists, list_blueprints
+from app.workforce_blueprints import list_specialists, list_blueprints, resolve_specialist_positions
 
 
 def _lock_agent_lifecycle_rows(
@@ -129,7 +129,16 @@ def get_specialist_catalog(
     """
     require_membership(org_id, p, db)
     _workspace(db, org_id, workspace_id)
-    return list_specialists()
+    catalog = list_specialists()
+    positions = (
+        db.query(WorkforcePosition)
+        .filter_by(org_id=org_id, workspace_id=workspace_id)
+        .all()
+    )
+    catalog["specialists"] = resolve_specialist_positions(
+        catalog["specialists"], positions,
+    )
+    return catalog
 
 
 @router.get("/blueprints")
