@@ -15,9 +15,9 @@ deletion or override client contracts, legal holds, or founder approval gates.
 | Machine identities | No automatic deletion | Retain revoked/expired identity metadata | Credential digest, prefix, scopes, revocation/expiry and usage metadata |
 
 The 90-day and 180-day values are initial internal defaults and can be
-overridden with AGENT_SESSION_METADATA_RETENTION_DAYS and
-TOOL_INVOCATION_PAYLOAD_RETENTION_DAYS, and
-ARTIFACT_EXTRACTED_TEXT_RETENTION_DAYS. Bounds are 1–3650 days.
+overridden with `AGENT_SESSION_METADATA_RETENTION_DAYS`,
+`TOOL_INVOCATION_PAYLOAD_RETENTION_DAYS`, and
+`ARTIFACT_EXTRACTED_TEXT_RETENTION_DAYS`. Bounds are 1–3650 days.
 
 ## Replay and execution safety
 
@@ -37,9 +37,7 @@ workspaces or receive a table-wide RLS bypass.
 
 ## Not yet covered
 
-- Object-storage artifacts need an OS-owned artifact registry, workspace-bound
-  authorization, lifecycle state, legal-hold support, deletion receipts and
-  reconciliation before automated object deletion is enabled.
+- Physical object-storage deletion is not automatic. It remains founder-approved and exact-version; provider inventory/orphan reconciliation and workspace/client-wide erasure are not yet implemented. Derived-text scrubbing does not delete source bytes.
 - Operational logs, traces, backups and provider-side records need explicit
   retention and deletion contracts. Their retention is not established by this
   policy.
