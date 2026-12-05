@@ -62,3 +62,12 @@ def test_mock_automation_provider_can_be_injected_into_outbox_handler_registry()
 
     assert len(receiver.received_events()) == 1
     assert receiver.received_events()[0]["event_id"] == event.id
+
+
+def test_mock_automation_provider_is_rejected_outside_development(monkeypatch):
+    from app.config import settings
+    from app.outbox_handlers import build_outbox_handlers
+
+    monkeypatch.setattr(settings, "app_env", "production")
+    with pytest.raises(ValueError, match="development/test"):
+        build_outbox_handlers(automation_provider=MockAutomationProvider())

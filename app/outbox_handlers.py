@@ -85,12 +85,14 @@ def build_outbox_handlers(
         # outbound delivery.
         if not callable(getattr(automation_provider, "deliver", None)):
             raise ValueError("Automation provider must implement deliver(message)")
+        if getattr(automation_provider, "name", "").startswith("mock_") and settings.app_env.lower() not in {"development", "test"}:
+            raise ValueError("Mock automation provider is restricted to development/test environments")
         def handle_mock_automation(message: OutboxMessage) -> None:
             if message.event_type != "revenue.website_lead_received":
                 raise ValueError("Unsupported mock automation event")
             automation_provider.deliver(message)
         handlers["revenue.website_lead_received"] = handle_mock_automation
-    if settings.outreach_email_dispatch_enabled:
+    if settings.outreach_email_dispatch_enabled or email_provider is not None:
         if session_factory is None:
             raise ValueError("A workspace-scoped session factory is required for outbound email")
         if email_provider is None:
@@ -99,6 +101,8 @@ def build_outbox_handlers(
                 api_key=settings.resend_api_key or "",
                 timeout_seconds=settings.resend_timeout_seconds,
             )
+        if getattr(email_provider, "name", "") == "mock_email" and settings.app_env.lower() not in {"development", "test"}:
+            raise ValueError("Mock email provider is restricted to development/test environments")
         from app.outreach.dispatch import create_outreach_message_handler
         handlers["outreach.message_queued"] = create_outreach_message_handler(
             session_factory=session_factory,
