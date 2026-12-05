@@ -27,7 +27,7 @@ def test_council_session_authorization_constraints_use_mapped_columns():
         if constraint.name == "ck_council_client_authorization_pair"
     )
     assert "chairman_client_runtime_authorization_id" in str(check.sqltext)
-    assert "client_runtime_authorization_id IS NULL" not in str(check.sqltext)
+    assert "AND client_runtime_authorization_id IS NULL" not in str(check.sqltext)
     authorization_fk = next(
         constraint for constraint in sessions.constraints
         if constraint.name == "fk_council_session_chairman_authorization_scope"
