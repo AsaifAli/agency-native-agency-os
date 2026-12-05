@@ -574,7 +574,7 @@ def _activate_block(db: Session, org_id: str, workspace_id: str, contact_id: str
 
 
 def _stop_queued_messages(db: Session, org_id: str, workspace_id: str, contact_id: str,
-                          channel: str, reason: str, exclude_message_id: str | None, actor_id: str):
+                          channel: str, reason: str, exclude_message_id: str | None, actor_id: str) -> int:
     query = db.query(OutboundMessage).filter(
         OutboundMessage.org_id == org_id,
         OutboundMessage.workspace_id == workspace_id,
@@ -584,6 +584,7 @@ def _stop_queued_messages(db: Session, org_id: str, workspace_id: str, contact_i
     )
     if exclude_message_id:
         query = query.filter(OutboundMessage.id != exclude_message_id)
+    stopped = 0
     for message in query.with_for_update().all():
         if message.status == "pending_approval" and message.approval_id:
             approval = db.query(Approval).filter_by(
@@ -599,6 +600,42 @@ def _stop_queued_messages(db: Session, org_id: str, workspace_id: str, contact_i
         message.stop_reason = reason
         _event(db, org_id, actor_id, "outreach.message_stopped", "outbound_message", message.id,
                workspace_id, {"reason": reason, "contact_id": contact_id})
+        stopped += 1
+    return stopped
+
+
+def _stop_company_followups_on_reply(
+    db: Session, *, org_id: str, workspace_id: str, lead_id: str | None,
+    replying_contact_id: str, actor_id: str,
+) -> int:
+    """Cancel queued follow-ups to other CRM contacts at the replying company.
+
+    This is intentionally an exact normalized company-name match within one
+    workspace. It does not create opt-out blocks for other contacts.
+    """
+    if not lead_id:
+        return 0
+    lead = db.query(Lead).filter_by(
+        id=lead_id, org_id=org_id, workspace_id=workspace_id,
+    ).first()
+    if lead is None or not lead.company_name.strip():
+        return 0
+    company_key = lead.company_name.strip().casefold()
+    contact_ids = {
+        row[0] for row in db.query(Lead.contact_id).filter(
+            Lead.org_id == org_id,
+            Lead.workspace_id == workspace_id,
+            Lead.contact_id.is_not(None),
+            func.lower(func.trim(Lead.company_name)) == company_key,
+        ).all()
+    }
+    stopped = 0
+    for contact_id in sorted(contact_ids - {replying_contact_id}):
+        stopped += _stop_queued_messages(
+            db, org_id, workspace_id, contact_id, "email", "reply",
+            exclude_message_id=None, actor_id=actor_id,
+        )
+    return stopped
 
 
 @router.post("/messages/{message_id}/events", response_model=MessageEventOut, status_code=201)
@@ -651,6 +688,18 @@ def record_message_stop_event(
         db, org_id, item.workspace_id, item.contact_id, "email",
         body.event_type, exclude_message_id=item.id, actor_id=p.user.id,
     )
+    if body.event_type == "reply":
+        company_stopped = _stop_company_followups_on_reply(
+            db, org_id=org_id, workspace_id=item.workspace_id,
+            lead_id=item.lead_id, replying_contact_id=item.contact_id,
+            actor_id=p.user.id,
+        )
+        if company_stopped:
+            _event(
+                db, org_id, p.user.id, "outreach.company_followups_stopped",
+                "lead", item.lead_id or item.id, item.workspace_id,
+                {"replying_contact_id": item.contact_id, "stopped_message_count": company_stopped},
+            )
     if body.event_type == "opt_out":
         consent = CommunicationConsent(
             org_id=org_id, workspace_id=item.workspace_id, contact_id=item.contact_id,

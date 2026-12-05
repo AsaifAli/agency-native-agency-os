@@ -171,11 +171,11 @@ def _create_sender(client, email="hello@example.test", max_per_hour=10):
     return sender_id
 
 
-def _record_consent(client, status="granted", evidence="consent-form-001"):
+def _record_consent(client, status="granted", evidence="consent-form-001", contact_id=None):
     return client.post(
         "/v1/orgs/" + client.org_id + "/outreach/consents",
         headers=auth(), json={
-            "workspace_id": client.ws_id, "contact_id": client.contact_id,
+            "workspace_id": client.ws_id, "contact_id": contact_id or client.contact_id,
             "channel": "email", "status": status,
             "legal_basis": "consent" if status != "legitimate_interest_reviewed" else "legitimate_interest",
             "source": "website consent form",
@@ -496,3 +496,67 @@ def test_sender_rate_limit_workspace_isolation_and_founder_controls(client):
         },
     )
     assert consent_denied.status_code == 403
+
+
+
+def test_reply_stops_queued_followups_to_other_contacts_at_same_company(client):
+    sender_id = _create_sender(client)
+    assert _record_consent(client).status_code == 201
+
+    db = client.session_factory()
+    try:
+        second_contact = Contact(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            first_name="Ravi", email="ravi@example.test", created_by=client.user_id,
+        )
+        db.add(second_contact)
+        db.flush()
+        second_lead = Lead(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            contact_id=second_contact.id, company_name="  ACME  ",
+            email=second_contact.email, source="referral", stage="qualified",
+            score=70, created_by=client.user_id,
+        )
+        db.add(second_lead)
+        db.commit()
+        second_contact_id = second_contact.id
+        second_lead_id = second_lead.id
+    finally:
+        db.close()
+
+    assert _record_consent(
+        client, evidence="consent-form-002", contact_id=second_contact_id
+    ).status_code == 201
+
+    first_message = _create_message(
+        client, sender_id, "First contact", contact_id=client.contact_id,
+        lead_id=client.lead_id,
+    )
+    second_message = _create_message(
+        client, sender_id, "Second contact", contact_id=second_contact_id,
+        lead_id=second_lead_id,
+    )
+    _queue_message(client, first_message)
+    _queue_message(client, second_message)
+
+    response = client.post(
+        f"/v1/orgs/{client.org_id}/outreach/messages/{first_message}/events",
+        headers=auth(),
+        json={"event_type": "reply", "source": "manual", "note": "Prospect replied."},
+    )
+    assert response.status_code == 201, response.text
+
+    db = client.session_factory()
+    try:
+        first = db.query(OutboundMessage).filter_by(id=first_message).one()
+        second = db.query(OutboundMessage).filter_by(id=second_message).one()
+        assert first.status == "replied"
+        assert second.status == "cancelled"
+        assert second.stop_reason == "reply"
+        # A reply is not an opt-out: other company contacts are not globally blocked.
+        assert db.query(CommunicationBlock).filter_by(
+            org_id=client.org_id, workspace_id=client.ws_id,
+            contact_id=second_contact_id, channel="email", status="active",
+        ).count() == 0
+    finally:
+        db.close()
