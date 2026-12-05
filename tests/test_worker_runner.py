@@ -631,7 +631,7 @@ def test_run_red_team_attempts_injects_synthetic_registry_only_when_enabled(monk
 
 def test_run_red_team_attempts_keeps_synthetic_registry_disabled_by_default(monkeypatch):
     monkeypatch.setattr(runner.settings, "red_team_synthetic_runner_enabled", False)
-    processor = Mock(return_value=False)
+    processor = Mock(side_effect=AssertionError("disabled scheduler must not claim attempts"))
     monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
 
     assert runner._run_red_team_attempts(
@@ -641,6 +641,4 @@ def test_run_red_team_attempts_keeps_synthetic_registry_disabled_by_default(monk
         evidence_storage=object(),
     ) == 0
 
-    processor.assert_called_once()
-    assert "scenario_runners" not in processor.call_args.kwargs
-    assert "synthetic_only" not in processor.call_args.kwargs
+    processor.assert_not_called()
