@@ -109,6 +109,16 @@ jobs:
             --pids-limit=256 --memory=1g --cpus=1.5 \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
             --entrypoint python agency-os-runtime:ci -c 'import os; s=open("/proc/self/status").read(); m=[line.split() for line in open("/proc/mounts")]; root=next(x for x in m if x[1]=="/"); tmp=next(x for x in m if x[1]=="/tmp"); assert os.geteuid()==10001; assert "NoNewPrivs:\t1" in s; assert "CapEff:\t0000000000000000" in s; assert "ro" in root[3].split(","); assert {"noexec","nosuid","nodev"}.issubset(set(tmp[3].split(","))); open("/tmp/runtime-check","w").close()'
+      - name: Build and inspect isolated sandbox images
+        run: |
+          docker build --tag agency-os-sandbox-controller:ci --file sandbox/Dockerfile.controller .
+          docker build --tag agency-os-python-sandbox:ci --file sandbox/Dockerfile.runtime .
+          docker run --rm --entrypoint python agency-os-sandbox-controller:ci -m py_compile /srv/sandbox/controller.py
+          docker run --rm --network none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=32 --memory=128m --cpus=0.5 \
+            --tmpfs /workspace:rw,noexec,nosuid,nodev,size=8m,uid=65532,gid=65532,mode=0700 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m,uid=65532,gid=65532,mode=0700 \
+            agency-os-python-sandbox:ci
       - name: Bootstrap isolated PostgreSQL test roles
         env:
           PGPASSWORD: agency_os_test_password
