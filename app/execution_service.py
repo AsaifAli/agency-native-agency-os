@@ -295,26 +295,20 @@ def create_execution(
             raise PolicyViolation("Commercial execution task must resolve to one client-owned project")
         client_id = project.client_id
         now = datetime.now(timezone.utc)
-        client_authorization = (
-            db.query(ClientRuntimeAuthorization)
-            .join(MachineIdentity, MachineIdentity.id == ClientRuntimeAuthorization.machine_identity_id)
-            .filter(
-                ClientRuntimeAuthorization.id == client_runtime_authorization_id,
-                ClientRuntimeAuthorization.org_id == org_id,
-                ClientRuntimeAuthorization.workspace_id == workspace_id,
-                ClientRuntimeAuthorization.client_id == client_id,
-                ClientRuntimeAuthorization.runtime == "claude_managed_agents",
-                ClientRuntimeAuthorization.data_class == "commercial",
-                ClientRuntimeAuthorization.revoked_at.is_(None),
-                ClientRuntimeAuthorization.expires_at > now,
-                MachineIdentity.org_id == org_id,
-                MachineIdentity.workspace_id == workspace_id,
-                MachineIdentity.subject_type == "agent",
-                MachineIdentity.subject_id == agent.id,
-                MachineIdentity.revoked_at.is_(None),
-                MachineIdentity.expires_at > now,
-            ).with_for_update().first()
-        )
+        # Lock the machine identity before its client grant. Session creation,
+        # tool authorization and revocation use the same identity -> grant order.
+        machine_identity = db.query(MachineIdentity).filter_by(
+            org_id=org_id, workspace_id=workspace_id,
+            subject_type="agent", subject_id=agent.id, revoked_at=None,
+        ).filter(MachineIdentity.expires_at > now).with_for_update().first()
+        client_authorization = None
+        if machine_identity is not None:
+            client_authorization = db.query(ClientRuntimeAuthorization).filter_by(
+                id=client_runtime_authorization_id,
+                org_id=org_id, workspace_id=workspace_id,
+                client_id=client_id, machine_identity_id=machine_identity.id,
+                runtime="claude_managed_agents", data_class="commercial", revoked_at=None,
+            ).filter(ClientRuntimeAuthorization.expires_at > now).with_for_update().first()
         if client_authorization is None:
             raise PolicyViolation("Client runtime authorization is invalid, expired, revoked, or bound to another agent/client")
     elif client_runtime_authorization_id is not None:
@@ -433,9 +427,10 @@ def current_execution_authorization_error(
 ) -> tuple[str, str] | None:
     """Recheck live grants under the same row locks used by lifecycle mutations.
 
-    Lock order is Agent -> WorkforceMember -> WorkforceCapability, matching the
-    founder lifecycle path. The worker commits this authorization decision
-    before provider I/O, so revocation and dispatch have a clear DB ordering.
+    Lock order is Agent -> MachineIdentity -> ClientRuntimeAuthorization ->
+    WorkforceMember -> WorkforceCapability. Tool sessions use identity -> grant
+    -> session, and grant revocation uses grant -> sessions. The worker commits
+    this decision before provider I/O, giving revocation and dispatch a DB order.
     """
     # Confidential and regulated workloads remain ineligible. Commercial
     # workloads require a live client grant and an unchanged task/project binding.
@@ -472,22 +467,18 @@ def current_execution_authorization_error(
             id=milestone.project_id if milestone else None,
             org_id=execution.org_id, workspace_id=execution.workspace_id,
         ).first() if milestone else None
-        grant = db.query(ClientRuntimeAuthorization).join(
-            MachineIdentity, MachineIdentity.id == ClientRuntimeAuthorization.machine_identity_id
-        ).filter(
-            ClientRuntimeAuthorization.id == execution.client_runtime_authorization_id,
-            ClientRuntimeAuthorization.org_id == execution.org_id,
-            ClientRuntimeAuthorization.workspace_id == execution.workspace_id,
-            ClientRuntimeAuthorization.client_id == execution.client_id,
-            ClientRuntimeAuthorization.runtime == execution.runtime,
-            ClientRuntimeAuthorization.data_class == "commercial",
-            ClientRuntimeAuthorization.revoked_at.is_(None),
-            ClientRuntimeAuthorization.expires_at > now,
-            MachineIdentity.subject_type == "agent",
-            MachineIdentity.subject_id == locked_agent.id,
-            MachineIdentity.revoked_at.is_(None),
-            MachineIdentity.expires_at > now,
-        ).with_for_update().first()
+        machine_identity = db.query(MachineIdentity).filter_by(
+            org_id=execution.org_id, workspace_id=execution.workspace_id,
+            subject_type="agent", subject_id=locked_agent.id, revoked_at=None,
+        ).filter(MachineIdentity.expires_at > now).with_for_update().first()
+        grant = None
+        if machine_identity is not None:
+            grant = db.query(ClientRuntimeAuthorization).filter_by(
+                id=execution.client_runtime_authorization_id,
+                org_id=execution.org_id, workspace_id=execution.workspace_id,
+                client_id=execution.client_id, machine_identity_id=machine_identity.id,
+                runtime=execution.runtime, data_class="commercial", revoked_at=None,
+            ).filter(ClientRuntimeAuthorization.expires_at > now).with_for_update().first()
         if (
             execution.runtime != "claude_managed_agents"
             or not execution.client_id
