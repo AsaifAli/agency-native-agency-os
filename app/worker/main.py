@@ -6,7 +6,7 @@ import threading
 import uuid
 
 from app.db import verify_postgres_role, worker_engine
-from app.artifact_storage import build_red_team_evidence_storage
+from app.artifact_storage import build_artifact_storage, build_red_team_evidence_storage
 from app.clamav_scanner import build_clamav_scanner
 from app.config import settings
 from app.worker.runner import run_worker
@@ -52,10 +52,12 @@ def main() -> None:
         )
         evidence_storage = build_red_team_evidence_storage(settings)
         artifact_scanner = build_clamav_scanner(settings)
+        artifact_storage = build_artifact_storage(settings)
         run_worker(
             stop_event=stop_event,
             worker_id=worker_id,
             red_team_evidence_storage=evidence_storage,
+            artifact_storage=artifact_storage,
             artifact_scanner=artifact_scanner,
         )
     except Exception:

@@ -64,6 +64,18 @@ class Settings(BaseSettings):
     artifact_clamav_timeout_seconds: float = Field(default=30.0, ge=1, le=120)
     artifact_clamav_max_bytes: int = Field(default=26214400, ge=1024, le=104857600)
 
+    # Client artifact storage uses a distinct IAM role/purpose from Red Team evidence.
+    artifact_s3_enabled: bool = False
+    artifact_s3_bucket: str = ""
+    artifact_s3_region: str = "us-east-1"
+    artifact_s3_endpoint_url: str = ""
+    artifact_s3_access_key_id: str | None = None
+    artifact_s3_secret_access_key: str | None = Field(default=None, repr=False)
+    artifact_s3_workspace_role_arn: str = ""
+    artifact_s3_workspace_external_id: str | None = Field(default=None, repr=False)
+    artifact_s3_prefix: str = "client-artifacts"
+    artifact_s3_force_path_style: bool = False
+
     # Exact-version private S3 evidence storage is opt-in and worker-only.
     red_team_evidence_s3_enabled: bool = False
     # In-process synthetic fixture only; never enables client-target execution.

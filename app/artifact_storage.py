@@ -584,12 +584,15 @@ class WorkspaceScopedS3PrivateObjectStorage:
     """
 
     def __init__(self, *, sts_client, role_arn: str, bucket: str, prefix: str,
-                 client_factory, external_id: str | None = None) -> None:
+                 client_factory, external_id: str | None = None,
+                 purpose: str = "red-team-evidence") -> None:
         if not isinstance(role_arn, str) or not re.fullmatch(
             r"arn:(?:aws|aws-us-gov|aws-cn):iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}",
             role_arn,
         ):
-            raise ValueError("workspace evidence role ARN is invalid")
+            raise ValueError("workspace storage role ARN is invalid")
+        if purpose not in {"red-team-evidence", "client-artifacts"}:
+            raise ValueError("workspace storage purpose is not supported")
         if external_id is not None and (
             not isinstance(external_id, str) or not 2 <= len(external_id) <= 1224
             or any(ord(char) < 33 or ord(char) > 126 for char in external_id)
@@ -603,6 +606,7 @@ class WorkspaceScopedS3PrivateObjectStorage:
         self._prefix = prefix
         self._client_factory = client_factory
         self._external_id = external_id
+        self._purpose = purpose
 
     def _storage_for_scope(self, *, org_id: str, workspace_id: str) -> S3PrivateObjectStorage:
         S3PrivateObjectStorage._logical_object_key(
@@ -613,12 +617,12 @@ class WorkspaceScopedS3PrivateObjectStorage:
         ).hexdigest()[:24]
         request = {
             "RoleArn": self._role_arn,
-            "RoleSessionName": f"agency-os-red-team-{scope_digest}",
+            "RoleSessionName": f"agency-os-{self._purpose[:24]}-{scope_digest}",
             "DurationSeconds": 900,
             "Tags": [
                 {"Key": "OrgId", "Value": org_id},
                 {"Key": "WorkspaceId", "Value": workspace_id},
-                {"Key": "Purpose", "Value": "red-team-evidence"},
+                {"Key": "Purpose", "Value": self._purpose},
             ],
         }
         if self._external_id:
@@ -728,4 +732,55 @@ def build_red_team_evidence_storage(settings):
         bucket=settings.red_team_evidence_s3_bucket,
         prefix=settings.red_team_evidence_s3_prefix,
         client_factory=create_scoped_s3_client,
+    )
+
+
+def build_artifact_storage(settings):
+    """Build client-artifact storage with its own purpose-scoped IAM role.
+
+    This adapter is deliberately separate from Red Team evidence storage:
+    the assumed role must enforce Purpose=client-artifacts and the tenant tags.
+    """
+    if not getattr(settings, "artifact_s3_enabled", False):
+        return None
+    try:
+        import boto3
+        from botocore.config import Config
+    except ImportError as exc:
+        raise RuntimeError("boto3 is required when client artifact S3 storage is enabled") from exc
+    if not settings.artifact_s3_workspace_role_arn:
+        raise RuntimeError("ARTIFACT_S3_WORKSPACE_ROLE_ARN is required")
+    if settings.artifact_s3_access_key_id or settings.artifact_s3_secret_access_key:
+        raise RuntimeError("static artifact S3 credentials are prohibited; use workspace-scoped STS credentials")
+    if settings.artifact_s3_endpoint_url:
+        raise RuntimeError("workspace-scoped artifact STS credentials require the AWS S3 endpoint")
+    common_config = Config(
+        signature_version="s3v4",
+        connect_timeout=5,
+        read_timeout=15,
+        retries={"max_attempts": 3, "mode": "standard"},
+        s3={"addressing_style": "path" if settings.artifact_s3_force_path_style else "auto"},
+    )
+    sts_client = boto3.client(
+        "sts", region_name=settings.artifact_s3_region, config=common_config,
+    )
+
+    def create_scoped_s3_client(credentials):
+        return boto3.client(
+            "s3",
+            region_name=settings.artifact_s3_region,
+            aws_access_key_id=credentials["AccessKeyId"],
+            aws_secret_access_key=credentials["SecretAccessKey"],
+            aws_session_token=credentials["SessionToken"],
+            config=common_config,
+        )
+
+    return WorkspaceScopedS3PrivateObjectStorage(
+        sts_client=sts_client,
+        role_arn=settings.artifact_s3_workspace_role_arn,
+        external_id=settings.artifact_s3_workspace_external_id,
+        bucket=settings.artifact_s3_bucket,
+        prefix=settings.artifact_s3_prefix,
+        client_factory=create_scoped_s3_client,
+        purpose="client-artifacts",
     )

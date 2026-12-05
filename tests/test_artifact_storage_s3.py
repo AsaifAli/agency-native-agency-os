@@ -420,3 +420,55 @@ def test_workspace_scoped_storage_fails_closed_on_missing_assumed_credentials():
             content=b"synthetic", sha256=hashlib.sha256(b"synthetic").hexdigest(),
             byte_size=9,
         )
+
+
+def test_workspace_scoped_storage_uses_separate_client_artifact_purpose_tag():
+    from app.artifact_storage import WorkspaceScopedS3PrivateObjectStorage
+
+    class FakeSTS:
+        def __init__(self):
+            self.calls = []
+
+        def assume_role(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"Credentials": {
+                "AccessKeyId": "temporary-access",
+                "SecretAccessKey": "temporary-secret",
+                "SessionToken": "temporary-token",
+            }}
+
+    sts = FakeSTS()
+    storage = WorkspaceScopedS3PrivateObjectStorage(
+        sts_client=sts,
+        role_arn="arn:aws:iam::123456789012:role/agency-os-client-artifacts",
+        bucket="agency-artifacts",
+        prefix="private/client-artifacts",
+        client_factory=lambda _credentials: FakeS3(),
+        purpose="client-artifacts",
+    )
+    content = b"synthetic client artifact"
+    storage.put_private(
+        org_id=ORG, workspace_id=WORKSPACE, artifact_id=ARTIFACT,
+        content=content, sha256=hashlib.sha256(content).hexdigest(),
+        byte_size=len(content),
+    )
+    assert sts.calls[0]["Tags"] == [
+        {"Key": "OrgId", "Value": ORG},
+        {"Key": "WorkspaceId", "Value": WORKSPACE},
+        {"Key": "Purpose", "Value": "client-artifacts"},
+    ]
+    assert "client-artifacts" in sts.calls[0]["RoleSessionName"]
+
+
+def test_workspace_scoped_storage_rejects_unknown_purpose():
+    from app.artifact_storage import WorkspaceScopedS3PrivateObjectStorage
+
+    with pytest.raises(ValueError, match="purpose"):
+        WorkspaceScopedS3PrivateObjectStorage(
+            sts_client=object(),
+            role_arn="arn:aws:iam::123456789012:role/agency-os-client-artifacts",
+            bucket="agency-artifacts",
+            prefix="private/client-artifacts",
+            client_factory=lambda _credentials: FakeS3(),
+            purpose="red-team",
+        )
