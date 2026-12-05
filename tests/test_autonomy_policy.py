@@ -10,6 +10,7 @@ def test_internal_routine_work_is_classified_autonomous():
     assert action_disposition("outreach.personalize") == ActionDisposition.AUTONOMOUS
     assert action_disposition("retainer.usage.analyze") == ActionDisposition.AUTONOMOUS
     assert action_disposition("delivery.qa.prepare") == ActionDisposition.AUTONOMOUS
+    assert action_disposition("artifact.read") == ActionDisposition.AUTONOMOUS
 
 
 def test_high_impact_actions_require_founder_approval():
