@@ -20,6 +20,11 @@ def enabled_runtime_names(config=settings) -> frozenset[str]:
     if (
         getattr(config, "sandbox_runtime_enabled", False) is True
         and bool(getattr(config, "sandbox_controller_url", ""))
+        and getattr(config, "sandbox_broker_auth_configured", False) is True
+        and (
+            getattr(config, "process_role", "") != "worker"
+            or len(getattr(config, "sandbox_hmac_secret", "") or "") >= 32
+        )
     ):
         enabled.add("sandbox")
 
