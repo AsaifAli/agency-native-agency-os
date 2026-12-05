@@ -414,10 +414,23 @@ def test_founder_revocation_cancels_active_sessions_and_queues_provider_credenti
         provider_credential_id="cred_test",
         provider_credential_status="active",
     )
-    db.add(credential)
+    incomplete_credential = MachineSessionCredential(
+        org_id=security_client.org_id,
+        workspace_id=security_client.workspace_id,
+        machine_identity_id=issued["id"],
+        session_id=session.id,
+        token_hash="b" * 64,
+        token_prefix="aos_mcp_incomplete",
+        credential_version=2,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        provider_credential_status="active",
+    )
+    db.add_all([credential, incomplete_credential])
     db.commit(); db.close()
     response = _revoke_identity(security_client, issued["id"])
     assert response.status_code == 200, response.text
+    assert response.json()["provider_cleanup_queued"] == 1
+    assert response.json()["provider_cleanup_manual_review"] == 1
     db = security_client.factory()
     try:
         assert db.get(MachineIdentity, issued["id"]).revoked_at is not None
@@ -425,6 +438,9 @@ def test_founder_revocation_cancels_active_sessions_and_queues_provider_credenti
         stored_credential = db.get(MachineSessionCredential, credential.id)
         assert stored_credential.revoked_at is not None
         assert stored_credential.provider_credential_status == "delete_pending"
+        incomplete = db.get(MachineSessionCredential, incomplete_credential.id)
+        assert incomplete.revoked_at is not None
+        assert incomplete.provider_credential_status == "failed"
     finally:
         db.close()
 
