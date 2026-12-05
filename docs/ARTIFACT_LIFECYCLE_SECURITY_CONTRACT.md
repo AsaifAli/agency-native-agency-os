@@ -1,6 +1,6 @@
 # Artifact Lifecycle Security Contract
 
-Status: core lifecycle code implemented; external activation and full-format extraction remain incomplete. The artifact model/database require exact object-version-bound scan evidence before `available`. Authenticated bounded upload, private workspace-scoped S3/STS storage, outbox-backed scan/delete handlers, ClamAV INSTREAM adapter, integrity-checked download, approval-gated exact-version deletion, and retention-deadline scrubbing of derived extracted text are implemented in source. Upload classification is assigned server-side and restricted to synthetic data in development/test; staging and production fail closed pending trusted workspace/client classification policy. Live bucket/IAM/ClamAV deployment, PDF/image/OCR extraction through the Data Protection Gateway, physical object-retention reconciliation, and target-environment isolation proof remain unverified.
+Status: core lifecycle code implemented; external activation and full-format extraction remain incomplete. The artifact model/database require exact object-version-bound scan evidence before `available`. Authenticated bounded upload, private workspace-scoped S3/STS storage, outbox-backed scan/delete handlers, ClamAV INSTREAM adapter, integrity-checked download, approval-gated exact-version deletion, and configured-age scrubbing of derived extracted text are implemented in source. Upload classification is assigned server-side and restricted to synthetic data in development/test; staging and production fail closed pending trusted workspace/client classification policy. Live bucket/IAM/ClamAV deployment, PDF/image/OCR extraction through the Data Protection Gateway, physical object-retention reconciliation, and target-environment isolation proof remain unverified.
 Scope: workspace-owned files used by Revenue and Delivery workflows. Public website intake remains a separate, signed lead-only integration and does not accept file uploads.
 
 ## 1. Security invariants
@@ -263,8 +263,8 @@ The older inspection findings above predate the current upload and worker integr
 ## 10. Derived-content retention implementation
 
 The existing workspace-scoped retention maintenance now also scrubs extracted text
-when the artifact's OS-owned `retention_until` deadline has elapsed. The query is
-bounded per workspace, ordered by deadline, and uses row locks with
+when the configured number of days since `content_inspected_at` has elapsed. The query is
+bounded per workspace, ordered by inspection time, and uses row locks with
 `SKIP LOCKED` so concurrent maintenance workers do not process the same row.
 Artifacts under legal hold are excluded. The scrub changes inspection status to
 `erased`, clears extracted text, its digest, parser identifiers and redaction
