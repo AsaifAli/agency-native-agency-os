@@ -47,3 +47,101 @@ def test_multiagent_config_rejects_unknown_fields_and_unpinned_agents():
 def test_multiagent_config_requires_a_specialist_or_advisor():
     with pytest.raises(ValueError, match="at least one"):
         validate_multiagent_config({"subagents": [], "workflows": []})
+
+
+def _thread_snapshot(event_type="session.thread_status_running", status="running"):
+    return {
+        "provider_event_id": "evt_thread_001",
+        "provider_session_id": "sesn_parent_001",
+        "provider_event_type": event_type,
+        "status": status,
+        "session_thread_id": "thread_child_001",
+        "workflow_run_id": None,
+        "agent_name": "Research specialist",
+        "phase_id": None,
+        "workflow_result_type": None,
+        "outcome_id": None,
+        "outcome_result": None,
+        "outcome_iteration": None,
+        "processed_at": "2026-12-05T10:00:00+00:00",
+        "os_agent_id": None,
+        "os_agent_version_id": None,
+    }
+
+
+def test_provider_child_execution_snapshot_persists_tenant_scoped_thread_event():
+    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+
+    class FakeDB:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, statement, params):
+            self.calls.append((str(statement), params))
+
+    db = FakeDB()
+    persisted = persist_provider_child_execution_snapshot(
+        db,
+        org_id="00000000-0000-4000-8000-000000000001",
+        workspace_id="00000000-0000-4000-8000-000000000002",
+        execution_id="00000000-0000-4000-8000-000000000003",
+        snapshot=_thread_snapshot(),
+    )
+
+    assert persisted is True
+    sql, params = db.calls[0]
+    assert "INSERT INTO provider_child_executions" in sql
+    assert "ON CONFLICT (org_id, workspace_id, parent_execution_id, provider_thread_id)" in sql
+    assert "provider_child_executions.status = 'terminated'" in sql
+    assert params["status"] == "running"
+    assert params["provider_thread_id"] == "thread_child_001"
+    assert params["provider_session_id"] == "sesn_parent_001"
+
+
+def test_provider_child_execution_snapshot_does_not_resurrect_terminated_thread():
+    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+
+    class FakeDB:
+        def __init__(self):
+            self.statement = ""
+
+        def execute(self, statement, params):
+            self.statement = str(statement)
+            self.params = params
+
+    db = FakeDB()
+    assert persist_provider_child_execution_snapshot(
+        db,
+        org_id="org-1",
+        workspace_id="workspace-1",
+        execution_id="execution-1",
+        snapshot=_thread_snapshot(),
+    )
+    assert "WHEN provider_child_executions.status = 'terminated'" in db.statement
+    assert "THEN 'terminated'" in db.statement
+
+
+def test_provider_child_execution_snapshot_ignores_non_thread_events():
+    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+
+    class FakeDB:
+        def execute(self, *_args, **_kwargs):
+            raise AssertionError("non-thread events must not create child execution rows")
+
+    snapshot = _thread_snapshot("workflow_run.status_running", "running")
+    snapshot["session_thread_id"] = None
+    snapshot["workflow_run_id"] = "workflow_001"
+    assert persist_provider_child_execution_snapshot(
+        FakeDB(), org_id="org-1", workspace_id="workspace-1",
+        execution_id="execution-1", snapshot=snapshot,
+    ) is False
+
+
+def test_provider_child_execution_snapshot_rejects_non_object_input():
+    from app.managed_agent_orchestration import persist_provider_child_execution_snapshot
+
+    with pytest.raises(ValueError, match="must be an object"):
+        persist_provider_child_execution_snapshot(
+            object(), org_id="org-1", workspace_id="workspace-1",
+            execution_id="execution-1", snapshot=None,
+        )

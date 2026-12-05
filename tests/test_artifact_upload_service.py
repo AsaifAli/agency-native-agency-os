@@ -91,10 +91,10 @@ def test_upload_persists_quarantined_artifact_and_scan_outbox_atomically(upload_
 def test_upload_idempotency_returns_same_artifact_without_second_object_write(upload_db):
     from app.artifact_upload_service import persist_uploaded_artifact
 
-    db, org_id, workspace_id = upload_db
+    db, org_id, workspace_id, actor_id = upload_db
     storage = FakePrivateStorage()
     args = dict(
-        org_id=org_id, workspace_id=workspace_id, actor_user_id="user-1",
+        org_id=org_id, workspace_id=workspace_id, actor_user_id=actor_id,
         classification="synthetic", request_key="upload-request-0002",
         upload=inspected(), storage=storage,
     )
@@ -110,10 +110,10 @@ def test_upload_idempotency_returns_same_artifact_without_second_object_write(up
 def test_upload_idempotency_rejects_different_content_for_same_request_key(upload_db):
     from app.artifact_upload_service import ArtifactUploadConflict, persist_uploaded_artifact
 
-    db, org_id, workspace_id = upload_db
+    db, org_id, workspace_id, actor_id = upload_db
     storage = FakePrivateStorage()
     base = dict(
-        org_id=org_id, workspace_id=workspace_id, actor_user_id="user-1",
+        org_id=org_id, workspace_id=workspace_id, actor_user_id=actor_id,
         classification="synthetic", request_key="upload-request-0003", storage=storage,
     )
     persist_uploaded_artifact(db, upload=inspected(b"first"), **base)

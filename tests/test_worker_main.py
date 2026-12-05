@@ -34,9 +34,10 @@ def test_main_handles_shutdown_signal_and_disposes_engine(monkeypatch):
         lambda: type("UUID", (), {"hex": "test-id"})(),
     )
 
-    def stop_worker(stop_event, worker_id, red_team_evidence_storage, artifact_scanner):
+    def stop_worker(stop_event, worker_id, red_team_evidence_storage, artifact_storage, artifact_scanner):
         assert worker_id == "test-host:test-id"
         assert red_team_evidence_storage is None
+        assert artifact_storage is None
         assert artifact_scanner is None
         term_handler = next(
             args[1]

@@ -261,6 +261,8 @@ def persist_provider_child_execution_snapshot(
     """
     from sqlalchemy import text
 
+    if not isinstance(snapshot, dict):
+        raise ValueError("Child execution lifecycle snapshot must be an object")
     snapshot = validate_provider_orchestration_snapshot(
         snapshot, expected_session_id=snapshot.get("provider_session_id"),
     )
@@ -303,11 +305,27 @@ def persist_provider_child_execution_snapshot(
                 provider_agent_name = COALESCE(EXCLUDED.provider_agent_name, provider_child_executions.provider_agent_name),
                 os_agent_id = COALESCE(EXCLUDED.os_agent_id, provider_child_executions.os_agent_id),
                 os_agent_version_id = COALESCE(EXCLUDED.os_agent_version_id, provider_child_executions.os_agent_version_id),
-                status = EXCLUDED.status,
-                last_provider_event_id = EXCLUDED.last_provider_event_id,
-                last_provider_event_type = EXCLUDED.last_provider_event_type,
+                status = CASE
+                    WHEN provider_child_executions.status = 'terminated'
+                        THEN 'terminated'
+                    ELSE EXCLUDED.status
+                END,
+                last_provider_event_id = CASE
+                    WHEN provider_child_executions.status = 'terminated'
+                         AND EXCLUDED.status != 'terminated'
+                        THEN provider_child_executions.last_provider_event_id
+                    ELSE EXCLUDED.last_provider_event_id
+                END,
+                last_provider_event_type = CASE
+                    WHEN provider_child_executions.status = 'terminated'
+                         AND EXCLUDED.status != 'terminated'
+                        THEN provider_child_executions.last_provider_event_type
+                    ELSE EXCLUDED.last_provider_event_type
+                END,
                 started_at = COALESCE(provider_child_executions.started_at, EXCLUDED.started_at),
                 finished_at = CASE
+                    WHEN provider_child_executions.status = 'terminated'
+                        THEN provider_child_executions.finished_at
                     WHEN EXCLUDED.status = 'terminated' THEN COALESCE(EXCLUDED.finished_at, now())
                     WHEN EXCLUDED.status IN ('running', 'rescheduled') THEN NULL
                     ELSE provider_child_executions.finished_at
