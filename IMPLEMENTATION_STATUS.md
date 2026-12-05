@@ -14,9 +14,18 @@
 
 ## Current implementation checkpoint — 2026-12-05
 
-**Current main commit:** `c2f44878cec34dd5eae26963b0ae3c72d9664c50` (public research source-fetch URL hardening; focused tests added but not yet executed).
+**Current implementation commit on main:** `93788fa5c2b30dec8686451df428ac7f02cf8df4` (conservative cross-source company identity matching for founder-reviewed research promotion; tests added but not executed).
 
-**Latest code verification:** GitHub Actions run [47528322318](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47528322318) passed on this exact commit: **2,045 backend/PostgreSQL tests passed in 161.51 seconds**; frontend TypeScript check and production build passed; hardened runtime image verification, PostgreSQL role bootstrap, Alembic graph checks, disposable PostgreSQL migration upgrade and Python compilation passed. This is a successful CI run, not consolidated security/release validation.
+**Latest recorded CI verification:** GitHub Actions run [47528322318](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47528322318) passed on `95dc6552ec946b9501f160921b87dbf2d663e01a`: **2,045 backend/PostgreSQL tests passed in 161.51 seconds**; frontend TypeScript check and production build passed; hardened runtime image verification, PostgreSQL role bootstrap, Alembic graph checks, disposable PostgreSQL migration upgrade and Python compilation passed. The subsequent Firecrawl source-fetch commits (`31148349`, `c2f4487`) and company-identity commit (`93788f`) are not covered by that CI run. Their added focused tests have not been executed by the implementation agent. This is historical CI evidence, not consolidated security/release validation.
+
+
+### Cross-source company identity hardening — 2026-12-05
+
+- **Code commit:** `93788fa5c2b30dec8686451df428ac7f02cf8df4`.
+- Added deterministic Unicode/case/punctuation normalization and conservative terminal legal-form suffix handling for company identity matching.
+- Founder promotion of an approved research draft now checks CRM leads only inside the exact organization/workspace. A possible match returns HTTP 409 for founder review; it never auto-merges records. The normal CRM lead-create path still allows multiple legitimate contacts/prospects at the same company.
+- Added unit and SQLite-backed tests for legal suffix variants, normalization, workspace/org isolation, fuzzy-match avoidance and short-name collision avoidance. **Tests have not been executed by the implementation agent.**
+- No schema migration or external service is required. No CI run was triggered; consolidated local validation remains pending.
 
 ### Implemented and CI-verified in the latest Revenue tranche
 
