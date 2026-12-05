@@ -22,6 +22,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     configure_log_redaction()
+    if settings.sandbox_runtime_enabled and len(settings.sandbox_hmac_secret or "") < 32:
+        raise RuntimeError("Sandbox runtime is enabled but its broker authentication secret is missing or too short")
     if settings.app_env.lower() == "production":
         if settings.process_role != "worker":
             raise RuntimeError("Worker process must use PROCESS_ROLE=worker in production")
