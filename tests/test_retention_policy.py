@@ -161,7 +161,6 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 media_type="text/plain",
                 byte_size=10,
                 created_by_principal="test:retention",
-                
                 content_inspection_status="inspected",
                 extracted_text=content,
                 extracted_text_sha256=digest,
@@ -183,7 +182,6 @@ def test_retention_scrubs_expired_extracted_artifact_text_but_preserves_legal_ho
                 byte_size=10,
                 created_by_principal="test:retention",
                 legal_hold=True,
-                
                 content_inspection_status="inspected",
                 extracted_text="Legal hold text",
                 extracted_text_sha256=hashlib.sha256(b"Legal hold text").hexdigest(),
