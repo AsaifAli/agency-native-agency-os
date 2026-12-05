@@ -270,7 +270,8 @@ object bytes, provider credentials, bucket paths, or cross-workspace listings.
 
 The tool is available only for `synthetic` and `public` sessions and only when
 the artifact is available, workspace-scoped, scanned, content-inspected, and
-within the configured extracted-text retention age. Existing Tool Gateway
+within the configured extracted-text retention age and any earlier object
+`retention_until` deadline. Existing Tool Gateway
 authorization still requires the exact tool scope, workforce capability,
 session, data class and active execution lease.
 
