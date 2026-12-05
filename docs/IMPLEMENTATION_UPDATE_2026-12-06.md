@@ -45,3 +45,8 @@ Still incomplete: trusted workspace/client classification policy, full PDF/image
 
 - Dead-letter diagnostics now expose only an explicit allowlist of known exception categories; arbitrary legacy prefixes and secret-like text collapse to `DeliveryError`.
 - MCP session credentials are revoked and queued for provider cleanup when a Managed Agents execution enters manual-review state, as well as on cancellation and terminal provider failure. Transient failures retain credentials for the authorized retry/resume path.
+
+## Council state-machine hardening
+
+- Unknown execution states now fail closed and trigger the Council wave's existing cancellation path. This prevents unsupported provider/OS states from leaving a Council permanently waiting for a successful wave.
+- A regression test was added; it has not been executed. Founder-triggered wave advancement remains unchanged.
