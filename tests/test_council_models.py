@@ -23,7 +23,7 @@ def test_council_migration_is_the_single_canonical_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     migration = script.get_revision("w4f6a8b0c1d3")
     assert migration.down_revision == "w3e5f7a9b1c2"
-    assert script.get_heads() == ["x1c4e6a8b0d2"]
+    assert script.get_heads() == ["td20261206d4"]
 
 
 def test_council_tables_have_forced_rls_and_no_delete_grants():
