@@ -34,6 +34,13 @@ def _validate_source_set(kind: str, refs: list[BusinessSourceRef]) -> None:
         "meeting_proposal": {"opportunity", "project"},
         "receivable_followup": {"invoice"},
     }[kind]
+    allowed = {
+        "front_desk": {"lead", "knowledge_item"},
+        "meeting_proposal": {"opportunity", "project", "proposal", "knowledge_item"},
+        "receivable_followup": {"invoice", "knowledge_item"},
+    }[kind]
+    if not types.issubset(allowed):
+        raise ValueError(f"{kind} workflow contains an unsupported source type")
     if not types.intersection(required):
         raise ValueError(f"{kind} workflow is missing its required source record")
 
@@ -131,7 +138,7 @@ def _active_knowledge(item: KnowledgeItem, now: datetime) -> bool:
             end = end.replace(tzinfo=timezone.utc)
         if end < now:
             return False
-    if item.retention_until is not None:
+    if item.retention_policy != "legal_hold" and item.retention_until is not None:
         expiry = item.retention_until
         if expiry.tzinfo is None:
             expiry = expiry.replace(tzinfo=timezone.utc)
@@ -275,7 +282,7 @@ def _source_record(db: Session, org_id: str, workspace_id: str, ref: dict, row: 
                 }
         return {
             "type": kind, "id": row.id, "title": _safe_text(row.title, 240),
-            "stage": row.stage, "amount_minor": row.amount_minor, "currency": row.currency,
+            "stage": row.stage,
             "probability": row.probability, "expected_close_date": _iso(row.expected_close_date),
             "client_name": client_name, "lead_context": lead,
         }
@@ -283,8 +290,7 @@ def _source_record(db: Session, org_id: str, workspace_id: str, ref: dict, row: 
         return {
             "type": kind, "id": row.id, "name": _safe_text(row.name, 240),
             "description": _safe_text(row.description), "status": row.status,
-            "priority": row.priority, "budget_minor": row.budget_minor,
-            "contract_value_minor": row.contract_value_minor, "currency": row.currency,
+            "priority": row.priority,
             "start_date": _iso(row.start_date), "due_date": _iso(row.due_date),
             "client_name": client_name,
         }
@@ -295,9 +301,7 @@ def _source_record(db: Session, org_id: str, workspace_id: str, ref: dict, row: 
             "scope_summary": _safe_text(row.scope_summary),
             "deliverables": row.deliverables or [], "assumptions": row.assumptions or [],
             "exclusions": row.exclusions or [], "engagement_type": row.engagement_type,
-            "billing_frequency": row.billing_frequency, "amount_minor": row.amount_minor,
-            "currency": row.currency, "status": row.status,
-            "service_offering_snapshot": row.service_offering_snapshot or {},
+            "billing_frequency": row.billing_frequency, "status": row.status,
         }
     if kind == "invoice":
         receipts = db.query(PaymentReceipt).filter_by(
@@ -329,7 +333,11 @@ def _approved_knowledge(
         KnowledgeItem.classification.in_(("public", "internal")),
         KnowledgeItem.effective_from <= now,
         or_(KnowledgeItem.effective_until.is_(None), KnowledgeItem.effective_until >= now),
-        or_(KnowledgeItem.retention_until.is_(None), KnowledgeItem.retention_until >= now),
+        or_(
+            KnowledgeItem.retention_policy == "legal_hold",
+            KnowledgeItem.retention_until.is_(None),
+            KnowledgeItem.retention_until >= now,
+        ),
     )
     if client_id:
         statement = statement.filter(or_(
@@ -399,7 +407,6 @@ def build_business_context(db: Session, payload: dict, identity) -> dict[str, An
             "code": item.code, "name": _safe_text(item.name, 200),
             "service_line": _safe_text(item.service_line, 120),
             "description": _safe_text(item.description, 2500),
-            "pricing_model": item.pricing_model,
             "typical_duration_days": item.typical_duration_days,
             "target_outcomes": item.target_outcomes or [],
             "deliverables": item.deliverables or [],

@@ -422,3 +422,93 @@ def test_managed_agent_business_draft_save_persists_only_a_founder_reviewable_dr
         assert draft.source_refs == [{"type": "lead", "id": c.lead_id}]
     finally:
         db.close()
+
+
+
+def test_business_workflow_context_rejects_unrelated_source_types():
+    from pydantic import ValidationError
+    from app.business_workflows import BusinessContextReadInput
+
+    with pytest.raises(ValidationError):
+        BusinessContextReadInput.model_validate({
+            "kind": "front_desk",
+            "source_refs": [
+                {"type": "lead", "id": "lead-1"},
+                {"type": "invoice", "id": "invoice-from-another-workflow"},
+            ],
+        })
+
+
+def test_meeting_proposal_context_excludes_binding_financial_terms(private_ops_client):
+    from types import SimpleNamespace
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    identity = SimpleNamespace(
+        id="machine-business-read", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.context.read")
+    payload = validate_tool_input(spec, {
+        "kind": "meeting_proposal",
+        "source_refs": [{"type": "opportunity", "id": c.opportunity_id}],
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-context-no-pricing-001",
+        )
+    finally:
+        db.close()
+
+    record = next(row for row in result["source_records"] if row["type"] == "opportunity")
+    assert not {"amount_minor", "currency", "budget_minor", "contract_value_minor"} & set(record)
+    assert all("pricing_model" not in item for item in result["service_catalog"])
+
+
+def test_legal_hold_knowledge_remains_available_after_retention_date(private_ops_client):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app.private_ops_models import KnowledgeItem
+    from app.tool_registry import execute_tool, get_tool, validate_tool_input
+
+    c = private_ops_client
+    db = c.session_factory()
+    try:
+        item = KnowledgeItem(
+            org_id=c.org_id, workspace_id=c.ws_id, client_id=None,
+            key="legal.retained", version=1, title="Retained policy evidence",
+            content="This policy remains retained under an explicit legal hold.",
+            source_type="policy", source_reference="policy:legal-hold-test",
+            classification="internal", owner_user_id=c.user_id,
+            retention_policy="legal_hold",
+            retention_until=datetime.now(timezone.utc) - timedelta(days=30),
+            status="approved", approved_by=c.user_id, approved_at=datetime.now(timezone.utc),
+            created_by=c.user_id,
+        )
+        db.add(item)
+        db.commit()
+        item_id = item.id
+    finally:
+        db.close()
+
+    identity = SimpleNamespace(
+        id="machine-business-read", org_id=c.org_id, workspace_id=c.ws_id,
+        created_by_user_id=c.user_id, subject_id="synthetic-business-agent",
+    )
+    spec = get_tool("business.workflow.context.read")
+    payload = validate_tool_input(spec, {
+        "kind": "front_desk",
+        "source_refs": [
+            {"type": "lead", "id": c.lead_id},
+            {"type": "knowledge_item", "id": item_id},
+        ],
+    })
+    db = c.session_factory()
+    try:
+        result = execute_tool(
+            db, spec, payload, identity=identity, idempotency_key="business-context-legal-hold-001",
+        )
+    finally:
+        db.close()
+    assert any(row["id"] == item_id for row in result["approved_knowledge"])

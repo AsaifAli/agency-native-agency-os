@@ -65,3 +65,12 @@ GET /v1/orgs/{org_id}/founder-brief?workspace_id=... is a read-only source-backe
 - Retention/deletion reconciliation for provider-side copies and backups.
 
 No local model or local inference is used. Do not enable external side effects to make this tranche appear complete.
+
+
+## Context minimization and retention safeguards
+
+- Front-desk, meeting-to-proposal and receivables workflows accept only their own source-record types plus approved knowledge references; unrelated record types are rejected at schema validation.
+- Meeting-to-proposal context deliberately excludes opportunity values, project budgets/contract values, proposal amounts/currency and catalogue pricing models. Binding pricing remains a founder-controlled proposal workflow.
+- Receivables follow-up is the only one of these three workflows that receives invoice ledger facts, and its draft remains a review-only artifact.
+- Approved knowledge with an explicit `legal_hold` retention policy remains eligible after its ordinary `retention_until` date. Effective windows and classification checks still apply.
+- Commercial data remains ineligible for Managed Agents unless a documented, client-specific authorization path exists. This implementation does not weaken that gate or grant workspace-wide commercial access.
