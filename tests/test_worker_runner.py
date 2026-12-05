@@ -571,6 +571,7 @@ def test_worker_stops_starting_maintenance_stages_after_shutdown(monkeypatch):
 
 
 def test_run_red_team_attempts_is_bounded_and_stops_when_queue_is_empty(monkeypatch):
+    monkeypatch.setattr(runner.settings, "red_team_synthetic_runner_enabled", True)
     processor = Mock(side_effect=[True, True, False])
     monkeypatch.setattr(runner, "process_one_red_team_attempt", processor)
     factory = Mock()
