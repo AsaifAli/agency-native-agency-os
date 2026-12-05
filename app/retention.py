@@ -157,7 +157,7 @@ def purge_due_retention_data(
             )
         artifact_count = len(artifacts)
 
-    if sessions or invocations or artifacts:
+    if sessions or invocations or artifact_count:
         db.flush()
     return {
         "agent_sessions_scrubbed": len(sessions),
