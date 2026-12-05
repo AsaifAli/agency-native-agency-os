@@ -179,16 +179,25 @@ def sanitize_text(value: str) -> tuple[str, dict[str, int]]:
 
     redact(_EMAIL, "EMAIL")
     redact(_PAN, "GOVERNMENT_ID")
-    redact(_SSN, "GOVERNMENT_ID")
 
-    def redact_iban(match: re.Match[str]) -> str:
+    # Classify IBAN-shaped spans before applying generic numeric PII patterns.
+    # Invalid candidates remain unchanged: shielding prevents an SSN/Aadhaar
+    # detector from partially rewriting the digits inside an invalid IBAN.
+    protected_iban_candidates: list[str] = []
+    iban_sentinel = "\\x00AOS_IBAN_"
+    while iban_sentinel in text:
+        iban_sentinel += "_"
+
+    def classify_iban(match: re.Match[str]) -> str:
         raw = match.group(0)
         if _iban_valid(raw):
             counts["IBAN"] = counts.get("IBAN", 0) + 1
             return "[REDACTED_IBAN]"
-        return raw
+        protected_iban_candidates.append(raw)
+        return f"{iban_sentinel}{len(protected_iban_candidates) - 1}\\x00"
 
-    text = _IBAN.sub(redact_iban, text)
+    text = _IBAN.sub(classify_iban, text)
+    redact(_SSN, "GOVERNMENT_ID")
 
     def redact_card(match: re.Match[str]) -> str:
         raw = match.group(0)
@@ -209,6 +218,8 @@ def sanitize_text(value: str) -> tuple[str, dict[str, int]]:
         return raw
 
     text = _PHONE.sub(redact_phone, text)
+    for index, original_candidate in enumerate(protected_iban_candidates):
+        text = text.replace(f"{iban_sentinel}{index}\\x00", original_candidate)
     for index, original_uuid in enumerate(protected_uuids):
         text = text.replace(f"{uuid_sentinel}{index}\\x00", original_uuid)
     return text, counts
