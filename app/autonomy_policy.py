@@ -22,6 +22,7 @@ AUTONOMOUS_ACTIONS = frozenset({
     "crm.contact.create",
     "crm.activity.record",
     "research.execute",
+    "artifact.read",
     "lead.research",
     "lead.qualify",
     "qualification.execute",
