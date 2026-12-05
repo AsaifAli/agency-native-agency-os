@@ -98,7 +98,7 @@ Never commit `.env`. Use separate dev, staging and production configuration. Rev
 - `docs/POSTGRES_RLS_OPERATIONS.md` — API/worker/migrator roles, tenant RLS, live verification and existing-volume setup.
 - `docs/CLAUDE_MANAGED_AGENTS_ADAPTER.md` — runtime adapter behavior and limitations.
 - `docs/SKILLS_AND_SKILL_GOVERNANCE.md` — curated, provenance-pinned Agent Skills library, admission policy and runtime boundary.
-- `docs/THIRD_PARTY_WORKFLOW_ADOPTION.md` — reviewed gstack, agency-agents, AINativeOS, FounderOS, skills.sh, CodeRabbit and security-runner adoption boundaries.
+- `docs/THIRD_PARTY_WORKFLOW_ADOPTION.md` — reviewed gstack, agency-agents, AINativeOS, FounderOS, skills.sh, Claude Code review and security-runner adoption boundaries.
 - `docs/PAPERCLIP_ECC_ADOPTION.md` — completion verification and Paperclip/ECC adoption status.
 - `docs/WEBSITE_LEAD_INTAKE.md` — signed website-to-OS boundary.
 - `docs/DELIVERY_OPERATIONS_V5.md` — delivery operations.

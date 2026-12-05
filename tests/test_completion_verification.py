@@ -12,6 +12,7 @@ def _expected():
 def _actual():
     return {
         "task_status": "completed",
+        "task_completed_at": "2026-12-05T08:00:00+00:00",
         "completed_acceptance_checks": ["tests_pass", "handover_ready"],
         "artifact_receipts": [{
             "artifact_id": "artifact-a",
