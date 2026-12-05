@@ -26,8 +26,7 @@ uvicorn sandbox.controller:app --host 0.0.0.0 --port 8090
 Set the same `SANDBOX_HMAC_SECRET` in the root Compose `.env` used for worker
 environment interpolation. Set `SANDBOX_RUNTIME_ENABLED=true` only after the
 host broker is running and `/health/ready` reports runsc and the image available.
-The API and worker connect through `host.docker.internal:8090`; Linux Compose
-adds the host-gateway mapping for the worker.
+The worker connects through `host.docker.internal:8090`; Compose adds the host-gateway mapping for both API and worker. Bind the host broker to the Docker host-gateway interface where possible, and enforce a host firewall allowlist for the Compose bridge only. Do not expose port 8090 to the public network.
 
 ## Isolation controls
 
