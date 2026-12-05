@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.responses import RedirectResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import text, or_
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db import engine, get_db, set_rls_context, verify_postgres_role
 from app.rate_limit import RedisRateLimitMiddleware
@@ -1283,7 +1283,13 @@ def create_evaluation(
     run = EvaluationRun(**run_fields)
 
     db.add(run)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        if run_id is not None:
+            raise HTTPException(409, "Evaluation run ID has already been used") from exc
+        raise
 
     record_event(
         db,

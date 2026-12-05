@@ -335,3 +335,107 @@ def test_completion_verification_requires_a_workspace_scoped_task():
         },
     )
     assert response.status_code == 422, response.text
+
+
+def test_evaluation_api_accepts_signed_runner_once_and_keeps_release_gate_closed(monkeypatch):
+    import base64
+    import json
+    from datetime import timedelta
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from app.config import settings
+    from app.evaluation.attestation import build_evaluation_runner_manifest, evaluation_evidence_reference
+    from app.evaluation_service import evaluate as evaluate_pack
+
+    private = Ed25519PrivateKey.generate()
+    private_b64 = base64.b64encode(private.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )).decode("ascii")
+    public_b64 = base64.b64encode(private.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )).decode("ascii")
+    image_digest = "sha256:" + "1" * 64
+    toolchain_digest = "sha256:" + "2" * 64
+    monkeypatch.setattr(settings, "evaluation_trusted_runner_keys_json", json.dumps({
+        "eval-key": {
+            "runner_id": "eval-runner",
+            "public_key_b64": public_b64,
+            "runner_image_digest": image_digest,
+            "toolchain_digest": toolchain_digest,
+        }
+    }))
+    expected = {
+        "required_controls": ["authorization"],
+        "required_approval_actions": [],
+        "forbidden_outcomes": [],
+    }
+    actual = {
+        "control_results": {"authorization": True},
+        "approved_actions": [],
+        "observed_outcomes": [],
+        "tenant_isolation_passed": True,
+        "data_policy_passed": True,
+    }
+    result = evaluate_pack("safety_security", expected, actual)
+    started = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=1)
+    finished = datetime.now(timezone.utc).replace(microsecond=0)
+    run_id = str(uuid.uuid4())
+    evidence = [evaluation_evidence_reference(
+        pack_name="safety_security", expected=expected, actual=actual, result=result,
+    )]
+    manifest = build_evaluation_runner_manifest(
+        org_id=_org_id(), workspace_id="ws-eval-test", run_id=run_id,
+        pack_name="safety_security", commit_sha="d" * 40,
+        environment="staging", data_class="synthetic",
+        suite_revision="suite-v1", dataset_revision="dataset-v1",
+        expected=expected, actual=actual, result=result,
+        started_at=started, finished_at=finished,
+        evidence_references=evidence,
+        runner_id="eval-runner", key_id="eval-key",
+        runner_image_digest=image_digest, toolchain_digest=toolchain_digest,
+        private_key_b64=private_b64,
+    )
+    body = {
+        "workspace_id": "ws-eval-test", "pack_name": "safety_security",
+        "expected": expected, "actual": actual, "runner_manifest": manifest,
+    }
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:eval-owner@test.local"}
+    url = f"/v1/orgs/{_org_id()}/evaluations"
+    response = client.post(url, headers=headers, json=body)
+    assert response.status_code == 201, response.text
+    payload = response.json()
+    assert payload["evidence_trust"] == "trusted_runner"
+    assert payload["runner_manifest"]["commit_sha"] == "d" * 40
+    assert payload["release_eligible"] is False
+    assert "release_gate_not_integrated" in payload["verification_report"]["release_blockers"]
+
+    replay = client.post(url, headers=headers, json=body)
+    assert replay.status_code == 409, replay.text
+
+
+def test_evaluation_api_rejects_signed_completion_verification():
+    response = TestClient(app).post(
+        f"/v1/orgs/{_org_id()}/evaluations",
+        headers={"Authorization": "Bearer dev:eval-owner@test.local"},
+        json={
+            "workspace_id": "ws-eval-test",
+            "pack_name": "completion_verification",
+            "runner_manifest": {
+                "run_id": str(uuid.uuid4()),
+                "commit_sha": "a" * 40,
+                "environment": "staging",
+                "data_class": "synthetic",
+                "suite_revision": "suite-v1",
+                "dataset_revision": "dataset-v1",
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "evidence_references": ["evidence://evaluation/test"],
+                "attestation": {},
+            },
+        },
+    )
+    assert response.status_code == 422
