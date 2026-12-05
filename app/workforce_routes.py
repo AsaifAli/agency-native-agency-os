@@ -21,6 +21,7 @@ from app.workforce_schemas import (
     WorkforceInit, WorkforceCapabilityCreate, WorkforceCapabilityOut,
     DelegationCreate, DelegationOut, OrchestrationPlanCreate,
     PlanDraftCreate, PlanDraftApprove, PlanDraftReject, PlanDraftOut,
+    WorkforcePositionAssignment,
 )
 from app.workforce_service import initialize_workforce
 from app.security_models import AgentSession, MachineIdentity
@@ -197,6 +198,78 @@ def list_workforce(org_id: str, workspace_id: str = Query(min_length=1),
         "members": [{"id":x.id,"unit_id":x.unit_id,"manager_member_id":x.manager_member_id,"agent_id":x.agent_id,"member_type":x.member_type,"name":x.name,"title":x.title,"department_key":x.department_key,"responsibilities":x.responsibilities,"autonomy_level":x.autonomy_level,"status":x.status,"is_founder_reserved":x.is_founder_reserved,"created_at":x.created_at,"updated_at":x.updated_at} for x in members],
         "capabilities": [{"id":x.id,"member_id":x.member_id,"capability_key":x.capability_key,"scope":x.scope,"allowed_data_classes":x.allowed_data_classes,"allowed_actions":x.allowed_actions,"tool_allowlist":x.tool_allowlist,"budget_minor":x.budget_minor,"currency":x.currency,"enabled":x.enabled} for x in capabilities],
         "positions": [{"id":x.id,"unit_id":x.unit_id,"team_unit_id":x.team_unit_id,"assigned_member_id":x.assigned_member_id,"position_key":x.position_key,"title":x.title,"department_key":x.department_key,"group_key":x.group_key,"team_key":x.team_key,"reports_to_position_key":x.reports_to_position_key,"responsibilities":x.responsibilities,"autonomy_ceiling":x.autonomy_ceiling,"status":x.status} for x in positions],
+    }
+
+
+@router.put("/positions/{position_id}/assignment")
+def assign_workforce_position(
+    org_id: str,
+    position_id: str,
+    body: WorkforcePositionAssignment,
+    workspace_id: str = Query(min_length=1),
+    db: Session = Depends(get_db),
+    p: Principal = Depends(get_principal),
+):
+    """Assign or unassign a workspace member from a position.
+
+    This is workforce structure only: it does not activate the member, enable
+    capabilities, create an Agent session, or change any permission.
+    """
+    require_membership(org_id, p, db)
+    require_founder_authority(db, org_id, p.user.id)
+    _workspace(db, org_id, workspace_id)
+
+    position = (
+        db.query(WorkforcePosition)
+        .filter_by(id=position_id, org_id=org_id, workspace_id=workspace_id)
+        .with_for_update()
+        .one_or_none()
+    )
+    if position is None:
+        raise HTTPException(404, "Workforce position not found")
+    if position.status == "retired":
+        raise HTTPException(409, "Retired positions cannot be assigned")
+
+    member = None
+    if body.member_id is not None:
+        member = (
+            db.query(WorkforceMember)
+            .filter_by(id=body.member_id, org_id=org_id, workspace_id=workspace_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if member is None:
+            raise HTTPException(404, "Workforce member not found")
+        if member.is_founder_reserved or member.member_type == "human" and member.department_key == "office_founder":
+            raise HTTPException(403, "Founder authority cannot be assigned to an agent position")
+        if member.department_key != position.department_key:
+            raise HTTPException(422, "Workforce member department does not match the position")
+        if member.autonomy_level > position.autonomy_ceiling:
+            raise HTTPException(422, "Workforce member autonomy exceeds the position ceiling")
+        if member.status == "retired":
+            raise HTTPException(409, "Retired workforce members cannot be assigned")
+
+    prior_member_id = position.assigned_member_id
+    if prior_member_id != (member.id if member else None):
+        position.assigned_member_id = member.id if member else None
+        position.updated_at = datetime.now(timezone.utc)
+        record_event(
+            db, org_id, p.user.id, "workforce.position.assignment_changed",
+            "workforce_position", position.id, workspace_id,
+            {
+                "position_key": position.position_key,
+                "prior_member_id": prior_member_id,
+                "assigned_member_id": position.assigned_member_id,
+                "permission_change": False,
+            },
+        )
+    db.commit()
+    return {
+        "position_id": position.id,
+        "position_key": position.position_key,
+        "assigned_member_id": position.assigned_member_id,
+        "status": position.status,
+        "capabilities_changed": False,
     }
 
 
