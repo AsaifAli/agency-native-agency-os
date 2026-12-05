@@ -704,3 +704,31 @@ def test_commercial_execution_rejects_grant_for_another_client(execution_context
             idempotency_key=f"commercial-cross-client-{uuid.uuid4().hex}",
             client_runtime_authorization_id=grant.id,
         )
+
+
+
+def test_provider_client_authorization_flag_comes_from_revalidated_grant_not_legacy_boolean():
+    from types import SimpleNamespace
+    from app.worker.processor import _provider_client_authorized_after_revalidation
+
+    # The worker has already run current_execution_authorization_error before
+    # constructing ExecutionRequest. A valid grant ID, not the legacy boolean,
+    # is the only signal forwarded to the provider adapter.
+    authorized = SimpleNamespace(
+        data_class=DataClass.commercial,
+        client_authorized=False,
+        client_runtime_authorization_id="founder-approved-grant",
+    )
+    stale_boolean = SimpleNamespace(
+        data_class=DataClass.commercial,
+        client_authorized=True,
+        client_runtime_authorization_id=None,
+    )
+    public = SimpleNamespace(
+        data_class=DataClass.public,
+        client_authorized=True,
+        client_runtime_authorization_id="unexpected-grant",
+    )
+    assert _provider_client_authorized_after_revalidation(authorized) is True
+    assert _provider_client_authorized_after_revalidation(stale_boolean) is False
+    assert _provider_client_authorized_after_revalidation(public) is False
