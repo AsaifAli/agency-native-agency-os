@@ -858,8 +858,8 @@ def list_provider_child_executions(
     role = require_membership(org_id, p, db)
     require_role(role, {Role.owner, Role.admin, Role.operator, Role.reviewer})
     workspace_in_org(db, org_id, workspace_id)
-    if not 1 <= limit <= 500:
-        raise HTTPException(422, "limit must be between 1 and 500")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise HTTPException(422, "limit must be an integer between 1 and 500")
 
     execution = db.query(Execution).filter_by(
         id=execution_id,
