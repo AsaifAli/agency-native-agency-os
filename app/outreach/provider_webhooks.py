@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import re
 import time
 from datetime import datetime, timezone
@@ -32,9 +31,7 @@ from app.outreach.routes import (
 
 router = APIRouter(tags=["outreach-provider-webhooks"])
 MAX_BODY_BYTES = 16_000
-_EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,160}$")
 _PROVIDER = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
-_EVENT_TYPES = {"delivered", "failed", "reply", "opt_out", "bounce"}
 
 
 class EmailProviderWebhookError(ValueError):

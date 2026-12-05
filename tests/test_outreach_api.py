@@ -21,7 +21,7 @@ import app.domain_models  # noqa: F401
 import app.operations_models  # noqa: F401
 import app.telephony.models  # noqa: F401
 import app.workforce_models  # noqa: F401
-from app.outreach.models import OutboundMessage, OutboundSender, CommunicationBlock, CommunicationConsent
+from app.outreach.models import OutboundMessage, OutboundMessageEvent, OutboundSender, CommunicationBlock, CommunicationConsent
 import app.outreach.models  # noqa: F401
 from app.outreach.routes import router
 from app.outreach.provider_webhooks import router as provider_webhook_router

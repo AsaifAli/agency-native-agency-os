@@ -10,7 +10,7 @@ again when it is submitted/queued for approval.
 app/outreach/providers/base.py defines the provider-neutral send contract.
 UnconfiguredEmailProvider is the default and raises without claiming
 acceptance or delivery. No live provider is selected, no credentials are
-required by the domain package, and no send worker is registered by default.
+required by the domain package, and no send worker is registered by default. A separate feature-gated signed inbound webhook route records provider delivery/stop events for an existing message; it does not send messages or create CRM records.
 
 ## Requirements for a future live adapter
 
