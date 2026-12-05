@@ -68,3 +68,24 @@ def test_council_participant_status_preserves_retry_wait_and_claimed_states():
     assert "claimed" in str(check.sqltext)
     assert "retry_wait" in str(check.sqltext)
     assert "paused" in str(check.sqltext)
+
+
+def test_council_treats_unknown_execution_state_as_failed_and_starts_cancellation():
+    participant = SimpleNamespace(
+        execution_id="exec-unknown", org_id="org-1", workspace_id="ws-1",
+        status="queued", result_sha256=None,
+    )
+    execution = SimpleNamespace(status=SimpleNamespace(value="provider_unknown_state"), result=None)
+
+    class Query:
+        def filter_by(self, **_kwargs): return self
+        def with_for_update(self): return self
+        def one_or_none(self): return execution
+
+    class DB:
+        def query(self, _model): return Query()
+
+    all_done, failed = _refresh_wave(DB(), [participant])
+    assert all_done is False
+    assert failed is True
+    assert participant.status == "failed"
