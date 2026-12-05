@@ -17,7 +17,7 @@ For this workflow, run the CodeRabbit CLI against staged, unstaged and untracked
 ```bash
 brew install coderabbit
 export CODERABBIT_API_KEY='(load from your secret manager; do not paste into shell history)'
-./scripts/coderabbit-review.sh
+bash scripts/coderabbit-review.sh
 ```
 
 The CLI's headless mode requires an **Agentic API key** from an organization where the user has an assigned seat. Store it in a local secret manager or protected environment variable; do not put it in `.env.runtime`, source control, prompts or logs. The script never prints or persists the key.

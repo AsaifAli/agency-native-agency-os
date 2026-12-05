@@ -434,6 +434,8 @@ def test_complete_execution_persists_result_and_audit_event(worker_context):
     assert completed_execution.status == ExecutionStatus.succeeded
     assert completed_execution.result == result
     assert completed_execution.finished_at is not None
+    completed_task = db.get(Task, execution.task_id)
+    assert completed_task.completed_at is not None
 
     assert completed_attempt.status == ExecutionAttemptStatus.succeeded
     assert completed_attempt.result == result
