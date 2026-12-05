@@ -189,9 +189,26 @@ def revoke_machine_identity(
     if identity.revoked_at is None:
         identity.revoked_at = now
 
+    # Revoke identity-bound client grants before sessions, matching the
+    # authorization path's identity -> grant -> session lock order.
+    client_grants = (
+        db.query(ClientRuntimeAuthorization)
+        .filter_by(
+            org_id=org_id, workspace_id=workspace_id,
+            machine_identity_id=identity.id, revoked_at=None,
+        )
+        .order_by(ClientRuntimeAuthorization.id.asc())
+        .with_for_update()
+        .all()
+    )
+    for grant in client_grants:
+        grant.revoked_at = now
+        grant.revoked_by_user_id = principal.user.id
+        grant.revocation_reason = "machine_identity_revoked"
+
     # Lock sessions before their child credentials. This matches the session
-    # lifecycle's identity -> session -> credential ordering and makes a
-    # repeated revoke repair credentials left behind by an interrupted attempt.
+    # lifecycle's identity -> grant -> session -> credential ordering and makes
+    # a repeated revoke repair credentials left by an interrupted attempt.
     sessions = (
         db.query(AgentSession)
         .filter_by(
@@ -248,6 +265,7 @@ def revoke_machine_identity(
         "machine_identity", identity.id, identity.workspace_id,
         {
             "active_sessions_cancelled": cancelled_sessions,
+            "client_runtime_authorizations_revoked": len(client_grants),
             "session_credentials_revoked": revoked_credentials,
             "provider_cleanup_queued": cleanup_queued,
             "provider_cleanup_manual_review": cleanup_manual_review,
@@ -257,6 +275,7 @@ def revoke_machine_identity(
     return {
         "id": identity.id, "revoked": True,
         "sessions_cancelled": cancelled_sessions,
+        "client_runtime_authorizations_revoked": len(client_grants),
         "credentials_revoked": revoked_credentials,
         "provider_cleanup_queued": cleanup_queued,
         "provider_cleanup_manual_review": cleanup_manual_review,
