@@ -822,3 +822,52 @@ class EvaluationRun(Base):
 # bootstrap processes that import app.models directly.
 import app.domain_models  # noqa: E402,F401
 import app.workforce_models  # noqa: E402,F401
+
+
+class ProviderChildExecution(Base):
+    """Tenant-scoped lifecycle projection for a Claude child thread."""
+    __tablename__ = "provider_child_executions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "parent_execution_id"],
+            ["executions.org_id", "executions.workspace_id", "executions.id"],
+            ondelete="RESTRICT", name="fk_provider_child_execution_parent_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "os_agent_id", "os_agent_version_id"],
+            ["agent_versions.org_id", "agent_versions.workspace_id", "agent_versions.agent_id", "agent_versions.id"],
+            ondelete="RESTRICT", name="fk_provider_child_execution_agent_version_scope",
+        ),
+        UniqueConstraint(
+            "org_id", "workspace_id", "parent_execution_id", "provider_thread_id",
+            name="uq_provider_child_execution_thread",
+        ),
+        CheckConstraint(
+            "status IN ('created', 'running', 'idle', 'rescheduled', 'terminated')",
+            name="ck_provider_child_execution_status",
+        ),
+        CheckConstraint(
+            "(os_agent_id IS NULL AND os_agent_version_id IS NULL) OR "
+            "(os_agent_id IS NOT NULL AND os_agent_version_id IS NOT NULL)",
+            name="ck_provider_child_execution_agent_pair",
+        ),
+        Index("ix_provider_child_execution_scope_status", "org_id", "workspace_id", "status", "created_at"),
+        Index("ix_provider_child_execution_parent", "parent_execution_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    org_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    parent_execution_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    provider_session_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    provider_thread_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    provider_agent_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    os_agent_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    os_agent_version_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    first_provider_event_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    last_provider_event_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    last_provider_event_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, nullable=False)
