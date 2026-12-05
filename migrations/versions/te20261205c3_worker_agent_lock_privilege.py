@@ -8,7 +8,7 @@ execution scope remain enforced by the existing FORCE RLS policies.
 from alembic import op
 
 revision = "te20261205c3"
-down_revision = "td20261205b2"
+down_revision = "td20261205e5"
 branch_labels = None
 depends_on = None
 
