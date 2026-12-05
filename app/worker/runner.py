@@ -246,11 +246,19 @@ def _run_outbox_maintenance(
         requeued, dead_lettered = reconcile_outbox_events(db, limit=batch_size)
         db.commit()
 
+    telephony_provider = None
+    if settings.mock_telephony_dispatch_enabled:
+        if settings.app_env.lower() not in {"development", "test"}:
+            raise RuntimeError("Mock telephony dispatch is restricted to development/test environments")
+        from app.telephony.providers.base import MockTelephonyProvider
+        telephony_provider = MockTelephonyProvider()
+
     handlers = build_outbox_handlers(
         session_factory=session_factory,
         artifact_session_factory=session_factory,
         artifact_storage=artifact_storage,
         artifact_scanner=artifact_scanner,
+        telephony_provider=telephony_provider,
     )
     if not handlers:
         return 0, 0, dead_lettered, requeued

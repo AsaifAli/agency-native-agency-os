@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     jwt_issuer: str = "agency-os"
     dev_auth_enabled: bool = True
     mock_runtime_enabled: bool = False
+    mock_telephony_dispatch_enabled: bool = False
     cors_origins: str = "http://localhost:3000"
     rate_limit_enabled: bool = False
     rate_limit_general_per_minute: int = Field(default=120, ge=1, le=10000)
