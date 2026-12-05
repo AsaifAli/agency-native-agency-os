@@ -33,6 +33,9 @@ def completion_fingerprint(task: Task) -> str:
     created_at = task.created_at
     if created_at is not None and created_at.tzinfo is not None:
         created_at = created_at.astimezone(timezone.utc)
+    completed_at = task.completed_at
+    if completed_at is not None and completed_at.tzinfo is not None:
+        completed_at = completed_at.astimezone(timezone.utc)
     material = "\n".join((
         task.org_id,
         task.workspace_id,
@@ -40,6 +43,7 @@ def completion_fingerprint(task: Task) -> str:
         task.title,
         task.description or "",
         created_at.isoformat() if created_at else "",
+        completed_at.isoformat() if completed_at else "",
         task.status,
     ))
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
@@ -130,10 +134,11 @@ def create_completion_review_tasks(
             Task.org_id == org_id,
             Task.workspace_id == workspace_id,
             Task.status.in_(_SUCCESS_STATUSES),
-            Task.created_at >= cutoff,
+            Task.completed_at.is_not(None),
+            Task.completed_at >= cutoff,
             ~Task.description.like(f"%{WATCHDOG_MARKER}%"),
         )
-        .order_by(Task.created_at.asc(), Task.id.asc())
+        .order_by(Task.completed_at.asc(), Task.id.asc())
         .with_for_update(skip_locked=True)
         .limit(limit)
         .all()

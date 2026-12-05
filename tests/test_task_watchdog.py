@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +20,7 @@ def make_task(**overrides):
         "description": "Acceptance criteria: API responds with validated output.",
         "status": "succeeded",
         "created_at": datetime(2026, 12, 5, tzinfo=timezone.utc),
+        "completed_at": datetime(2026, 12, 5, 1, tzinfo=timezone.utc),
         "milestone_id": "milestone-1",
         "created_by": "user-1",
     }
@@ -35,6 +36,12 @@ def test_completion_fingerprint_is_stable_for_same_task_snapshot():
 def test_completion_fingerprint_changes_when_source_task_content_changes():
     original = make_task()
     changed = make_task(description="Acceptance criteria: different output.")
+    assert completion_fingerprint(original) != completion_fingerprint(changed)
+
+
+def test_completion_fingerprint_changes_when_completion_timestamp_changes():
+    original = make_task()
+    changed = make_task(completed_at=original.completed_at + timedelta(seconds=1))
     assert completion_fingerprint(original) != completion_fingerprint(changed)
 
 
