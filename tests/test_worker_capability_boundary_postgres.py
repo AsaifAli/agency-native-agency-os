@@ -1585,13 +1585,13 @@ def test_worker_processor_completes_execution_end_to_end_with_capability(monkeyp
 def test_worker_public_table_grants_are_least_privilege():
     """Worker role has only the table operations required by its runtime paths."""
     expected_select = {
-        "agent_sessions", "agent_versions", "agents", "delegations", "execution_attempts",
+        "agent_sessions", "agent_versions", "agents", "council_participants", "council_sessions", "delegations", "execution_attempts",
         "knowledge_items", "provider_usage_observations", "provider_child_executions",
         "client_runtime_authorizations",
         "executions", "lead_research_drafts", "machine_identities",
         "operational_alerts", "orchestration_plan_drafts", "outbox_events", "tasks",
         "tool_invocations", "workforce_capabilities", "workforce_members",
-        "workspaces", "provider_usage_observations",
+        "workspaces", "provider_usage_observations", "data_deletion_requests",
         "provider_spend_policies", "provider_spend_accounts",
         "provider_spend_reservations", "provider_spend_ledger_entries",
     }
@@ -1605,7 +1605,7 @@ def test_worker_public_table_grants_are_least_privilege():
     expected_update = {
         "agent_sessions", "delegations", "execution_attempts",
         "executions", "orchestration_plan_drafts", "outbox_events",
-        "tasks", "tool_invocations",
+        "tasks", "tool_invocations", "data_deletion_requests",
         "provider_spend_accounts", "provider_spend_reservations", "provider_child_executions",
     }
 

@@ -13,7 +13,7 @@ def test_task_completion_timestamp_migration_extends_the_existing_single_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     revision = script.get_revision("td20261205a1")
     assert revision.down_revision == "p1q3r5s7t9u1"
-    assert script.get_heads() == ["x1c4e6a8b0d2"]
+    assert script.get_heads() == ["td20261206d4"]
 
 
 def test_task_completion_backfill_uses_only_authoritative_successful_executions():

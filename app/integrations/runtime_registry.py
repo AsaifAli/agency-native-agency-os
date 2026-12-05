@@ -18,8 +18,8 @@ def enabled_runtime_names(config=settings) -> frozenset[str]:
         enabled.add("mock")
 
     if (
-        config.sandbox_runtime_enabled is True
-        and bool(config.sandbox_controller_url)
+        getattr(config, "sandbox_runtime_enabled", False) is True
+        and bool(getattr(config, "sandbox_controller_url", ""))
     ):
         enabled.add("sandbox")
 
