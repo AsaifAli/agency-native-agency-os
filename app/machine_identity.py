@@ -11,7 +11,10 @@ from sqlalchemy.orm import Session
 from app.db import get_db, set_rls_context
 from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
-from app.security_models import AgentSession, MachineIdentity, ClientRuntimeAuthorization
+from app.security_models import (
+    AgentSession, MachineIdentity, ClientRuntimeAuthorization,
+    MachineSessionCredential,
+)
 
 TOKEN_PREFIX = "aos_mi_"
 ALLOWED_SUBJECT_TYPES = {"agent", "worker", "service"}
@@ -279,8 +282,8 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
 
     Caller owns the transaction. Row locks make concurrent worker sweeps safe.
     """
-    if not 1 <= limit <= 1000:
-        raise ValueError("limit must be between 1 and 1000")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be an integer between 1 and 1000")
     now = _utcnow()
     rows = (
         db.query(AgentSession)
@@ -291,14 +294,57 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
         .limit(limit)
         .all()
     )
+    session_ids = [session.id for session in rows]
+    credentials_by_session: dict[str, list[MachineSessionCredential]] = {}
+    if session_ids:
+        credentials = (
+            db.query(MachineSessionCredential)
+            .filter(
+                MachineSessionCredential.session_id.in_(session_ids),
+                MachineSessionCredential.org_id == rows[0].org_id,
+                MachineSessionCredential.workspace_id == rows[0].workspace_id,
+            )
+            .order_by(
+                MachineSessionCredential.session_id.asc(),
+                MachineSessionCredential.credential_version.asc(),
+                MachineSessionCredential.id.asc(),
+            )
+            .with_for_update(skip_locked=True)
+            .all()
+        )
+        for credential in credentials:
+            credentials_by_session.setdefault(credential.session_id, []).append(credential)
+
     for session in rows:
         session.status = "expired"
         session.ended_at = now
+        revoked_credentials = 0
+        cleanup_queued = 0
+        cleanup_manual_review = 0
+        for credential in credentials_by_session.get(session.id, []):
+            if credential.revoked_at is None:
+                credential.revoked_at = now
+                credential.revocation_reason = "agent_session_expired"
+                revoked_credentials += 1
+            # Repair a partially completed local transition without claiming
+            # that provider-side archival has already happened.
+            if credential.provider_credential_status == "active":
+                if credential.provider_vault_id and credential.provider_credential_id:
+                    credential.provider_credential_status = "delete_pending"
+                    cleanup_queued += 1
+                else:
+                    credential.provider_credential_status = "failed"
+                    cleanup_manual_review += 1
         record_event(
             db, session.org_id, None, "agent_session.expired",
             "agent_session", session.id, session.workspace_id,
-            {"machine_identity_id": session.machine_identity_id,
-             "reason_code": "SESSION_TTL_EXPIRED"},
+            {
+                "machine_identity_id": session.machine_identity_id,
+                "reason_code": "SESSION_TTL_EXPIRED",
+                "session_credentials_revoked": revoked_credentials,
+                "provider_cleanup_queued": cleanup_queued,
+                "provider_cleanup_manual_review": cleanup_manual_review,
+            },
         )
     if rows:
         db.flush()
