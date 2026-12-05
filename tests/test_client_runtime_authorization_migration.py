@@ -40,6 +40,7 @@ def test_client_runtime_authorization_migration_enforces_tenant_rls_and_append_o
     assert "GRANT SELECT, INSERT, UPDATE ON public.client_runtime_authorizations TO agency_os_app" in source
     assert "GRANT SELECT ON public.client_runtime_authorizations TO agency_os_worker" in source
     assert "GRANT SELECT, INSERT, UPDATE, DELETE" not in source
+    assert "GRANT DELETE ON public.client_runtime_authorizations" not in source
     assert "Unsafe downgrade refused" in source
 
 
