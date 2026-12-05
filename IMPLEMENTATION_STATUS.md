@@ -1,3 +1,9 @@
+## Council state-machine hardening — 2026-12-06
+
+- Unknown or newly introduced execution states are now treated as a failed Council participant **and** set the wave failure flag. This ensures the existing cancellation path is initiated for remaining participants rather than leaving the Council stuck in a non-terminal state.
+- Added a regression test for an unknown provider/OS execution state. The test has been committed but not executed; consolidated verification remains pending.
+- This does not change the Council's advisory-only authority or introduce automatic wave advancement. Founder-triggered advancement remains the current behavior.
+
 ## Durable LLM Council orchestration — 2026-12-05
 
 **Code commits:** `1a40a924` (durable session/participant schema and first API tranche), `f8d13e4e` (advisor, peer-review and chairman wave orchestration), `70f6d22a` / `8ba5a580` / `479a5074` / `1cc988d3` / `5874519f` / `5c5e3186` / `3cde50bc` / `7de7cd1a` (client grant binding, metadata registration, lifecycle and state fixes).
