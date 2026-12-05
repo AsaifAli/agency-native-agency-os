@@ -70,6 +70,7 @@ def build_outbox_handlers(
     artifact_storage=None,
     artifact_scanner=None,
     email_provider=None,
+    automation_provider=None,
 ) -> dict[str, OutboxHandler]:
     """Build process-local handlers without enabling unconfigured artifact effects.
 
@@ -78,6 +79,17 @@ def build_outbox_handlers(
     at execution time for scan events and fails closed when absent.
     """
     handlers = dict(OUTBOX_HANDLERS)
+    if automation_provider is not None:
+        # Explicit dependency injection is the only way to enable a local
+        # automation receiver. The default remains fail-closed and performs no
+        # outbound delivery.
+        if not callable(getattr(automation_provider, "deliver", None)):
+            raise ValueError("Automation provider must implement deliver(message)")
+        def handle_mock_automation(message: OutboxMessage) -> None:
+            if message.event_type != "revenue.website_lead_received":
+                raise ValueError("Unsupported mock automation event")
+            automation_provider.deliver(message)
+        handlers["revenue.website_lead_received"] = handle_mock_automation
     if settings.outreach_email_dispatch_enabled:
         if session_factory is None:
             raise ValueError("A workspace-scoped session factory is required for outbound email")

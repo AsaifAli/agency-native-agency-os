@@ -50,3 +50,15 @@ def test_mock_automation_receiver_rejects_same_key_with_different_event():
 
     with pytest.raises(ValueError, match="different event"):
         receiver.deliver(changed)
+
+
+def test_mock_automation_provider_can_be_injected_into_outbox_handler_registry():
+    from app.outbox_handlers import build_outbox_handlers
+
+    receiver = MockAutomationProvider()
+    handlers = build_outbox_handlers(automation_provider=receiver)
+    event = _message()
+    handlers["revenue.website_lead_received"](event)
+
+    assert len(receiver.received_events()) == 1
+    assert receiver.received_events()[0]["event_id"] == event.id
