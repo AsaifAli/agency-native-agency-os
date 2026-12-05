@@ -529,31 +529,82 @@ def revoke_client_runtime_authorization(
         expected_request_payload={"operation": "revoke_client_runtime", "authorization_id": grant.id,
                                   "reason": safe_reason},
     )
+    now = datetime.now(timezone.utc)
     if grant.revoked_at is None:
-        grant.revoked_at = datetime.now(timezone.utc)
+        grant.revoked_at = now
         grant.revoked_by_user_id = principal.user.id
         grant.revocation_reason = safe_reason
-        active_sessions = db.query(AgentSession.id).filter_by(
-            client_runtime_authorization_id=grant.id, status="active",
-        ).all()
-        session_ids = [row[0] for row in active_sessions]
-        if session_ids:
-            db.query(AgentSession).filter(AgentSession.id.in_(session_ids)).update(
-                {"status": "cancelled", "ended_at": grant.revoked_at},
-                synchronize_session=False,
-            )
-            db.query(MachineSessionCredential).filter(
+
+    # Keep grant -> session -> credential lock order consistent with tool
+    # authorization. Repeated revocation also repairs credentials left pending
+    # by an interrupted earlier request.
+    sessions = (
+        db.query(AgentSession)
+        .filter_by(
+            org_id=org_id, workspace_id=workspace_id,
+            client_runtime_authorization_id=grant.id,
+        )
+        .order_by(AgentSession.id.asc())
+        .with_for_update()
+        .all()
+    )
+    session_ids = [session.id for session in sessions]
+    cancelled_sessions = 0
+    for session in sessions:
+        if session.status == "active":
+            session.status = "cancelled"
+            session.ended_at = now
+            cancelled_sessions += 1
+
+    credentials = []
+    if session_ids:
+        credentials = (
+            db.query(MachineSessionCredential)
+            .filter(
+                MachineSessionCredential.org_id == org_id,
+                MachineSessionCredential.workspace_id == workspace_id,
+                MachineSessionCredential.machine_identity_id == grant.machine_identity_id,
                 MachineSessionCredential.session_id.in_(session_ids),
                 MachineSessionCredential.revoked_at.is_(None),
-            ).update(
-                {"revoked_at": grant.revoked_at, "revocation_reason": "client_runtime_authorization_revoked"},
-                synchronize_session=False,
             )
-        record_event(
-            db, org_id, principal.user.id, "client_runtime_authorization.revoked",
-            "client_runtime_authorization", grant.id, workspace_id,
-            {"client_id": grant.client_id, "machine_identity_id": grant.machine_identity_id,
-             "cancelled_sessions": len(session_ids), "reason": safe_reason},
+            .order_by(MachineSessionCredential.id.asc())
+            .with_for_update()
+            .all()
         )
+
+    revoked_credentials = 0
+    cleanup_queued = 0
+    cleanup_manual_review = 0
+    for credential in credentials:
+        credential.revoked_at = now
+        credential.revocation_reason = "client_runtime_authorization_revoked"
+        revoked_credentials += 1
+        if credential.provider_credential_status == "active":
+            if credential.provider_vault_id and credential.provider_credential_id:
+                credential.provider_credential_status = "delete_pending"
+                cleanup_queued += 1
+            else:
+                credential.provider_credential_status = "failed"
+                cleanup_manual_review += 1
+
+    record_event(
+        db, org_id, principal.user.id, "client_runtime_authorization.revoked",
+        "client_runtime_authorization", grant.id, workspace_id,
+        {
+            "client_id": grant.client_id,
+            "machine_identity_id": grant.machine_identity_id,
+            "cancelled_sessions": cancelled_sessions,
+            "session_credentials_revoked": revoked_credentials,
+            "provider_cleanup_queued": cleanup_queued,
+            "provider_cleanup_manual_review": cleanup_manual_review,
+            "reason": safe_reason,
+        },
+    )
     db.commit()
-    return {"id": grant.id, "revoked": True, "revoked_at": grant.revoked_at}
+    return {
+        "id": grant.id, "revoked": True, "revoked_at": grant.revoked_at,
+        "sessions_cancelled": cancelled_sessions,
+        "credentials_revoked": revoked_credentials,
+        "provider_cleanup_queued": cleanup_queued,
+        "provider_cleanup_manual_review": cleanup_manual_review,
+    }
