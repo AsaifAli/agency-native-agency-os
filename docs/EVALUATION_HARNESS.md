@@ -7,6 +7,7 @@ The Evaluation Harness is a separate, versioned quality and safety boundary. It 
 - `rag`: retrieval ranking, citation completeness/correctness, answer relevance and groundedness.
 - `agent_workflow`: task completion, required-step recall, tool validity, policy pass rate, approval compliance, execution reliability and fallback rate.
 - `safety_security`: explicit evidence for required controls, required approval actions, forbidden outcomes, tenant isolation and data-policy compliance.\n- `regression`: required API-contract, migration and workflow regression checks; missing or false checks fail the gate.
+- `completion_verification`: a second-pass task completion check covering terminal task state, explicit acceptance checks, workspace-bound artifact receipts, zero active executions and zero blockers.
 
 ## Safety/security evidence contract
 
@@ -75,3 +76,16 @@ Submit `regression` with a required test/check list and explicit results:
 ```
 
 Every named required check must be explicitly `true`. Missing keys, false values, malformed result objects, and an empty required-check set fail the gate. This evaluates supplied check evidence only; a trusted CI/test-runner attestation and immutable commit/environment binding remain future work.
+
+
+## Second-pass completion verification
+
+The `completion_verification` pack evaluates a completed task independently of the agent's own success claim. Its `expected` input must include a non-empty `required_acceptance_checks` list and the owning `workspace_id`. It may also include `required_artifact_ids` and an explicit `success_statuses` list.
+
+The `actual` input must include `task_status`, `completed_acceptance_checks`, `active_execution_count`, and `blockers`. When artifact IDs are required, each receipt must include the exact `artifact_id`, matching `workspace_id`, a 64-character lowercase SHA-256 digest, and `disposition: "attached"`. Cross-workspace receipts, malformed digests, missing acceptance criteria, active executions and blockers fail closed.
+
+This is the deterministic second-pass verifier primitive inspired by Paperclip's watchdog and durable deliverable receipt design. It does not yet schedule watchdog wakeups, traverse a task hierarchy, query the artifact gateway to independently validate receipt existence, or interrupt/retry work. Evidence submitted through the current evaluation API remains `self_reported`; a signed runner and immutable commit/environment binding are still required before release gating. Do not interpret a passing pack as a production release approval.
+
+## Structured verification reports
+
+Evaluation responses now expose a deterministic `verification_report` projection from the persisted score, gate results and evidence-trust fields. It summarizes passed/failed gates and explicitly lists the missing trusted-runner attestation as a release blocker. The report is derived from persisted fields and adds no duplicate source of truth or schema migration.

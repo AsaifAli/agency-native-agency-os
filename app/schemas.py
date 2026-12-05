@@ -1,6 +1,7 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
 from app.models import DataClass, Role, ApprovalStatus, ExecutionStatus
+from app.evaluation.reporting import build_verification_report
 
 class WorkspaceCreate(BaseModel):
     name: str = Field(min_length=2, max_length=200)
@@ -97,6 +98,17 @@ class EvaluationOut(BaseModel):
     evidence_trust: str = "self_reported"
     release_eligible: bool = False
     created_at: datetime
+
+    @computed_field(return_type=dict)
+    @property
+    def verification_report(self) -> dict:
+        return build_verification_report(
+            pack_name=self.pack_name,
+            score=self.score,
+            passed=self.passed,
+            gate_results=self.gate_results,
+            evidence_trust=self.evidence_trust,
+        )
 
 
 class ProviderOutcomeCreate(BaseModel):

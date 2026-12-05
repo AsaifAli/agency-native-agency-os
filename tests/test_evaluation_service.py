@@ -9,6 +9,7 @@ def test_registry_exposes_only_agency_os_packs():
     "safety_security",
     "regression",
     "ai_red_team",
+    "completion_verification",
 }
 
 
@@ -44,3 +45,27 @@ def test_rag_pack_calculates_retrieval_and_citation_gates():
     )
     assert result["passed"] is True
     assert result["metrics"]["recall@5"] == 1.0
+
+
+
+def test_verification_report_is_structured_and_never_self_certifies_release():
+    from app.evaluation.reporting import build_verification_report
+
+    report = build_verification_report(
+        pack_name="completion_verification",
+        score=0.8,
+        passed=False,
+        gate_results={
+            "task_terminal": {"threshold": 1.0, "actual": 1.0, "passed": True},
+            "artifact_receipt_coverage": {"threshold": 1.0, "actual": 0.0, "passed": False},
+        },
+        evidence_trust="self_reported",
+    )
+
+    assert report["verdict"] == "failed"
+    assert report["gate_summary"] == {"total": 2, "passed": 1, "failed": 1}
+    assert report["failed_gates"] == [{
+        "name": "artifact_receipt_coverage", "threshold": 1.0, "actual": 0.0,
+    }]
+    assert report["release_eligible"] is False
+    assert "trusted_runner_attestation_missing" in report["release_blockers"]

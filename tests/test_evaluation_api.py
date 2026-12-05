@@ -63,6 +63,9 @@ def test_evaluation_api_persists_tenant_scoped_run_and_audit():
     body = response.json()
     assert body["passed"] is True
     assert body["pack_name"] == "agent_workflow"
+    assert body["verification_report"]["verdict"] == "passed"
+    assert body["verification_report"]["evidence_trust"] == "self_reported"
+    assert body["verification_report"]["release_eligible"] is False
 
     listed = client.get(
         f"/v1/orgs/{org_id}/evaluations?workspace_id=ws-eval-test",
@@ -103,6 +106,7 @@ def test_user_submitted_evaluation_is_never_marked_as_release_verified():
     assert listed.status_code == 200
     assert listed.json()[0]["evidence_trust"] == "self_reported"
     assert listed.json()[0]["release_eligible"] is False
+    assert listed.json()[0]["verification_report"]["release_eligible"] is False
 
 
 def test_outcome_measurement_links_workspace_scoped_evaluation_run():
@@ -148,6 +152,7 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run():
     assert evaluation.status_code == 201, evaluation.text
     assert evaluation.json()["evidence_trust"] == "self_reported"
     assert evaluation.json()["release_eligible"] is False
+    assert evaluation.json()["verification_report"]["verdict"] == "passed"
 
     measurement_payload = {
         "workspace_id": workspace_id, "value": "1", "source_type": "agency_measured",
@@ -183,3 +188,41 @@ def test_outcome_measurement_links_workspace_scoped_evaluation_run():
     )
     assert cross_workspace.status_code == 404
 
+
+
+
+def test_completion_verification_pack_is_available_through_the_scoped_api():
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer dev:eval-owner@test.local"}
+    org_id = _org_id()
+    response = client.post(
+        f"/v1/orgs/{org_id}/evaluations",
+        headers=headers,
+        json={
+            "workspace_id": "ws-eval-test",
+            "pack_name": "completion_verification",
+            "expected": {
+                "workspace_id": "ws-eval-test",
+                "required_acceptance_checks": ["tests_pass"],
+                "required_artifact_ids": ["artifact-demo"],
+            },
+            "actual": {
+                "task_status": "completed",
+                "completed_acceptance_checks": ["tests_pass"],
+                "artifact_receipts": [{
+                    "artifact_id": "artifact-demo",
+                    "workspace_id": "ws-eval-test",
+                    "sha256": "b" * 64,
+                    "disposition": "attached",
+                }],
+                "active_execution_count": 0,
+                "blockers": [],
+            },
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["pack_name"] == "completion_verification"
+    assert body["verification_report"]["verdict"] == "passed"
+    assert body["verification_report"]["release_eligible"] is False
