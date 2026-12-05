@@ -144,6 +144,7 @@ def _run_task_completion_watchdog(
             org_id=org_id,
             workspace_id=workspace_id,
             limit=min(batch_size, 20),
+            lookback_hours=settings.task_completion_watchdog_lookback_hours,
         )
         db.commit()
     return created
