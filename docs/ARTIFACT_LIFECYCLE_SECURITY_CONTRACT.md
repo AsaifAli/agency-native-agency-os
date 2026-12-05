@@ -260,6 +260,29 @@ The older inspection findings above predate the current upload and worker integr
 - These code paths passed CI on a previously tested commit, not the current main revision. Live AWS bucket/IAM policy, private ClamAV endpoint, PDF/OCR, retention scheduling/erasure drills, cross-workspace end-to-end verification and production deployment remain external or unverified gates.
 
 
+## 11. Managed Agent artifact handoff
+
+The registered `workspace.artifact.read` custom tool provides a bounded,
+workspace-scoped handoff of already-inspected extracted text to Managed Agents.
+It accepts an artifact UUID plus bounded pagination values and returns only
+sanitized extracted text and minimal file metadata. It does not expose raw
+object bytes, provider credentials, bucket paths, or cross-workspace listings.
+
+The tool is available only for `synthetic` and `public` sessions and only when
+the artifact is available, workspace-scoped, scanned, content-inspected, and
+within the configured extracted-text retention age. Existing Tool Gateway
+authorization still requires the exact tool scope, workforce capability,
+session, data class and active execution lease.
+
+Extracted text is returned to the active provider call but is not persisted in
+the durable `ToolInvocation.result`. The OS stores only artifact identifiers,
+digests and pagination metadata for idempotency. An idempotent replay re-reads
+the artifact under current authorization and compares the persisted digest
+metadata; if content has expired, been scrubbed, or changed, the replay fails
+closed instead of returning a stale copy. Provider-side session retention and
+deletion remain external/unverified; this feature must remain restricted to
+eligible public/synthetic data until provider retention controls are verified.
+
 ## 10. Derived-content retention implementation
 
 The existing workspace-scoped retention maintenance now also scrubs extracted text
