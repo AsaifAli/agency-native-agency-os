@@ -1,13 +1,13 @@
 """Persist the time a task actually reaches successful completion.
 
-Revision ID: b2d4f6a8c0e2
+Revision ID: td20261205a1
 Revises: p1q3r5s7t9u1
 """
 from alembic import op
 import sqlalchemy as sa
 
 
-revision = "b2d4f6a8c0e2"
+revision = "td20261205a1"
 down_revision = "p1q3r5s7t9u1"
 branch_labels = None
 depends_on = None
