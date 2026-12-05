@@ -1,0 +1,352 @@
+"""Durable, founder-governed LLM Council orchestration."""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.auth import Principal, get_principal, require_founder_authority, require_membership, require_workspace_access_from_context
+from app.audit import record_event
+from app.data_protection import DataProtectionBlocked, sanitize_text
+from app.db import get_db
+from app.execution_service import create_execution, ExecutionServiceError
+from app.models import Agent, CouncilParticipant, CouncilSession, DataClass, Execution, ExecutionStatus, Task
+
+router = APIRouter(prefix="/v1/orgs/{org_id}/council", tags=["council"])
+LENSES = ("contrarian", "first_principles", "expansionist", "outsider", "executor")
+ANON_LABELS = ("A", "B", "C", "D", "E")
+
+
+class CouncilAdvisor(BaseModel):
+    agent_id: str = Field(min_length=36, max_length=36)
+    lens: str
+
+
+class CouncilStart(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=36)
+    source_task_id: str = Field(min_length=36, max_length=36)
+    question: str = Field(min_length=20, max_length=3000)
+    source_references: list[str] = Field(default_factory=list, max_length=10)
+    advisors: list[CouncilAdvisor] = Field(min_length=5, max_length=5)
+    chairman_agent_id: str = Field(min_length=36, max_length=36)
+    client_runtime_authorization_id: str | None = Field(default=None, min_length=36, max_length=36)
+
+
+def _status(value) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
+def _safe_text(value: str, *, minimum: int, maximum: int) -> str:
+    if not isinstance(value, str) or not minimum <= len(value.strip()) <= maximum:
+        raise HTTPException(422, "Council text is outside the permitted length")
+    try:
+        safe, _ = sanitize_text(value.strip())
+    except DataProtectionBlocked as exc:
+        raise HTTPException(422, "Council content was blocked by data-protection policy") from exc
+    if not minimum <= len(safe) <= maximum:
+        raise HTTPException(422, "Council content is empty or invalid after data protection")
+    return safe
+
+
+def _new_execution(
+    db: Session, *, session: CouncilSession, source_task: Task,
+    agent_id: str, wave: str, lens: str, description: str,
+    requested_by: str, label: str | None = None,
+) -> CouncilParticipant:
+    title = f"Council {wave.replace('_', ' ').title()}: {lens.replace('_', ' ').title()}"
+    task = Task(
+        org_id=session.org_id, workspace_id=session.workspace_id,
+        title=title[:300], description=description,
+        status="queued", milestone_id=source_task.milestone_id,
+        created_by=requested_by,
+    )
+    db.add(task)
+    db.flush()
+    execution = create_execution(
+        db, org_id=session.org_id, workspace_id=session.workspace_id,
+        task_id=task.id, agent_id=agent_id, requested_by=requested_by,
+        idempotency_key=f"council:{session.id}:{wave}:{agent_id}",
+        max_attempts=1, required_capability_action="task.execute",
+        client_runtime_authorization_id=session.client_runtime_authorization_id,
+    )
+    participant = CouncilParticipant(
+        org_id=session.org_id, workspace_id=session.workspace_id,
+        council_session_id=session.id, wave=wave, agent_id=agent_id,
+        agent_version_id=execution.agent_version_id, task_id=task.id,
+        execution_id=execution.id, anonymous_label=label, lens=lens,
+        status="queued",
+    )
+    db.add(participant)
+    db.flush()
+    return participant
+
+
+def _execution_detail(execution: Execution, *, maximum: int) -> str:
+    result = execution.result if isinstance(execution.result, dict) else {}
+    detail = result.get("detail")
+    if not isinstance(detail, str) or not detail.strip():
+        raise HTTPException(409, "A Council execution completed without a usable result")
+    safe, _ = sanitize_text(detail.strip()[:maximum])
+    if not safe:
+        raise HTTPException(409, "Council execution result is empty after data protection")
+    return safe
+
+
+def _refresh_wave(db: Session, participants: list[CouncilParticipant]) -> tuple[bool, bool]:
+    all_done = True
+    failed = False
+    for participant in participants:
+        execution = db.query(Execution).filter_by(
+            id=participant.execution_id, org_id=participant.org_id,
+            workspace_id=participant.workspace_id,
+        ).with_for_update().one_or_none()
+        if execution is None:
+            raise HTTPException(409, "Council participant execution is missing")
+        state = _status(execution.status)
+        participant.status = state if state in {"queued", "running", "succeeded", "failed", "cancelled"} else "failed"
+        if state != "succeeded":
+            all_done = False
+        if state in {"failed", "cancelled"}:
+            failed = True
+        if state == "succeeded":
+            detail = _execution_detail(execution, maximum=12000)
+            participant.result_sha256 = hashlib.sha256(detail.encode("utf-8")).hexdigest()
+    return all_done, failed
+
+
+def _ordered_outputs(db: Session, session: CouncilSession, wave: str) -> list[tuple[CouncilParticipant, str]]:
+    participants = db.query(CouncilParticipant).filter_by(
+        org_id=session.org_id, workspace_id=session.workspace_id,
+        council_session_id=session.id, wave=wave,
+    ).order_by(CouncilParticipant.anonymous_label.asc(), CouncilParticipant.created_at.asc()).all()
+    values = []
+    for participant in participants:
+        execution = db.query(Execution).filter_by(
+            id=participant.execution_id, org_id=session.org_id,
+            workspace_id=session.workspace_id,
+        ).one()
+        values.append((participant, _execution_detail(execution, maximum=5000)))
+    return values
+
+
+@router.post("/sessions", status_code=201)
+def start_council(
+    org_id: str, body: CouncilStart,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    require_founder_authority(db, org_id, principal.user.id)
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+    if len({item.agent_id for item in body.advisors}) != 5:
+        raise HTTPException(422, "Council requires five distinct advisor agents")
+    if {item.lens for item in body.advisors} != set(LENSES):
+        raise HTTPException(422, "Council requires each of the five defined thinking lenses exactly once")
+    if body.chairman_agent_id in {item.agent_id for item in body.advisors}:
+        raise HTTPException(422, "Chairman must be a distinct agent from the five advisors")
+    source_task = db.query(Task).filter_by(
+        id=body.source_task_id, org_id=org_id, workspace_id=body.workspace_id,
+    ).with_for_update().one_or_none()
+    if source_task is None:
+        raise HTTPException(404, "Source task not found in this workspace")
+    question = _safe_text(body.question, minimum=20, maximum=3000)
+    references = []
+    for reference in body.source_references:
+        references.append(_safe_text(reference, minimum=3, maximum=500))
+    roster = list(body.advisors) + [CouncilAdvisor(agent_id=body.chairman_agent_id, lens="chairman")]
+    agents = db.query(Agent).filter(
+        Agent.org_id == org_id, Agent.workspace_id == body.workspace_id,
+        Agent.id.in_([item.agent_id for item in roster]),
+    ).all()
+    by_id = {agent.id: agent for agent in agents}
+    if len(by_id) != 6:
+        raise HTTPException(422, "Every Council agent must exist in this workspace")
+    data_classes = set()
+    for item in roster:
+        agent = by_id[item.agent_id]
+        if not agent.enabled or agent.runtime != "claude_managed_agents":
+            raise HTTPException(409, "Council agents must be enabled Claude Managed Agents")
+        data_classes.add(_status(agent.data_class))
+    if len(data_classes) != 1:
+        raise HTTPException(422, "All Council agents must use the same data classification")
+    council = CouncilSession(
+        org_id=org_id, workspace_id=body.workspace_id,
+        source_task_id=source_task.id, created_by=principal.user.id,
+        chairman_agent_id=body.chairman_agent_id, stage="advisor",
+        status="running", question_sha256=hashlib.sha256(question.encode("utf-8")).hexdigest(),
+        source_references=references,
+    )
+    db.add(council)
+    db.flush()
+    # The execution service independently resolves and revalidates client scope.
+    first_execution = None
+    try:
+        for item in body.advisors:
+            label = ANON_LABELS[sorted(body.advisors, key=lambda x: hashlib.sha256(
+                f"{council.id}:{x.agent_id}".encode()
+            ).hexdigest()).index(item)]
+            prompt = (
+                f"Decision question:\n{question}\n\nThinking lens: {item.lens}.\n"
+                "Reason independently. Do not assume other advisors' views. Separate verified facts, "
+                "assumptions, estimates and unknowns. Identify risks, reversibility and evidence that "
+                "would change your view. Return a concise, structured recommendation."
+            )
+            participant = _new_execution(
+                db, session=council, source_task=source_task,
+                agent_id=item.agent_id, wave="advisor", lens=item.lens,
+                description=prompt, requested_by=principal.user.id, label=label,
+            )
+            if first_execution is None:
+                first_execution = db.query(Execution).filter_by(id=participant.execution_id).one()
+        if first_execution is not None:
+            council.client_id = first_execution.client_id
+            council.client_runtime_authorization_id = first_execution.client_runtime_authorization_id
+        record_event(
+            db, org_id, principal.user.id, "council.session.started",
+            "council_session", council.id, body.workspace_id,
+            {"advisor_count": 5, "chairman_agent_id": body.chairman_agent_id,
+             "data_class": _status(first_execution.data_class) if first_execution else None},
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, ExecutionServiceError):
+            raise HTTPException(409, "Council agent is not currently authorized for execution") from exc
+        raise
+    return {"session_id": council.id, "stage": council.stage, "status": council.status,
+            "advisor_executions": [p.execution_id for p in db.query(CouncilParticipant).filter_by(
+                org_id=org_id, workspace_id=body.workspace_id, council_session_id=council.id, wave="advisor"
+            ).order_by(CouncilParticipant.anonymous_label).all()]}
+
+
+@router.post("/sessions/{session_id}/advance")
+def advance_council(
+    org_id: str, session_id: str, workspace_id: str,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    require_founder_authority(db, org_id, principal.user.id)
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    council = db.query(CouncilSession).filter_by(
+        id=session_id, org_id=org_id, workspace_id=workspace_id,
+    ).with_for_update().one_or_none()
+    if council is None:
+        raise HTTPException(404, "Council session not found")
+    if council.status in {"completed", "cancelled", "failed", "partial"}:
+        return {"session_id": council.id, "stage": council.stage, "status": council.status}
+    source_task = db.query(Task).filter_by(
+        id=council.source_task_id, org_id=org_id, workspace_id=workspace_id,
+    ).one_or_none()
+    if source_task is None:
+        raise HTTPException(409, "Council source task is no longer available")
+    current = db.query(CouncilParticipant).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+        council_session_id=council.id, wave=council.stage,
+    ).with_for_update().all()
+    expected = 1 if council.stage == "chairman" else 5
+    if len(current) != expected:
+        raise HTTPException(409, "Council wave is incomplete or inconsistent")
+    all_done, failed = _refresh_wave(db, current)
+    if failed:
+        council.status = "partial"
+        council.updated_at = datetime.now(timezone.utc)
+        record_event(db, org_id, principal.user.id, "council.session.partial",
+                     "council_session", council.id, workspace_id,
+                     {"stage": council.stage, "failed_participants": sum(p.status in {"failed", "cancelled"} for p in current)})
+        db.commit()
+        return {"session_id": council.id, "stage": council.stage, "status": council.status}
+    if not all_done:
+        db.commit()
+        raise HTTPException(409, "Current Council executions have not all completed successfully")
+    try:
+        if council.stage == "advisor":
+            outputs = _ordered_outputs(db, council, "advisor")
+            bundle = "\n\n".join(
+                f"Response {participant.anonymous_label}:\n{detail}" for participant, detail in outputs
+            )
+            for participant, _detail in outputs:
+                prompt = (
+                    "Review these anonymized independent Council responses. Do not infer identities. "
+                    "Identify the strongest response and why, the largest blind spot, shared omissions, "
+                    "and factual claims requiring verification. Assess reasoning and evidence, not labels.\n\n"
+                    f"{bundle}"
+                )
+                _new_execution(
+                    db, session=council, source_task=source_task,
+                    agent_id=participant.agent_id, wave="peer_review", lens="peer_reviewer",
+                    description=prompt, requested_by=principal.user.id,
+                    label=participant.anonymous_label,
+                )
+            council.stage = "peer_review"
+        elif council.stage == "peer_review":
+            advisor_outputs = _ordered_outputs(db, council, "advisor")
+            review_outputs = _ordered_outputs(db, council, "peer_review")
+            question_context = (
+                "Prepare the chairman synthesis for this decision. Distinguish verified evidence, "
+                "judgment and assumptions; explain agreement and disagreement; surface peer-review "
+                "blind spots; assess risk, reversibility and what evidence changes the recommendation. "
+                "The Council is advisory and cannot approve or execute actions.\n\n"
+                f"Anonymous advisor responses:\n" +
+                "\n\n".join(f"Response {p.anonymous_label}:\n{d}" for p, d in advisor_outputs) +
+                "\n\nPeer reviews:\n" +
+                "\n\n".join(f"Review {i+1}:\n{d}" for i, (_p, d) in enumerate(review_outputs))
+            )
+            _new_execution(
+                db, session=council, source_task=source_task,
+                agent_id=council.chairman_agent_id, wave="chairman", lens="chairman",
+                description=question_context, requested_by=principal.user.id,
+            )
+            council.stage = "chairman"
+        else:
+            council.stage = "completed"
+            council.status = "completed"
+            council.completed_at = datetime.now(timezone.utc)
+        council.updated_at = datetime.now(timezone.utc)
+        record_event(
+            db, org_id, principal.user.id, "council.wave.advanced",
+            "council_session", council.id, workspace_id,
+            {"next_stage": council.stage, "status": council.status},
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        if isinstance(exc, HTTPException):
+            raise
+        if isinstance(exc, ExecutionServiceError):
+            raise HTTPException(409, "Council next wave could not be authorized") from exc
+        raise
+    return {"session_id": council.id, "stage": council.stage, "status": council.status}
+
+
+@router.get("/sessions/{session_id}")
+def get_council(
+    org_id: str, session_id: str, workspace_id: str,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    council = db.query(CouncilSession).filter_by(
+        id=session_id, org_id=org_id, workspace_id=workspace_id,
+    ).one_or_none()
+    if council is None:
+        raise HTTPException(404, "Council session not found")
+    participants = db.query(CouncilParticipant).filter_by(
+        org_id=org_id, workspace_id=workspace_id, council_session_id=council.id,
+    ).order_by(CouncilParticipant.created_at.asc()).all()
+    return {
+        "session_id": council.id, "stage": council.stage, "status": council.status,
+        "source_task_id": council.source_task_id, "created_at": council.created_at,
+        "completed_at": council.completed_at,
+        "participants": [
+            {"wave": p.wave, "lens": p.lens, "anonymous_label": p.anonymous_label,
+             "agent_id": p.agent_id, "agent_version_id": p.agent_version_id,
+             "execution_id": p.execution_id, "status": p.status,
+             "result_sha256": p.result_sha256}
+            for p in participants
+        ],
+    }

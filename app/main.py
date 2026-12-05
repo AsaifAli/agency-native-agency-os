@@ -1618,3 +1618,8 @@ def request_artifact_deletion(
         db.rollback()
         raise HTTPException(503, "Artifact deletion could not be safely queued") from None
     return {"artifact_id": artifact_id, "status": "deleting", "outbox_event_id": event.id}
+
+
+# Founder-governed durable LLM Council waves.
+from app.council_routes import router as council_router
+app.include_router(council_router)
