@@ -620,7 +620,7 @@ def _stop_company_followups_on_reply(
     ).first()
     if lead is None or not lead.company_name.strip():
         return 0
-    company_key = lead.company_name.strip().casefold()
+    company_key = lead.company_name.strip().lower()
     contact_ids = {
         row[0] for row in db.query(Lead.contact_id).filter(
             Lead.org_id == org_id,
