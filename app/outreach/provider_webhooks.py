@@ -22,8 +22,6 @@ from sqlalchemy.orm import Session
 from app.audit import record_event
 from app.config import settings
 from app.db import get_db, set_rls_context
-from app.domain_models import Lead
-from app.models import ApprovalStatus
 from app.outreach.models import (
     CommunicationConsent, OutboundMessage, OutboundMessageEvent,
 )
@@ -76,6 +74,13 @@ def verify_email_provider_webhook(
         raise EmailProviderWebhookError("Invalid webhook body")
     if not isinstance(secret, str) or len(secret) < 32:
         raise EmailProviderWebhookError("Invalid webhook secret")
+    if (
+        not isinstance(clock_skew_seconds, int) or isinstance(clock_skew_seconds, bool)
+        or not 30 <= clock_skew_seconds <= 900
+        or not isinstance(expected_key_id, str)
+        or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", expected_key_id) is None
+    ):
+        raise EmailProviderWebhookError("Invalid webhook verifier configuration")
     normalized = {str(key).lower(): str(value).strip() for key, value in headers.items()}
     timestamp = normalized.get("x-agencyos-timestamp", "")
     key_id = normalized.get("x-agencyos-key-id", "")
@@ -188,15 +193,23 @@ async def receive_email_provider_webhook(
     db.flush()
 
     stop_states = {"replied", "opted_out", "bounced"}
-    if item.status not in stop_states:
-        item.status = {
-            "delivered": "delivered",
-            "failed": "failed",
-            "reply": "replied",
-            "opt_out": "opted_out",
-            "bounce": "bounced",
-        }[event.event_type]
-        item.stop_reason = event.event_type if event.event_type in {"reply", "opt_out", "bounce"} else ""
+    incoming_stop_status = {
+        "reply": "replied", "opt_out": "opted_out", "bounce": "bounced",
+    }
+    if event.event_type in incoming_stop_status:
+        current_priority = {"replied": 1, "opted_out": 2, "bounced": 3}.get(item.status, 0)
+        incoming_status = incoming_stop_status[event.event_type]
+        incoming_priority = {"replied": 1, "opted_out": 2, "bounced": 3}[incoming_status]
+        if incoming_priority > current_priority:
+            item.status = incoming_status
+            item.stop_reason = event.event_type
+    elif item.status not in stop_states:
+        if event.event_type == "delivered":
+            item.status = "delivered"
+            item.stop_reason = ""
+        elif event.event_type == "failed" and item.status != "delivered":
+            item.status = "failed"
+            item.stop_reason = ""
 
     if event.event_type in {"reply", "opt_out", "bounce"}:
         reason = event.event_type
