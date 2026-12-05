@@ -114,7 +114,7 @@ def set_rls_context(db: Session, *, user_id: str | None = None,
 # tenant table, so API and worker processes verify the complete set.
 REQUIRED_RLS_TABLES = frozenset({
     "agent_sessions", "agent_versions", "agents", "approvals", "artifacts", "audit_events",
-    "call_sessions", "call_transcripts", "client_onboardings", "clients",
+    "call_sessions", "call_transcripts", "client_onboardings", "client_runtime_authorizations", "clients",
     "communication_blocks", "communication_consents", "contact_activities",
     "contacts", "contract_records", "delegations", "evaluation_runs",
     "executions", "founder_authorities", "invoice_records",

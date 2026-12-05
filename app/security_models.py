@@ -158,3 +158,42 @@ class MachineSessionCredential(Base):
     provider_credential_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     provider_credential_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+
+class ClientRuntimeAuthorization(Base):
+    """Founder-approved, expiring commercial-data grant for one client and agent identity."""
+    __tablename__ = "client_runtime_authorizations"
+    __table_args__ = (
+        UniqueConstraint("org_id", "workspace_id", "id", name="uq_client_runtime_auth_scope_id"),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "client_id"],
+            ["clients.org_id", "clients.workspace_id", "clients.id"],
+            ondelete="CASCADE", name="fk_client_runtime_auth_client_scope",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "workspace_id", "machine_identity_id"],
+            ["machine_identities.org_id", "machine_identities.workspace_id", "machine_identities.id"],
+            ondelete="CASCADE", name="fk_client_runtime_auth_identity_scope",
+        ),
+        CheckConstraint("runtime = 'claude_managed_agents'", name="ck_client_runtime_auth_runtime"),
+        CheckConstraint("data_class = 'commercial'", name="ck_client_runtime_auth_data_class"),
+        CheckConstraint("expires_at > granted_at", name="ck_client_runtime_auth_expiry"),
+        Index("ix_client_runtime_auth_scope_active", "org_id", "workspace_id", "client_id", "revoked_at", "expires_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uid)
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    machine_identity_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    runtime: Mapped[str] = mapped_column(String(80), default="claude_managed_agents", nullable=False)
+    data_class: Mapped[str] = mapped_column(String(20), default="commercial", nullable=False)
+    purpose: Mapped[str] = mapped_column(String(240), nullable=False)
+    evidence_reference: Mapped[str] = mapped_column(String(500), nullable=False)
+    approval_id: Mapped[str] = mapped_column(ForeignKey("approvals.id", ondelete="RESTRICT"), nullable=False)
+    granted_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(String(240), nullable=True)

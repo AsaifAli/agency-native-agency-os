@@ -18,7 +18,8 @@ from app.machine_identity import (
     create_agent_session, get_machine_principal, issue_machine_credential,
 )
 from app.models import Agent, Workspace
-from app.security_models import AgentSession, MachineIdentity, MachineSessionCredential
+from app.domain_models import Client
+from app.security_models import AgentSession, MachineIdentity, MachineSessionCredential, ClientRuntimeAuthorization
 from app.session_credentials import MCPVaultCapacityError, issue_session_credential
 
 router = APIRouter(tags=["machine-security"])
@@ -311,3 +312,133 @@ def revoke_machine_session(
     )
     db.commit()
     return {"session_id": session.id, "revoked": True, "credentials_revoked": revoked_count}
+
+
+
+class ClientRuntimeAuthorizationCreate(BaseModel):
+    workspace_id: str
+    client_id: str
+    machine_identity_id: str
+    purpose: str = Field(min_length=8, max_length=240)
+    evidence_reference: str = Field(min_length=8, max_length=500)
+    expires_at: datetime
+
+    @field_validator("purpose", "evidence_reference")
+    @classmethod
+    def trim_nonempty(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("Value must not be empty")
+        return value
+
+
+@router.post("/v1/orgs/{org_id}/client-runtime-authorizations", status_code=201)
+def create_client_runtime_authorization(
+    org_id: str, body: ClientRuntimeAuthorizationCreate, approval_id: str,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    """Grant Claude Managed Agents commercial access to one client, one identity, and a bounded purpose."""
+    require_founder_authority(db, org_id, principal.user.id)
+    require_workspace_access_from_context(org_id, body.workspace_id, db)
+    now = datetime.now(timezone.utc)
+    expires_at = body.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not now < expires_at <= now + timedelta(days=30):
+        raise HTTPException(422, "Authorization expiry must be within the next 30 days")
+    client = db.query(Client).filter_by(
+        id=body.client_id, org_id=org_id, workspace_id=body.workspace_id
+    ).first()
+    if client is None:
+        raise HTTPException(404, "Client not found in this workspace")
+    identity = db.query(MachineIdentity).filter_by(
+        id=body.machine_identity_id, org_id=org_id, workspace_id=body.workspace_id,
+        subject_type="agent", revoked_at=None,
+    ).with_for_update().first()
+    if identity is None or identity.expires_at <= now:
+        raise HTTPException(404, "Active agent machine identity not found")
+    agent = db.query(Agent).filter_by(
+        id=identity.subject_id, org_id=org_id, workspace_id=body.workspace_id,
+        enabled=True, runtime="claude_managed_agents",
+    ).first()
+    if agent is None:
+        raise HTTPException(409, "Identity must belong to an enabled Claude Managed Agents agent")
+    safe_purpose, _ = sanitize_text(body.purpose.strip())
+    safe_evidence, _ = sanitize_text(body.evidence_reference.strip())
+    if len(safe_purpose) < 8 or len(safe_evidence) < 8:
+        raise HTTPException(422, "Purpose and evidence reference must remain meaningful after data protection")
+    payload = {
+        "operation": "grant_client_runtime",
+        "client_id": client.id,
+        "machine_identity_id": identity.id,
+        "runtime": "claude_managed_agents",
+        "data_class": "commercial",
+        "purpose": safe_purpose,
+        "evidence_reference": safe_evidence,
+        "expires_at": expires_at.isoformat(),
+    }
+    require_approved_action(
+        db, approval_id=approval_id, org_id=org_id,
+        workspace_id=body.workspace_id, action_type="security.permission.change",
+        resource_id=f"client-runtime:{client.id}:{identity.id}",
+        actor_user_id=principal.user.id, expected_request_payload=payload,
+    )
+    grant = ClientRuntimeAuthorization(
+        org_id=org_id, workspace_id=body.workspace_id, client_id=client.id,
+        machine_identity_id=identity.id, runtime="claude_managed_agents",
+        data_class="commercial", purpose=safe_purpose,
+        evidence_reference=safe_evidence, approval_id=approval_id,
+        granted_by_user_id=principal.user.id, granted_at=now, expires_at=expires_at,
+    )
+    db.add(grant)
+    db.flush()
+    record_event(
+        db, org_id, principal.user.id, "client_runtime_authorization.granted",
+        "client_runtime_authorization", grant.id, body.workspace_id,
+        {"client_id": client.id, "machine_identity_id": identity.id,
+         "runtime": grant.runtime, "data_class": grant.data_class,
+         "expires_at": expires_at.isoformat(), "evidence_reference": safe_evidence},
+    )
+    db.commit()
+    return {"id": grant.id, "client_id": grant.client_id,
+            "machine_identity_id": grant.machine_identity_id, "runtime": grant.runtime,
+            "data_class": grant.data_class, "purpose": grant.purpose,
+            "expires_at": grant.expires_at, "revoked_at": None}
+
+
+@router.post("/v1/orgs/{org_id}/client-runtime-authorizations/{authorization_id}/revoke")
+def revoke_client_runtime_authorization(
+    org_id: str, authorization_id: str, workspace_id: str, approval_id: str,
+    reason: str = "founder_revoked",
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_founder_authority(db, org_id, principal.user.id)
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    grant = db.query(ClientRuntimeAuthorization).filter_by(
+        id=authorization_id, org_id=org_id, workspace_id=workspace_id
+    ).with_for_update().first()
+    if grant is None:
+        raise HTTPException(404, "Client runtime authorization not found")
+    safe_reason, _ = sanitize_text(reason.strip())
+    if not safe_reason or len(safe_reason) > 240:
+        raise HTTPException(422, "A valid revocation reason is required")
+    require_approved_action(
+        db, approval_id=approval_id, org_id=org_id, workspace_id=workspace_id,
+        action_type="security.permission.change",
+        resource_id=f"client-runtime:{grant.client_id}:{grant.machine_identity_id}",
+        actor_user_id=principal.user.id,
+        expected_request_payload={"operation": "revoke_client_runtime", "authorization_id": grant.id,
+                                  "reason": safe_reason},
+    )
+    if grant.revoked_at is None:
+        grant.revoked_at = datetime.now(timezone.utc)
+        grant.revoked_by_user_id = principal.user.id
+        grant.revocation_reason = safe_reason
+        record_event(
+            db, org_id, principal.user.id, "client_runtime_authorization.revoked",
+            "client_runtime_authorization", grant.id, workspace_id,
+            {"client_id": grant.client_id, "machine_identity_id": grant.machine_identity_id,
+             "reason": safe_reason},
+        )
+    db.commit()
+    return {"id": grant.id, "revoked": True, "revoked_at": grant.revoked_at}

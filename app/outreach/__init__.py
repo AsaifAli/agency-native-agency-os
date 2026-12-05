@@ -1,1 +1,0 @@
-"""Governed outbound communication capabilities."""
