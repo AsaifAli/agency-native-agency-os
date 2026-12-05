@@ -52,7 +52,7 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("red_team_evidence_inventory_scans", None)  # dedicated inventory-scan RLS migration
     expected.pop("red_team_report_artifacts", None)  # dedicated signed-report RLS migration
     expected.pop("red_team_evidence_orphan_reviews", None)  # dedicated founder-review RLS migration
-    expected.pop("provider_usage_observations", None)
+    expected.pop("provider_usage_observations", "provider_child_executions", None)
     # Provider spend accounting has its own additive FORCE-RLS migration.
     expected.pop("provider_spend_policies", None)
     expected.pop("provider_spend_accounts", None)
