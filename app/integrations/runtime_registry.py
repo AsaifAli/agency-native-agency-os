@@ -18,6 +18,14 @@ def enabled_runtime_names(config=settings) -> frozenset[str]:
         enabled.add("mock")
 
     if (
+        config.sandbox_runtime_enabled is True
+        and bool(config.sandbox_controller_url)
+        and bool(config.sandbox_hmac_secret)
+        and len(config.sandbox_hmac_secret) >= 32
+    ):
+        enabled.add("sandbox")
+
+    if (
         config.claude_managed_agents_enabled is True
         and bool(config.anthropic_api_key)
         and bool(config.claude_managed_agent_id)

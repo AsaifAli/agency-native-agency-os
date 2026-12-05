@@ -101,6 +101,9 @@ services:
     env_file: .env.runtime
     environment:
       PROCESS_ROLE: worker
+      SANDBOX_RUNTIME_ENABLED: ${SANDBOX_RUNTIME_ENABLED:-false}
+      SANDBOX_CONTROLLER_URL: http://sandbox-controller:8090
+      SANDBOX_HMAC_SECRET: ${SANDBOX_HMAC_SECRET:-}
       DATABASE_URL: postgresql+psycopg://agency_os_worker:${POSTGRES_WORKER_PASSWORD:?Set POSTGRES_WORKER_PASSWORD in .env before starting Agency OS}@postgres:5432/agency_os
     command: ["python", "-m", "app.worker.main"]
     init: true

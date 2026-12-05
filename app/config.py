@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     jwt_issuer: str = "agency-os"
     dev_auth_enabled: bool = True
     mock_runtime_enabled: bool = False
+    sandbox_runtime_enabled: bool = False
+    sandbox_controller_url: str = "http://sandbox-controller:8090"
+    sandbox_hmac_secret: str | None = Field(default=None, repr=False)
+    sandbox_timeout_seconds: int = Field(default=5, ge=1, le=15)
     mock_telephony_dispatch_enabled: bool = False
     mock_automation_dispatch_enabled: bool = False
     mock_email_dispatch_enabled: bool = False
