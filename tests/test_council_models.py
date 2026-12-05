@@ -48,3 +48,13 @@ def test_council_session_supports_cancelling_state():
     sessions = Base.metadata.tables["council_sessions"]
     status_check = next(c for c in sessions.constraints if c.name == "ck_council_session_status")
     assert "cancelling" in str(status_check.sqltext)
+
+def test_council_workspace_rls_cutover_requires_exact_workspace_grants():
+    source = open("migrations/versions/x1c4e6a8b0d2_council_workspace_rls.py").read()
+    assert 'agency_os_private.user_has_workspace_access(' in source
+    assert "org_id, workspace_id," in source
+    assert "agency_os.machine_org_id" in source
+    assert "agency_os.machine_workspace_id" in source
+    assert "DROP POLICY IF EXISTS tenant_isolation" in source
+    assert "Unsafe downgrade refused" in source
+
