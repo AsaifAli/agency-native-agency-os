@@ -2188,6 +2188,19 @@ class ManagedAgentsRuntime(AgentRuntime):
                             )
                         if interrupt_action == "pause":
                             raise RuntimePaused("Claude Managed Agents acknowledged the pause.")
+                        if request.provider_multiagent is not None:
+                            try:
+                                # The provider has acknowledged interruption and all
+                                # workflow runs have drained. Archive only idle child
+                                # threads before the OS records cancellation; a live
+                                # child is a reconciliation failure, not success.
+                                self._archive_completed_child_threads(client, session_id)
+                            except RuntimeManualReviewRequired:
+                                raise
+                            except RuntimeExecutionError as exc:
+                                raise RuntimeManualReviewRequired(
+                                    "Cancellation was acknowledged, but child-thread cleanup needs provider reconciliation."
+                                ) from exc
                         cleanup_mcp("MCP_SESSION_CANCELLED")
                         raise RuntimeCancelled("Claude Managed Agents acknowledged the cancellation.")
                     self.sleep(self.config.claude_managed_poll_interval_seconds)
