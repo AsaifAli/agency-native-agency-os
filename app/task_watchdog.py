@@ -9,7 +9,7 @@ remain in force.
 from __future__ import annotations
 
 import hashlib
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
@@ -101,6 +101,8 @@ def create_completion_review_tasks(
     org_id: str,
     workspace_id: str,
     limit: int = 20,
+    lookback_hours: int = 24,
+    now: datetime | None = None,
 ) -> int:
     """Create at most one QA review child per successful task snapshot.
 
@@ -109,6 +111,13 @@ def create_completion_review_tasks(
     """
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100")
+    if (not isinstance(lookback_hours, int) or isinstance(lookback_hours, bool)
+            or not 1 <= lookback_hours <= 168):
+        raise ValueError("lookback_hours must be an integer between 1 and 168")
+    current = datetime.now(timezone.utc) if now is None else now
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    cutoff = current - timedelta(hours=lookback_hours)
 
     reviewer = _active_reviewer(db, org_id, workspace_id)
     delegator = _active_delegator(db, org_id, workspace_id)
@@ -121,6 +130,7 @@ def create_completion_review_tasks(
             Task.org_id == org_id,
             Task.workspace_id == workspace_id,
             Task.status.in_(_SUCCESS_STATUSES),
+            Task.created_at >= cutoff,
             ~Task.description.like(f"%{WATCHDOG_MARKER}%"),
         )
         .order_by(Task.created_at.asc(), Task.id.asc())
