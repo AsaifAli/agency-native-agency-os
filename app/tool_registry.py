@@ -193,8 +193,8 @@ class WorkspaceArtifactReadInput(BaseModel):
     """Read one bounded page of already inspected workspace artifact text."""
     model_config = ConfigDict(extra="forbid")
     artifact_id: str = Field(min_length=36, max_length=36)
-    offset: int = Field(default=0, ge=0, le=200_000)
-    max_chars: int = Field(default=12_000, ge=1_000, le=16_000)
+    offset: int = Field(default=0, ge=0, le=200_000, strict=True)
+    max_chars: int = Field(default=12_000, ge=1_000, le=16_000, strict=True)
 
     @field_validator("artifact_id")
     @classmethod
