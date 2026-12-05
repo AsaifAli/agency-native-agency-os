@@ -113,9 +113,12 @@ def _refresh_wave(db: Session, participants: list[CouncilParticipant]) -> tuple[
             raise HTTPException(409, "Council participant execution is missing")
         state = _status(execution.status)
         participant.status = state if state in {"queued", "claimed", "running", "retry_wait", "paused", "succeeded", "failed", "cancelled"} else "failed"
-        if state != "succeeded":
+        if participant.status != "succeeded":
             all_done = False
-        if state in {"failed", "cancelled"}:
+        # Unknown provider/OS states fail closed. Mapping the participant to
+        # failed must also trigger the cancellation path for the rest of the wave;
+        # otherwise the Council can remain permanently stuck in a non-terminal state.
+        if participant.status in {"failed", "cancelled"}:
             failed = True
         if state == "succeeded":
             detail = _execution_detail(execution, maximum=12000)
