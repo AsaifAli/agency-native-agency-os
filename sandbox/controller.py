@@ -9,8 +9,10 @@ from typing import Literal
 
 RUNTIME="runsc"
 IMAGE=os.getenv("AGENCY_OS_SANDBOX_IMAGE","agency-os-python-sandbox:local")
+EXPECTED_IMAGE_ID=os.getenv("AGENCY_OS_SANDBOX_IMAGE_ID","")
 SECRET=os.getenv("SANDBOX_HMAC_SECRET","")
 NONCES=OrderedDict()
+EXECUTION_SLOTS=threading.BoundedSemaphore(2)
 app=FastAPI(title="Agency OS Sandbox Broker",docs_url=None,redoc_url=None)
 
 class ExecuteRequest(BaseModel):
@@ -39,7 +41,9 @@ def client_ready():
     try:
         client=docker.from_env(timeout=5)
         if RUNTIME not in (client.info().get("Runtimes") or {}): raise HTTPException(503,"Required gVisor runtime is unavailable")
-        client.images.get(IMAGE)
+        image=client.images.get(IMAGE)
+        if not EXPECTED_IMAGE_ID or image.id != EXPECTED_IMAGE_ID:
+            raise HTTPException(503,"Sandbox image identity is not pinned")
         return client
     except HTTPException: raise
     except DockerException: raise HTTPException(503,"Sandbox runtime or local image unavailable") from None
@@ -62,6 +66,8 @@ def ready():
 def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sandbox_nonce:str=Header(default=""),x_sandbox_signature:str=Header(default="")):
     body=req.model_dump_json().encode()
     verify(body,x_sandbox_timestamp,x_sandbox_nonce,x_sandbox_signature)
+    if not EXECUTION_SLOTS.acquire(blocking=False):
+        raise HTTPException(429,"Sandbox concurrency limit reached")
     client=client_ready(); container=None
     try:
         container=client.containers.create(
@@ -75,9 +81,28 @@ def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sand
             detach=True,auto_remove=False)
         container.start()
         if not container.put_archive("/workspace",archive(req.code)): raise RuntimeError("source staging failed")
-        result=container.exec_run(["timeout","-k","1s",f"{req.timeout_seconds}s","python","-I","-B","/workspace/main.py"],stdout=True,stderr=True,demux=True,user="65532:65532",workdir="/workspace",environment={"PYTHONDONTWRITEBYTECODE":"1"},privileged=False,tty=False)
-        stdout,stderr=result.output or (b"",b"")
-        return {"execution_id":req.execution_id,"workspace_id":req.workspace_id,"classification":req.classification,"exit_code":result.exit_code,"stdout":(stdout or b"")[:16000].decode("utf-8","replace"),"stderr":(stderr or b"")[:16000].decode("utf-8","replace"),"runtime":RUNTIME}
+        exec_id=client.api.exec_create(
+            container.id,
+            ["timeout","-k","1s",f"{req.timeout_seconds}s","python","-I","-B","/workspace/main.py"],
+            user="65532:65532",workdir="/workspace",
+            environment={"PYTHONDONTWRITEBYTECODE":"1"},privileged=False,tty=False,
+        )["Id"]
+        stdout=bytearray(); stderr=bytearray(); output_truncated=False
+        stream=client.api.exec_start(exec_id,stream=True,demux=True)
+        for out_chunk,err_chunk in stream:
+            if out_chunk:
+                remaining=max(0,16000-len(stdout))
+                stdout.extend(out_chunk[:remaining])
+                output_truncated = output_truncated or len(out_chunk)>remaining
+            if err_chunk:
+                remaining=max(0,16000-len(stderr))
+                stderr.extend(err_chunk[:remaining])
+                output_truncated = output_truncated or len(err_chunk)>remaining
+            if output_truncated:
+                container.kill()
+                break
+        exit_code=client.api.exec_inspect(exec_id).get("ExitCode")
+        return {"execution_id":req.execution_id,"workspace_id":req.workspace_id,"classification":req.classification,"exit_code":exit_code,"stdout":bytes(stdout).decode("utf-8","replace"),"stderr":bytes(stderr).decode("utf-8","replace"),"output_truncated":output_truncated,"runtime":RUNTIME}
     except HTTPException: raise
     except Exception: raise HTTPException(502,"Isolated execution failed") from None
     finally:
@@ -87,3 +112,4 @@ def execute(req:ExecuteRequest,x_sandbox_timestamp:str=Header(default=""),x_sand
             try: container.remove(force=True,v=True)
             except Exception: pass
         client.close()
+        EXECUTION_SLOTS.release()
