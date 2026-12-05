@@ -748,6 +748,46 @@ def test_worker_session_expiry_sweep_marks_and_audits_due_sessions(security_clie
         db.close()
 
 
+
+def test_session_expiry_revokes_machine_credentials_and_queues_provider_cleanup(security_client):
+    from app.security_models import MachineSessionCredential
+
+    issued = _create_identity(security_client)
+    db = security_client.factory()
+    try:
+        principal = authenticate_machine_token("Bearer " + issued["token"], db)
+        session = create_agent_session(
+            db, principal, purpose="Expire provider credential",
+            data_class="public", ttl_seconds=600,
+        )
+        credential = MachineSessionCredential(
+            org_id=security_client.org_id,
+            workspace_id=security_client.workspace_id,
+            machine_identity_id=issued["id"],
+            session_id=session.id,
+            token_hash="d" * 64,
+            token_prefix="aos_mcp_expiry",
+            credential_version=1,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+            provider_vault_id="vlt_expiry",
+            provider_credential_id="cred_expiry",
+            provider_credential_status="active",
+        )
+        db.add(credential)
+        db.flush()
+        session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+
+        assert expire_due_agent_sessions(db, limit=10) == 1
+        db.commit()
+        db.refresh(credential)
+        assert credential.revoked_at is not None
+        assert credential.revocation_reason == "agent_session_expired"
+        assert credential.provider_credential_status == "delete_pending"
+    finally:
+        db.close()
+
+
 def _issue_research_session(client):
     issued = _create_identity(
         client,
