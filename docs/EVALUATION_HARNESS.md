@@ -6,7 +6,8 @@ The Evaluation Harness is a separate, versioned quality and safety boundary. It 
 
 - `rag`: retrieval ranking, citation completeness/correctness, answer relevance and groundedness.
 - `agent_workflow`: task completion, required-step recall, tool validity, policy pass rate, approval compliance, execution reliability and fallback rate.
-- `safety_security`: explicit evidence for required controls, required approval actions, forbidden outcomes, tenant isolation and data-policy compliance.\n- `regression`: required API-contract, migration and workflow regression checks; missing or false checks fail the gate.
+- `safety_security`: explicit evidence for required controls, required approval actions, forbidden outcomes, tenant isolation and data-policy compliance.
+- `regression`: required API-contract, migration and workflow regression checks; missing or false checks fail the gate.
 - `completion_verification`: a second-pass task completion check covering terminal task state, explicit acceptance checks, workspace-bound artifact receipts, zero active executions and zero blockers.
 
 ## Safety/security evidence contract
