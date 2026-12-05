@@ -1,14 +1,16 @@
-## Claude business workflow and runtime security hardening — 2026-12-05
+## Client-scoped commercial runtime authorization — 2026-12-05
 
-**Latest implementation commit:** `c3193f22f64543fbbb0e9a8e82705181411112cc`.
+**Latest code commit:** `4fe2d1fa575d7c02e2b9e8c861d2f47fe031a913`.
 
-- Tightened the three private business workflows: source-type allowlists, financial context minimization for proposal preparation, nested proposal pricing rejection, non-empty required proposal fields, exact invoice ledger snapshots, and legal-hold-aware knowledge retrieval/citation.
-- Added defense-in-depth worker authorization: persisted commercial, confidential and regulated executions are rejected again immediately before provider dispatch. The legacy `Execution.client_authorized` boolean is explicitly not accepted as authorization evidence. The Managed Agents custom-tool callback repeats restricted-data rejection.
-- Added regression tests for workflow source-type isolation, proposal financial-context minimization, legal-hold retrieval/citation, nested pricing rejection, exact ledger snapshots, and worker rejection of commercial rows even when the boolean flag is set.
-- **Important integration status:** business workflow custom tools are registered but cannot currently be invoked by a Managed Agents commercial-data execution. This is intentional. There is no client-bound Task/Execution relationship or client-scoped runtime authorization record yet. Do not grant commercial data by widening machine identity data classes or trusting the legacy boolean.
-- **Not implemented / not proven:** client-specific founder authorization lifecycle; child execution/agent-level cost attribution; hard sandbox and runtime egress enforcement; per-execution CPU/memory quotas; full retention/deletion for provider copies, logs, traces and backups; live Anthropic account provisioning and smoke tests.
-- Claude Agent SDK remains deferred until a separately isolated sandbox, egress policy, identity boundary, resource limits, cancellation and cleanup can be demonstrated.
-- **Verification:** tests have been added but have not been run in this implementation pass. Consolidated validation remains pending. No production migration, external account provisioning or deployment was performed.
+- Added a durable `ClientRuntimeAuthorization` record bound to one organization, workspace, client, Claude Managed Agents machine identity, commercial data class, founder approval, purpose, evidence reference, expiry and revocation state.
+- Added founder-authorized grant/revoke API operations. Approval resource IDs are opaque, deterministic UUIDs and fit the existing 36-character approval resource contract. Grants expire within 30 days. Revocation cancels bound active sessions and revokes their session credentials.
+- Bound `AgentSession` and `Execution` records to the exact client and authorization through composite foreign keys and check constraints. Commercial execution creation resolves task → milestone → project → client and rejects missing, cross-client, expired, revoked or wrong-agent grants.
+- Revalidates the grant at execution dispatch, tool-session creation and every tool invocation. Business context reads and draft writes additionally require all source records to resolve to the exact client bound to the session. Workspace-wide machine identity data-class grants remain public/synthetic; commercial access is granted only through the client-specific record.
+- Added additive migrations `w1c3e5a7b9d2`, `w2d4f6a8b0c1`, and `w3e5f7a9b1c2`, preserving the single canonical Alembic head. Added migration graph/schema tests, session revocation tests, and commercial execution tests for missing grants, client mismatch and revocation.
+- **Verification:** GitHub Actions run [47547490093](https://github.com/AsaifAli/agency-native-agency-os/actions/runs/47547490093) was still running backend/PostgreSQL tests at the last check; migration graph, PostgreSQL migration upgrade, Python compilation, runtime image verification and frontend checks had passed. The subsequent opaque approval resource-ID correction at `4fe2d1f` has its own CI run pending. Do not treat the implementation as fully verified until that run completes.
+- **Still not implemented / not proven:** durable LLM Council multi-wave orchestration and anonymous peer review; OS-owned child Execution/Attempt records and child-level budget attribution; complete skill lifecycle/versioning and specialist binding; full retention/deletion across provider copies, logs, traces, backups and artifacts; hard per-execution sandbox/egress/resource isolation; live Anthropic Managed Agents provisioning, webhook registration and Code/Cowork smoke tests.
+- Claude Agent SDK remains deferred until isolated sandbox, egress, identity, resource limits, cancellation and cleanup are demonstrated. No production deployment or compliance claim is made.
+
 
 ---
 
