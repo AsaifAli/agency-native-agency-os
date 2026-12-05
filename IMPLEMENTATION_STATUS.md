@@ -84,7 +84,7 @@
 - General Evaluation Harness results can still be self-reported. Signed runner identity, immutable commit/environment/test manifests and non-bypassable release blocking remain incomplete.
 - Learning candidate capture and founder promotion exist, but automated effectiveness measurement and controlled skill-evolution workflows remain incomplete.
 - Retention scrubbing covers selected session/tool payloads; full business-record, artifact, log, backup and provider-side retention/deletion reconciliation remains incomplete.
-- Telephony records and consent foundations exist; live provider call execution and call-specific founder approval are not implemented.
+- Telephony: governed outbound dispatch is implemented behind explicit provider injection, with exact consumed founder approval, live consent/suppression rechecks and an opt-in development/test mock adapter. Focused tests are added but not run; live provider execution and production configuration remain unverified.
 - Invoice and payment-receipt foundations exist; payment-provider reconciliation, refunds/credit notes and accounting/tax integrations are not implemented.
 - CodeRabbit configuration and local Claude Code review command exist. CodeRabbit GitHub App installation/authorization and hosted review execution remain unverified.
 
@@ -102,3 +102,12 @@
 - Added deterministic mock runtime scenarios for success, transient failure, permanent failure, manual review, pause and cancellation. The mock runtime rejects non-synthetic data.
 - Added regression tests for idempotency conflicts and scenario behavior. These tests are written but have not yet been run; consolidated validation remains pending.
 - Existing in-memory private artifact storage remains the storage dummy. Live providers and external account setup remain out of scope for this implementation phase.
+
+
+## Governed telephony dispatch — 2026-12-05
+
+- Added `app/telephony/dispatch.py` and wired its handler into the outbox registry through explicit provider injection.
+- The handler revalidates exact approval payload, founder-consumed state, 15-minute approval age, current channel-specific call consent, exact contact phone match and lead suppression immediately before dispatch.
+- Provider I/O occurs outside DB transactions; provider acceptance is persisted and audited. A provider-accepted call is not used to resurrect a call that was concurrently stopped.
+- Added a development/test-only worker flag, `MOCK_TELEPHONY_DISPATCH_ENABLED`, default false.
+- Added focused dispatch and worker-guard tests. They have not been executed; no live dialing or provider setup is claimed.

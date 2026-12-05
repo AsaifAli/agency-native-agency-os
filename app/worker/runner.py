@@ -242,16 +242,16 @@ def _run_outbox_maintenance(
     artifact_scanner: object | None = None,
 ) -> tuple[int, int, int, int]:
     """Reconcile and dispatch only events visible in the selected workspace."""
-    with session_factory() as db:
-        requeued, dead_lettered = reconcile_outbox_events(db, limit=batch_size)
-        db.commit()
-
     telephony_provider = None
     if settings.mock_telephony_dispatch_enabled:
         if settings.app_env.lower() not in {"development", "test"}:
             raise RuntimeError("Mock telephony dispatch is restricted to development/test environments")
         from app.telephony.providers.base import MockTelephonyProvider
         telephony_provider = MockTelephonyProvider()
+
+    with session_factory() as db:
+        requeued, dead_lettered = reconcile_outbox_events(db, limit=batch_size)
+        db.commit()
 
     handlers = build_outbox_handlers(
         session_factory=session_factory,

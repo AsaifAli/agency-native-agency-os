@@ -74,7 +74,7 @@ These are planned capabilities, not implemented features. They must reuse the ex
 - Public agency website: separate application; signed, idempotent server-to-server lead intake is implemented in both repositories and merged to main (website PR #30; OS endpoint already merged). It remains disabled until external configuration and end-to-end validation.
 - EvidenceFlow, QuoteSense, LegacyLens and WebQA Intelligence: separate portfolio/client-demo applications, not OS modules.
 - OpenClaw: not part of this private OS.
-- Telephony: provider-neutral record foundation; no live dialing, STT/TTS or voice runtime is claimed.
+- Telephony: outbound call records now enter a governed outbox dispatch handler when a provider is explicitly injected. The handler rechecks consumed founder approval, channel-specific consent, destination matching and lead suppression immediately before provider I/O; the worker supports an opt-in development/test mock adapter. No live dialing, STT/TTS or voice runtime is claimed.
 
 ## Security and founder authority
 
@@ -97,3 +97,11 @@ The OS now includes explicit in-memory dummy adapters for outbound email and tel
 
 
 The n8n event contract also has an in-process mock receiver for deterministic outbox/automation tests. It validates the same strict minimized envelope as the HTTP adapter, deduplicates by the stable idempotency key and stores no raw lead contact details or enquiry text.
+
+
+## Governed telephony dispatch — 2026-12-05
+
+- Added an outbox consumer for `telephony.call_status_changed` queue events. It reloads the call, contact, lead and exact founder approval under row locks; checks the approval age and consumed-founder state; verifies current phone-call consent and exact destination match; and blocks suppressed leads before provider I/O.
+- Provider calls occur outside database transactions. The provider receives the stable call ID as its idempotency identity. Provider acceptance is persisted with an audit event; a concurrent stop is not overwritten.
+- Worker integration is opt-in through `MOCK_TELEPHONY_DISPATCH_ENABLED=true` and is rejected outside development/test. The mock adapter never places a real call.
+- **Verification:** focused tests were added but not run in this implementation pass. Live telephony adapters, provider-side idempotency guarantees and production configuration remain unverified.
