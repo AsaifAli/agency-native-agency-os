@@ -441,6 +441,8 @@ def test_founder_revocation_cancels_active_sessions_and_queues_provider_credenti
         incomplete = db.get(MachineSessionCredential, incomplete_credential.id)
         assert incomplete.revoked_at is not None
         assert incomplete.provider_credential_status == "failed"
+        assert incomplete.provider_cleanup_manual_review_at is not None
+        assert incomplete.provider_cleanup_last_error_code == "PROVIDER_REFERENCE_INCOMPLETE"
     finally:
         db.close()
 
