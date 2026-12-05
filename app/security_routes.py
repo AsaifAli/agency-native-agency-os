@@ -357,6 +357,8 @@ def revoke_machine_session(
             id=session_id, org_id=identity.org_id,
             workspace_id=identity.workspace_id, machine_identity_id=identity.id,
         )
+        .with_for_update()
+        .populate_existing()
         .first()
     )
     if session is None:
