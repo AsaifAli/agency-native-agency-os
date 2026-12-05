@@ -28,7 +28,7 @@ def test_client_runtime_authorization_migration_has_single_canonical_head():
     script = ScriptDirectory.from_config(Config("alembic.ini"))
     assert MIGRATION.revision == "w1c3e5a7b9d2"
     assert MIGRATION.down_revision == "td20261205e5"
-    assert script.get_heads() == ["w1c3e5a7b9d2"]
+    assert script.get_heads() == ["w2d4f6a8b0c1"]
 
 
 def test_client_runtime_authorization_migration_enforces_tenant_rls_and_append_only_downgrade():

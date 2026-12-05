@@ -58,6 +58,9 @@ class AgentSession(Base):
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_agent_session_scope_id"),
         UniqueConstraint("org_id", "workspace_id", "machine_identity_id", "id", name="uq_agent_session_identity_scope_id"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "client_id"], ["clients.org_id", "clients.workspace_id", "clients.id"], ondelete="RESTRICT", name="fk_agent_session_client_scope"),
+        ForeignKeyConstraint(["org_id", "workspace_id", "client_runtime_authorization_id", "client_id"], ["client_runtime_authorizations.org_id", "client_runtime_authorizations.workspace_id", "client_runtime_authorizations.id", "client_runtime_authorizations.client_id"], ondelete="RESTRICT", name="fk_agent_session_client_authorization_scope"),
+        CheckConstraint("(client_runtime_authorization_id IS NULL AND client_id IS NULL) OR (client_runtime_authorization_id IS NOT NULL AND client_id IS NOT NULL AND data_class = 'commercial')", name="ck_agent_session_client_authorization_binding"),
         ForeignKeyConstraint(["org_id", "workspace_id", "machine_identity_id"], ["machine_identities.org_id", "machine_identities.workspace_id", "machine_identities.id"], ondelete="CASCADE", name="fk_agent_session_identity_scope"),
         CheckConstraint("status IN ('active','cancelled','expired','closed')", name="ck_agent_session_status"),
         CheckConstraint("data_class IN ('synthetic','public','commercial','confidential','regulated')", name="ck_agent_session_data_class"),
@@ -69,6 +72,8 @@ class AgentSession(Base):
     workspace_id: Mapped[str] = mapped_column(String(36), nullable=False)
     machine_identity_id: Mapped[str] = mapped_column(String(36), nullable=False)
     purpose: Mapped[str] = mapped_column(String(240), nullable=False)
+    client_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    client_runtime_authorization_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     data_class: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="active", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
@@ -166,6 +171,7 @@ class ClientRuntimeAuthorization(Base):
     __tablename__ = "client_runtime_authorizations"
     __table_args__ = (
         UniqueConstraint("org_id", "workspace_id", "id", name="uq_client_runtime_auth_scope_id"),
+        UniqueConstraint("org_id", "workspace_id", "id", "client_id", name="uq_client_runtime_auth_client_binding"),
         ForeignKeyConstraint(
             ["org_id", "workspace_id", "client_id"],
             ["clients.org_id", "clients.workspace_id", "clients.id"],

@@ -471,7 +471,7 @@ def invoke_registered_tool(
 
     try:
         raw_result = execute_tool(
-            db, spec, validated_input, identity=identity,
+            db, spec, validated_input, identity=identity, session=session,
             idempotency_key=idempotency_key,
         )
         validated_result = validate_tool_output(spec, raw_result)

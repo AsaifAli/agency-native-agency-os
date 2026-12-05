@@ -361,13 +361,14 @@ def execute_tool(
     payload: dict,
     *,
     identity,
+    session=None,
     idempotency_key: str,
 ) -> dict:
     """Execute only a registered in-process adapter; never dispatch arbitrary URLs."""
     if spec.key == "business.workflow.context.read":
-        return build_business_context(db, payload, identity)
+        return build_business_context(db, payload, identity, session=session)
     if spec.key == "business.workflow.draft.save":
-        return save_business_draft(db, payload, identity)
+        return save_business_draft(db, payload, identity, session=session)
     if spec.key == "revenue.lead.research.source.fetch":
         from app.revenue_research_provider import (
             ResearchSourceUnavailable, fetch_public_research_source,

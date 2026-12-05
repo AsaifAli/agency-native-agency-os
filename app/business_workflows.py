@@ -427,11 +427,14 @@ def _approved_knowledge(
     } for row in selected[:12]]
 
 
-def build_business_context(db: Session, payload: dict, identity) -> dict[str, Any]:
+def build_business_context(db: Session, payload: dict, identity, *, session=None) -> dict[str, Any]:
     """Read minimized business facts and approved knowledge for a Claude workflow."""
     resolved, client_id = verify_business_sources(
         db, identity.org_id, identity.workspace_id, payload["kind"], payload["source_refs"]
     )
+    if (session is None or session.data_class != "commercial" or not session.client_id
+            or not session.client_runtime_authorization_id or client_id != session.client_id):
+        raise HTTPException(403, "Business sources are outside the client-bound runtime authorization")
     now = _now()
     source_records = []
     explicit_knowledge_ids: set[str] = set()
@@ -481,11 +484,14 @@ def build_business_context(db: Session, payload: dict, identity) -> dict[str, An
     return safe
 
 
-def save_business_draft(db: Session, payload: dict, identity) -> dict[str, str]:
+def save_business_draft(db: Session, payload: dict, identity, *, session=None) -> dict[str, str]:
     """Persist a draft through the OS gateway; ToolInvocation deduplicates retries."""
     resolved, client_id = verify_business_sources(
         db, identity.org_id, identity.workspace_id, payload["kind"], payload["source_refs"]
     )
+    if (session is None or session.data_class != "commercial" or not session.client_id
+            or not session.client_runtime_authorization_id or client_id != session.client_id):
+        raise HTTPException(403, "Business sources are outside the client-bound runtime authorization")
     if not getattr(identity, "created_by_user_id", None):
         raise HTTPException(403, "Machine identity has no accountable creator")
     content = payload["content"]

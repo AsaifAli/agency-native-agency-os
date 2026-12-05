@@ -89,6 +89,7 @@ class MachineIdentityCreate(BaseModel):
 class MachineSessionCreate(BaseModel):
     purpose: str = Field(min_length=2, max_length=240)
     data_class: str = "synthetic"
+    client_runtime_authorization_id: str | None = None
     ttl_seconds: int = Field(default=3600, ge=60, le=86400)
 
 
@@ -200,7 +201,8 @@ def create_machine_session(
     except DataProtectionBlocked as exc:
         raise HTTPException(422, "Session purpose blocked by data-protection policy") from exc
     session = create_agent_session(db, principal, purpose=safe_purpose,
-                                   data_class=body.data_class, ttl_seconds=body.ttl_seconds)
+                                   data_class=body.data_class, ttl_seconds=body.ttl_seconds,
+                                   client_runtime_authorization_id=body.client_runtime_authorization_id)
     record_event(
         db, session.org_id, None, "agent_session.created",
         "agent_session", session.id, session.workspace_id,
@@ -211,7 +213,9 @@ def create_machine_session(
     db.commit()
     return {"id": session.id, "org_id": session.org_id, "workspace_id": session.workspace_id,
             "machine_identity_id": session.machine_identity_id, "purpose": session.purpose,
-            "data_class": session.data_class, "status": session.status, "expires_at": session.expires_at}
+            "data_class": session.data_class, "client_id": session.client_id,
+            "client_runtime_authorization_id": session.client_runtime_authorization_id,
+            "status": session.status, "expires_at": session.expires_at}
 
 
 @router.post("/v1/machine/sessions/{session_id}/mcp-credential", status_code=201)
@@ -361,8 +365,8 @@ def create_client_runtime_authorization(
         id=identity.subject_id, org_id=org_id, workspace_id=body.workspace_id,
         enabled=True, runtime="claude_managed_agents",
     ).first()
-    if agent is None:
-        raise HTTPException(409, "Identity must belong to an enabled Claude Managed Agents agent")
+    if agent is None or getattr(agent.data_class, "value", agent.data_class) != "commercial":
+        raise HTTPException(409, "Identity must belong to an enabled commercial Claude Managed Agents agent")
     safe_purpose, _ = sanitize_text(body.purpose.strip())
     safe_evidence, _ = sanitize_text(body.evidence_reference.strip())
     if len(safe_purpose) < 8 or len(safe_evidence) < 8:

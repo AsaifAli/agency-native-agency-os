@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db, set_rls_context
 from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
-from app.security_models import AgentSession, MachineIdentity
+from app.security_models import AgentSession, MachineIdentity, ClientRuntimeAuthorization
 
 TOKEN_PREFIX = "aos_mi_"
 ALLOWED_SUBJECT_TYPES = {"agent", "worker", "service"}
@@ -130,19 +130,49 @@ def _lock_active_identity(db: Session, principal: MachinePrincipal) -> MachineId
     identity.last_used_at = _utcnow()
     return identity
 
-def create_agent_session(db: Session, principal: MachinePrincipal, *, purpose: str, data_class: str, ttl_seconds: int) -> AgentSession:
-    # Serialize with founder revocation so a session cannot be created concurrently
-    # after the identity has been revoked.
+def create_agent_session(
+    db: Session, principal: MachinePrincipal, *, purpose: str, data_class: str,
+    ttl_seconds: int, client_runtime_authorization_id: str | None = None,
+) -> AgentSession:
+    """Create a bounded session; commercial access requires a live client grant."""
     identity = _lock_active_identity(db, principal)
     _require_active_agent_workforce_member(db, identity)
     now = _utcnow()
     identity_expiry = _as_utc(identity.expires_at)
     if "sessions:create" not in identity.scopes:
         raise HTTPException(403, "Machine identity cannot create sessions")
-    if data_class not in ALLOWED_DATA_CLASSES:
+    grant = None
+    client_id = None
+    if data_class == "commercial":
+        if not client_runtime_authorization_id or identity.subject_type != "agent":
+            raise HTTPException(403, "Commercial sessions require a founder-approved client runtime authorization")
+        grant = (
+            db.query(ClientRuntimeAuthorization)
+            .filter_by(
+                id=client_runtime_authorization_id, org_id=identity.org_id,
+                workspace_id=identity.workspace_id, machine_identity_id=identity.id,
+                runtime="claude_managed_agents", data_class="commercial", revoked_at=None,
+            )
+            .with_for_update().populate_existing().first()
+        )
+        if grant is None or _as_utc(grant.expires_at) <= now:
+            raise HTTPException(403, "Client runtime authorization is missing, expired, or revoked")
+        from app.models import Agent
+        agent = db.query(Agent).filter_by(
+            id=identity.subject_id, org_id=identity.org_id,
+            workspace_id=identity.workspace_id, enabled=True,
+            runtime="claude_managed_agents",
+        ).with_for_update().populate_existing().first()
+        if agent is None:
+            raise HTTPException(403, "Commercial runtime authorization requires an enabled Claude Managed Agents agent")
+        client_id = grant.client_id
+    elif data_class in ALLOWED_DATA_CLASSES:
+        if client_runtime_authorization_id:
+            raise HTTPException(422, "Client runtime authorization cannot be attached to a non-commercial session")
+        if data_class not in identity.allowed_data_classes:
+            raise HTTPException(403, "Data class is outside the machine identity grant")
+    else:
         raise HTTPException(422, "Unsupported data class")
-    if data_class not in identity.allowed_data_classes:
-        raise HTTPException(403, "Data class is outside the machine identity grant")
     if not 60 <= ttl_seconds <= 86400:
         raise HTTPException(422, "Session TTL must be between 60 and 86400 seconds")
     if not purpose or len(purpose.strip()) > 240:
@@ -153,12 +183,18 @@ def create_agent_session(db: Session, principal: MachinePrincipal, *, purpose: s
         raise HTTPException(422, "Session purpose blocked by data-protection policy") from exc
     if not safe_purpose:
         raise HTTPException(422, "Session purpose is empty after data protection")
+    if grant is not None and safe_purpose != grant.purpose:
+        raise HTTPException(403, "Session purpose does not match the founder-approved authorization")
     expires_at = min(now + timedelta(seconds=ttl_seconds), identity_expiry)
+    if grant is not None:
+        expires_at = min(expires_at, _as_utc(grant.expires_at))
     if expires_at <= now:
-        raise HTTPException(401, "Machine credential is expired")
+        raise HTTPException(401, "Machine credential or client authorization is expired")
     session = AgentSession(
         org_id=identity.org_id, workspace_id=identity.workspace_id,
         machine_identity_id=identity.id, purpose=safe_purpose,
+        client_id=client_id,
+        client_runtime_authorization_id=grant.id if grant is not None else None,
         data_class=data_class, status="active", created_at=now,
         last_seen_at=now, expires_at=expires_at,
     )
@@ -166,12 +202,9 @@ def create_agent_session(db: Session, principal: MachinePrincipal, *, purpose: s
     db.flush()
     return session
 
-def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_id: str, tool_key: str, data_class: str) -> AgentSession:
-    """Fail-closed authorization primitive for the forthcoming OS Tool Gateway.
 
-    This does not execute tools. A gateway adapter must call it before dispatch
-    and persist its invocation/result/audit lifecycle.
-    """
+def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_id: str, tool_key: str, data_class: str) -> AgentSession:
+    """Revalidate identity, session and client grant on every tool invocation."""
     identity = _lock_active_identity(db, principal)
     now = _utcnow()
     session = db.query(AgentSession).filter_by(
@@ -182,10 +215,28 @@ def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_
         raise HTTPException(404, "Session not found")
     if session.status != "active" or _as_utc(session.expires_at) <= now:
         raise HTTPException(409, "Session is not active")
-    if data_class not in ALLOWED_DATA_CLASSES:
-        raise HTTPException(422, "Unsupported data class")
-    if data_class != session.data_class or data_class not in identity.allowed_data_classes:
+    if data_class != session.data_class:
         raise HTTPException(403, "Tool data class is outside the session grant")
+    if data_class == "commercial":
+        grant = db.query(ClientRuntimeAuthorization).filter_by(
+            id=session.client_runtime_authorization_id,
+            org_id=identity.org_id, workspace_id=identity.workspace_id,
+            client_id=session.client_id, machine_identity_id=identity.id,
+            runtime="claude_managed_agents", data_class="commercial", revoked_at=None,
+        ).with_for_update().populate_existing().first()
+        if (
+            grant is None or _as_utc(grant.expires_at) <= now
+            or session.client_id is None
+            or _as_utc(session.expires_at) > _as_utc(grant.expires_at)
+        ):
+            raise HTTPException(403, "Client runtime authorization is missing, expired, or revoked")
+    elif data_class in ALLOWED_DATA_CLASSES:
+        if session.client_runtime_authorization_id is not None or session.client_id is not None:
+            raise HTTPException(403, "Client-bound session cannot be reused outside its commercial scope")
+        if data_class not in identity.allowed_data_classes:
+            raise HTTPException(403, "Tool data class is outside the machine identity grant")
+    else:
+        raise HTTPException(422, "Unsupported data class")
     if not isinstance(tool_key, str) or not re.fullmatch(r"[a-z0-9_.-]{1,100}", tool_key):
         raise HTTPException(422, "Invalid tool key")
     if "tools:invoke" not in identity.scopes or f"tool:{tool_key}" not in identity.scopes:
@@ -193,7 +244,6 @@ def authorize_tool_session(db: Session, principal: MachinePrincipal, *, session_
     session.last_seen_at = now
     identity.last_used_at = now
     return session
-
 
 
 def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
