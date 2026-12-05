@@ -14,6 +14,7 @@ from app.audit import record_event
 from app.data_protection import DataProtectionBlocked, sanitize_text
 from app.db import get_db
 from app.execution_service import create_execution, ExecutionServiceError
+from app.execution_controls import request_execution_cancel, ExecutionNotFound, InvalidExecutionState
 from app.models import Agent, CouncilParticipant, CouncilSession, Execution, Task
 from app.domain_models import Milestone, Project
 
@@ -264,6 +265,29 @@ def advance_council(
         raise HTTPException(404, "Council session not found")
     if council.status in {"completed", "cancelled", "failed", "partial"}:
         return {"session_id": council.id, "stage": council.stage, "status": council.status}
+    if council.status == "cancelling":
+        all_participants = db.query(CouncilParticipant).filter_by(
+            org_id=org_id, workspace_id=workspace_id, council_session_id=council.id,
+        ).with_for_update().all()
+        terminal = True
+        for participant in all_participants:
+            execution = db.query(Execution).filter_by(
+                id=participant.execution_id, org_id=org_id, workspace_id=workspace_id,
+            ).with_for_update().one_or_none()
+            if execution is None:
+                terminal = False
+                continue
+            participant.status = _status(execution.status)
+            if _status(execution.status) not in {"succeeded", "failed", "cancelled"}:
+                terminal = False
+        if terminal:
+            council.status = "cancelled"
+            council.completed_at = datetime.now(timezone.utc)
+            record_event(db, org_id, principal.user.id, "council.session.cancelled",
+                         "council_session", council.id, workspace_id,
+                         {"participant_count": len(all_participants)})
+        db.commit()
+        return {"session_id": council.id, "stage": council.stage, "status": council.status}
     source_task = db.query(Task).filter_by(
         id=council.source_task_id, org_id=org_id, workspace_id=workspace_id,
     ).one_or_none()
@@ -351,6 +375,75 @@ def advance_council(
             raise HTTPException(409, "Council next wave could not be authorized") from exc
         raise
     return {"session_id": council.id, "stage": council.stage, "status": council.status}
+
+
+
+@router.get("/sessions")
+def list_councils(
+    org_id: str, workspace_id: str,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    sessions = db.query(CouncilSession).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+    ).order_by(CouncilSession.created_at.desc()).limit(100).all()
+    return [
+        {"id": item.id, "stage": item.stage, "status": item.status,
+         "source_task_id": item.source_task_id, "created_at": item.created_at,
+         "completed_at": item.completed_at,
+         "participant_count": db.query(CouncilParticipant.id).filter_by(
+             org_id=org_id, workspace_id=workspace_id, council_session_id=item.id,
+         ).count()}
+        for item in sessions
+    ]
+
+
+@router.post("/sessions/{session_id}/cancel")
+def cancel_council(
+    org_id: str, session_id: str, workspace_id: str,
+    db: Session = Depends(get_db), principal: Principal = Depends(get_principal),
+):
+    require_membership(org_id, principal, db)
+    require_founder_authority(db, org_id, principal.user.id)
+    require_workspace_access_from_context(org_id, workspace_id, db)
+    council = db.query(CouncilSession).filter_by(
+        id=session_id, org_id=org_id, workspace_id=workspace_id,
+    ).with_for_update().one_or_none()
+    if council is None:
+        raise HTTPException(404, "Council session not found")
+    if council.status in {"completed", "cancelled", "failed", "partial"}:
+        return {"session_id": council.id, "status": council.status}
+    participants = db.query(CouncilParticipant).filter_by(
+        org_id=org_id, workspace_id=workspace_id, council_session_id=council.id,
+    ).with_for_update().all()
+    all_terminal = True
+    for participant in participants:
+        try:
+            execution = request_execution_cancel(
+                db, execution_id=participant.execution_id, org_id=org_id,
+                workspace_id=workspace_id, actor_user_id=principal.user.id,
+            )
+        except (ExecutionNotFound, InvalidExecutionState):
+            execution = db.query(Execution).filter_by(
+                id=participant.execution_id, org_id=org_id, workspace_id=workspace_id,
+            ).one_or_none()
+        if execution is None:
+            all_terminal = False
+            continue
+        participant.status = _status(execution.status)
+        if _status(execution.status) not in {"succeeded", "failed", "cancelled"}:
+            all_terminal = False
+    council.status = "cancelled" if all_terminal else "cancelling"
+    if all_terminal:
+        council.completed_at = datetime.now(timezone.utc)
+    record_event(
+        db, org_id, principal.user.id, "council.session.cancel_requested",
+        "council_session", council.id, workspace_id,
+        {"status": council.status, "participant_count": len(participants)},
+    )
+    db.commit()
+    return {"session_id": council.id, "status": council.status}
 
 
 @router.get("/sessions/{session_id}")

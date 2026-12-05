@@ -60,3 +60,11 @@ def test_council_wave_waits_for_paused_execution_instead_of_marking_it_failed():
     assert all_done is False
     assert failed is False
     assert participant.status == "paused"
+
+
+def test_council_participant_status_preserves_retry_wait_and_claimed_states():
+    from app.db import Base
+    check = next(c for c in Base.metadata.tables["council_participants"].constraints if c.name == "ck_council_participant_status")
+    assert "claimed" in str(check.sqltext)
+    assert "retry_wait" in str(check.sqltext)
+    assert "paused" in str(check.sqltext)

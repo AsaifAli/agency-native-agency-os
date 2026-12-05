@@ -37,3 +37,9 @@ def test_council_tables_have_forced_rls_and_no_delete_grants():
     assert "Unsafe downgrade refused" in source
     assert '"(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "' in source
     assert '"(client_id IS NULL AND client_runtime_authorization_id IS NULL) OR "' in source
+
+
+def test_council_session_supports_cancelling_state():
+    sessions = Base.metadata.tables["council_sessions"]
+    status_check = next(c for c in sessions.constraints if c.name == "ck_council_session_status")
+    assert "cancelling" in str(status_check.sqltext)

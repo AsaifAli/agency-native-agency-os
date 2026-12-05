@@ -926,7 +926,7 @@ class CouncilSession(Base):
             ondelete="RESTRICT", name="fk_council_session_chairman_authorization_scope",
         ),
         CheckConstraint("stage IN ('advisor', 'peer_review', 'chairman', 'completed')", name="ck_council_session_stage"),
-        CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelled', 'failed')", name="ck_council_session_status"),
+        CheckConstraint("status IN ('running', 'partial', 'completed', 'cancelling', 'cancelled', 'failed')", name="ck_council_session_status"),
         CheckConstraint("length(question_sha256) = 64", name="ck_council_question_sha256"),
         CheckConstraint(
             "(client_id IS NULL AND chairman_client_runtime_authorization_id IS NULL) OR "

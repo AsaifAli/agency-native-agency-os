@@ -39,6 +39,7 @@ const groups = [
     label: "INTELLIGENCE",
     items: [
       ["Workflows", "/workflows", "⌁"],
+      ["LLM Council", "/council", "⚖"],
       ["Evaluations", "/evaluations", "◈"],
       ["Skills Library", "/capabilities", "◇"],
     ],
