@@ -49,7 +49,7 @@ def test_required_rls_inventory_covers_every_tenant_table_and_execution_attempts
     # Keep this aligned with the current explicit inventory. Outcome tables
     # were added in the RAAS capability migration.
     # Five requirement-traceability tables were added with their own FORCE-RLS policies.
-    assert {\"artifacts\", \"learning_outcomes\", \"skill_evolution_proposals\", \"provider_child_executions\"} <= REQUIRED_RLS_TABLES
+    assert {"artifacts", "learning_outcomes", "skill_evolution_proposals", "provider_child_executions"} <= REQUIRED_RLS_TABLES
     assert {
         "red_team_assessments", "red_team_scenario_attempts", "red_team_findings",
         "red_team_finding_remediations", "red_team_finding_verifications",
