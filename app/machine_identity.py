@@ -338,6 +338,8 @@ def expire_due_agent_sessions(db: Session, *, limit: int = 100) -> int:
                     cleanup_queued += 1
                 else:
                     credential.provider_credential_status = "failed"
+                    credential.provider_cleanup_manual_review_at = now
+                    credential.provider_cleanup_last_error_code = "PROVIDER_REFERENCE_INCOMPLETE"
                     cleanup_manual_review += 1
         record_event(
             db, session.org_id, None, "agent_session.expired",
