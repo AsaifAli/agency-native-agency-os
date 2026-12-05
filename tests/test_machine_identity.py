@@ -1043,7 +1043,8 @@ def test_worker_custom_tool_executor_persists_session_and_replays_idempotently(s
         worker_id="worker-research-worker",
         session_ttl_seconds=600,
     )
-    first = executor("os_revenue_lead_research_capture", _research_payload(), "sevt_worker_tool_1")
+    retry_payload = _research_payload()
+    first = executor("os_revenue_lead_research_capture", retry_payload, "sevt_worker_tool_1")
     db = security_client.factory()
     try:
         execution = db.get(Execution, execution_id)
@@ -1056,7 +1057,7 @@ def test_worker_custom_tool_executor_persists_session_and_replays_idempotently(s
         db.close()
     # The provider retries the same event after OS session renewal. Authorization
     # must use the new live session, while idempotency remains execution-scoped.
-    replay = executor("os_revenue_lead_research_capture", _research_payload(), "sevt_worker_tool_1")
+    replay = executor("os_revenue_lead_research_capture", retry_payload, "sevt_worker_tool_1")
     assert first["status"] == "pending_review"
     assert replay["draft_id"] == first["draft_id"]
 

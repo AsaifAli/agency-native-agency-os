@@ -547,8 +547,18 @@ def queue_approved_message(
     return item
 
 
+_COMMUNICATION_BLOCK_REASON_PRIORITY = {
+    "reply": 1,
+    "opt_out": 2,
+    "bounce": 3,
+    "manual": 4,
+}
+
+
 def _activate_block(db: Session, org_id: str, workspace_id: str, contact_id: str,
                     channel: str, reason: str, source: str, note: str, actor_id: str):
+    if reason not in _COMMUNICATION_BLOCK_REASON_PRIORITY:
+        raise ValueError("Unsupported communication block reason")
     block = db.query(CommunicationBlock).filter_by(
         org_id=org_id, workspace_id=workspace_id, contact_id=contact_id, channel=channel,
     ).with_for_update().first()
@@ -560,12 +570,18 @@ def _activate_block(db: Session, org_id: str, workspace_id: str, contact_id: str
         )
         db.add(block)
     else:
+        was_active = block.status == "active"
+        current_priority = _COMMUNICATION_BLOCK_REASON_PRIORITY.get(block.reason, 0)
+        incoming_priority = _COMMUNICATION_BLOCK_REASON_PRIORITY[reason]
         block.status = "active"
-        block.reason = reason
-        block.source = source
-        block.note = note
-        block.recorded_by = actor_id
-        block.recorded_at = datetime.now(timezone.utc)
+        # An active high-priority stop condition cannot be weakened by a later,
+        # lower-priority provider event (for example, a reply after opt-out).
+        if not was_active or incoming_priority >= current_priority:
+            block.reason = reason
+            block.source = source
+            block.note = note
+            block.recorded_by = actor_id
+            block.recorded_at = datetime.now(timezone.utc)
         block.released_by = None
         block.released_at = None
         block.release_note = ""

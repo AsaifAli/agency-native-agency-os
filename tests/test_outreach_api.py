@@ -331,6 +331,52 @@ def test_founder_approved_outreach_queue_and_reply_stop(client):
     assert provider.status_code == 409 or provider.status_code == 403
 
 
+def test_communication_block_reason_cannot_be_weakened_by_later_events(client):
+    from app.outreach.routes import _activate_block
+
+    db = client.session_factory()
+    try:
+        block = _activate_block(
+            db, client.org_id, client.ws_id, client.contact_id,
+            "email", "opt_out", "provider", "Unsubscribed", client.user_id,
+        )
+        db.commit()
+        block = _activate_block(
+            db, client.org_id, client.ws_id, client.contact_id,
+            "email", "reply", "provider", "A reply was received", client.user_id,
+        )
+        assert block.status == "active"
+        assert block.reason == "opt_out"
+        assert block.source == "provider"
+        assert block.note == "Unsubscribed"
+
+        block = _activate_block(
+            db, client.org_id, client.ws_id, client.contact_id,
+            "email", "manual", "founder", "Founder suppression", client.user_id,
+        )
+        db.commit()
+        block = _activate_block(
+            db, client.org_id, client.ws_id, client.contact_id,
+            "email", "bounce", "provider", "Provider bounce", client.user_id,
+        )
+        assert block.reason == "manual"
+        assert block.source == "founder"
+
+        block.status = "released"
+        block.released_by = client.user_id
+        block.released_at = datetime.now(timezone.utc)
+        db.commit()
+        block = _activate_block(
+            db, client.org_id, client.ws_id, client.contact_id,
+            "email", "reply", "provider", "New reply after release", client.user_id,
+        )
+        assert block.status == "active"
+        assert block.reason == "reply"
+        assert block.note == "New reply after release"
+    finally:
+        db.close()
+
+
 def test_opt_out_creates_persistent_block_until_new_consent(client):
     sender_id = _create_sender(client)
     assert _record_consent(client).status_code == 201
