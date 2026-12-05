@@ -108,6 +108,8 @@ def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestI
         target = db.query(ToolInvocation).filter_by(id=body.target_id, org_id=org_id, workspace_id=workspace_id).with_for_update().one_or_none()
     if target is None:
         raise HTTPException(404, "Deletion target not found in this workspace")
+    if target.legal_hold:
+        raise HTTPException(409, "Legal hold prevents deletion")
 
     # Re-check after locking the target row. This serializes concurrent requests
     # for the same target and prevents consuming two approvals for one erasure.

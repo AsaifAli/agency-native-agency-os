@@ -53,6 +53,7 @@ def purge_due_retention_data(
             AgentSession.ended_at.is_not(None),
             AgentSession.ended_at <= session_cutoff,
             AgentSession.metadata_purged_at.is_(None),
+            AgentSession.legal_hold.is_(False),
         )
         .order_by(AgentSession.ended_at.asc(), AgentSession.id.asc())
         .with_for_update(skip_locked=True)
@@ -77,6 +78,7 @@ def purge_due_retention_data(
             ToolInvocation.finished_at.is_not(None),
             ToolInvocation.finished_at <= invocation_cutoff,
             ToolInvocation.payload_purged_at.is_(None),
+            ToolInvocation.legal_hold.is_(False),
         )
         .order_by(ToolInvocation.finished_at.asc(), ToolInvocation.id.asc())
         .with_for_update(skip_locked=True)
