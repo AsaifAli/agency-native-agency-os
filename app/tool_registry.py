@@ -443,6 +443,7 @@ def execute_tool(
             Artifact.content_inspected_at.is_not(None),
             Artifact.content_inspected_at <= now,
             Artifact.content_inspected_at > cutoff,
+            or_(Artifact.retention_until.is_(None), Artifact.retention_until > now),
         ).with_for_update().one_or_none()
         if artifact is None:
             raise LookupError("Artifact is unavailable or not eligible for this session")
