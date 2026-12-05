@@ -108,6 +108,26 @@ def request_data_deletion(org_id: str, workspace_id: str, body: DeletionRequestI
         target = db.query(ToolInvocation).filter_by(id=body.target_id, org_id=org_id, workspace_id=workspace_id).with_for_update().one_or_none()
     if target is None:
         raise HTTPException(404, "Deletion target not found in this workspace")
+
+    # Re-check after locking the target row. This serializes concurrent requests
+    # for the same target and prevents consuming two approvals for one erasure.
+    existing = db.query(DataDeletionRequest).filter_by(
+        org_id=org_id, workspace_id=workspace_id, id=request_id,
+    ).one_or_none()
+    if existing is not None:
+        if existing.target_kind != body.target_kind or existing.target_id != body.target_id or existing.reason != body.reason:
+            raise HTTPException(409, "Deletion idempotency key conflicts")
+        return {"request_id": existing.id, "status": existing.status, "replayed": True}
+    active_target_request = db.query(DataDeletionRequest).filter_by(
+        org_id=org_id, workspace_id=workspace_id,
+        target_kind=body.target_kind, target_id=body.target_id,
+    ).filter(DataDeletionRequest.status.in_(("queued", "running", "completed", "manual_review"))).first()
+    if active_target_request is not None:
+        raise HTTPException(409, "A deletion request already exists for this target")
+    if body.target_kind == "agent_session_metadata" and target.metadata_purged_at is not None:
+        raise HTTPException(409, "Target metadata has already been erased")
+    if body.target_kind == "tool_invocation_payload" and target.payload_purged_at is not None:
+        raise HTTPException(409, "Target payload has already been erased")
     try:
         require_approved_action(
             db, approval_id=body.approval_id, org_id=org_id, workspace_id=workspace_id,
