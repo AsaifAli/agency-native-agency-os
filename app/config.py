@@ -188,6 +188,15 @@ class Settings(BaseSettings):
     website_lead_intake_workspace_id: str = ""
     website_lead_intake_clock_skew_seconds: int = Field(default=300, ge=30, le=900)
 
+    # Signed inbound email-provider events are opt-in and pinned to one workspace.
+    outreach_email_webhooks_enabled: bool = False
+    outreach_email_webhook_secret: str | None = Field(default=None, repr=False)
+    outreach_email_webhook_key_id: str = ""
+    outreach_email_webhook_org_id: str = ""
+    outreach_email_webhook_workspace_id: str = ""
+    outreach_email_webhook_provider: str = ""
+    outreach_email_webhook_clock_skew_seconds: int = Field(default=300, ge=30, le=900)
+
     @model_validator(mode="after")
     def validate_retry_settings(self):
         if self.red_team_evidence_s3_enabled:
@@ -249,6 +258,15 @@ class Settings(BaseSettings):
                 raise ValueError("N8N_WEBHOOK_SECRET must contain at least 32 characters")
             if not self.n8n_webhook_key_id or len(self.n8n_webhook_key_id) > 64 or not self.n8n_webhook_key_id.replace("-", "").replace("_", "").isalnum():
                 raise ValueError("N8N_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
+        if self.outreach_email_webhooks_enabled:
+            if not self.outreach_email_webhook_secret or len(self.outreach_email_webhook_secret) < 32:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_SECRET must contain at least 32 characters")
+            if not self.outreach_email_webhook_key_id or len(self.outreach_email_webhook_key_id) > 64 or not self.outreach_email_webhook_key_id.replace("-", "").replace("_", "").isalnum():
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_KEY_ID must be a short alphanumeric key identifier")
+            if not self.outreach_email_webhook_org_id or not self.outreach_email_webhook_workspace_id:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_ORG_ID and WORKSPACE_ID are required when enabled")
+            if re.fullmatch(r"[a-z][a-z0-9_-]{1,39}", self.outreach_email_webhook_provider or "") is None:
+                raise ValueError("OUTREACH_EMAIL_WEBHOOK_PROVIDER is invalid")
         if self.outbox_max_retry_seconds < self.outbox_base_retry_seconds:
             raise ValueError(
                 "OUTBOX_MAX_RETRY_SECONDS must be greater than or equal "

@@ -1349,7 +1349,9 @@ app.include_router(private_ops_router)
 
 # Governed outbound email preparation, approval and suppression (no provider sends).
 from app.outreach.routes import router as outreach_router
+from app.outreach.provider_webhooks import router as outreach_provider_webhook_router
 app.include_router(outreach_router)
+app.include_router(outreach_provider_webhook_router)
 
 
 # Founder-governed machine identities and bounded agent sessions.
