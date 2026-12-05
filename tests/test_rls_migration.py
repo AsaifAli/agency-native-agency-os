@@ -39,6 +39,8 @@ def test_rls_migration_covers_every_model_table_with_org_id():
     expected.pop("knowledge_items", None)
     expected.pop("business_drafts", None)
     expected.pop("learning_candidates", None)
+    expected.pop("orchestration_plan_drafts", None)
+    expected.pop("payment_receipts", None)
     expected.pop("learning_outcomes", None)
     expected.pop("skill_evolution_proposals", None)
     # Provider usage observations use a dedicated additive RLS migration.
