@@ -394,11 +394,27 @@ def test_tool_authorization_requires_identity_scope_and_active_session(security_
         db.close()
 
 
-def test_founder_revocation_cancels_active_sessions(security_client):
+def test_founder_revocation_cancels_active_sessions_and_queues_provider_credential_cleanup(security_client):
+    from app.security_models import MachineSessionCredential
+
     issued = _create_identity(security_client)
     db = security_client.factory()
     principal = authenticate_machine_token("Bearer " + issued["token"], db)
     session = create_agent_session(db, principal, purpose="Research", data_class="public", ttl_seconds=600)
+    credential = MachineSessionCredential(
+        org_id=security_client.org_id,
+        workspace_id=security_client.workspace_id,
+        machine_identity_id=issued["id"],
+        session_id=session.id,
+        token_hash="a" * 64,
+        token_prefix="aos_mcp_test",
+        credential_version=1,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        provider_vault_id="vlt_test",
+        provider_credential_id="cred_test",
+        provider_credential_status="active",
+    )
+    db.add(credential)
     db.commit(); db.close()
     response = _revoke_identity(security_client, issued["id"])
     assert response.status_code == 200, response.text
@@ -406,6 +422,9 @@ def test_founder_revocation_cancels_active_sessions(security_client):
     try:
         assert db.get(MachineIdentity, issued["id"]).revoked_at is not None
         assert db.get(AgentSession, session.id).status == "cancelled"
+        stored_credential = db.get(MachineSessionCredential, credential.id)
+        assert stored_credential.revoked_at is not None
+        assert stored_credential.provider_credential_status == "delete_pending"
     finally:
         db.close()
 
